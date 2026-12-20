@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mobile Bot (IG/TikTok) · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+
+<body>
+<main>
+<div class="micro">LAB · MOBILE AUTOMATION</div>
+<h1>Mobile Bot (IG/TikTok)</h1>
+<p class="intro">Practice in the simulator first. For live sessions, connect a USB phone with cellular data only, or choose an Android emulator for testing.</p>
+<section>
+<div class="flex justify-between items-center"><h2>Android connection</h2><button class="secondary" id="refresh">Refresh devices</button></div>
+<p id="status" class="text-sm text-zinc-400"></p>
+<div class="grid gap-3 sm:grid-cols-3">
+<label>Device<select id="device"><option value="SIM">Simulator</option></select></label>
+<label>Android profile<select id="profile"></select></label>
+<label>Platform<select id="platform"><option value="instagram">Instagram</option><option value="tiktok">TikTok</option></select></label>
+</div>
+<p id="mode" class="mb-4 text-sm text-lime-300"></p>
+<button data-action="rotate" class="secondary">Rotate IP · Airplane Mode</button>
+<p class="mt-3 text-sm text-zinc-400">Disconnects cellular for 5 seconds. Your carrier may assign the same IP.</p>
+</section>
+<div class="grid gap-3 sm:grid-cols-2">
+<section>
+<h2>Feed warm-up</h2>
+<label>Duration in minutes<input type="number" id="minutes" min="0.16666666666666666" step="any" max="60" value="1"></label>
+<label><input id="probe" type="checkbox"> 10-second swipe test · no likes</label>
+<label>Niche keywords<input id="niche" value="fitness,wellness"></label>
+<p class="my-4 text-sm text-zinc-400">Watch for 4–8 seconds per video and occasionally like matching content.</p>
+<button data-action="warmup">Start warm-up</button>
+</section>
+<section>
+<h2>Outreach</h2>
+<label><input id="story" type="checkbox" checked> View available story before messaging</label>
+<label>Audience<select id="source"><option value="followers">Followers</option><option value="commenters">Commenters on first visible post</option></select></label>
+<label>Competitor username<input id="target" placeholder="@username"></label>
+<label>DM template<textarea id="template">{Hi|Hello}! Explore getpurelabs.com</textarea></label>
+<label>Maximum recipients<input id="count" type="number" value="1" min="1" max="20"></label>
+<button data-action="outreach">Start outreach</button>
+</section>
+</div>
+<div id="studio" data-page="mobile"></div>
+<p id="error" role="alert" class="text-rose-300"></p>
+<section><h2 class="mb-4">Activity log · UTC</h2><pre id="logs" class="text-zinc-300"></pre></section>
+</main>
+<script src="/shell.js"></script>
+<script>
+const el=id=>document.getElementById(id), val=id=>el(id).value
+let devices=[], submitting=false
+async function api(path, options){
+ const r=await fetch('/api/mobile/'+path,options), data=await r.json()
+ if(!r.ok) throw Error(typeof data.detail==='string'?data.detail:'Check task fields and limits.')
+ return data
+}
+function selectDevice(){
+ const row=devices.find(d=>d.serial===val('device'))
+ document.querySelector('[data-action=rotate]').hidden=row.serial.startsWith('emulator-')
+ el('profile').replaceChildren(...row.profiles.map(p=>new Option(p.name+' · '+p.id,p.id)))
+ el('mode').textContent=val('device')==='SIM'?'Simulation · accelerated, no phone actions':row.serial.startsWith('emulator-')?'Android emulator · '+row.state:'Live USB · use cellular only, Wi-Fi and VPN off. '+row.state
+}
+async function refresh(){
+ devices=await api('devices')
+ let usb=[]
+ try{
+  usb=await api('devices?dry=false')
+  el('status').textContent=usb.length+' Android device(s) detected'
+ }catch(e){el('status').textContent='USB unavailable. Simulator ready.'}
+ devices.push(...usb)
+ el('device').replaceChildren(...devices.map(d=>new Option(d.model+' · '+d.serial,d.serial)))
+ selectDevice()
+}
+async function logs(){
+ const data=await api('logs')
+ el('logs').textContent=data.events.map(e=>[e.at,e.mode,e.task,e.message].join('  ')).join('\n')||'No activity yet.'
+ document.querySelectorAll('[data-action]').forEach(b=>b.disabled=data.busy||submitting)
+}
+async function run(kind){
+ el('error').textContent=''
+ const serial=val('device'), dry=serial==='SIM'
+ if(kind!=='rotate'&&!val('profile')) throw Error('Select an available Android profile.')
+ const body={dry,serial,platform:val('platform'),profile_user_id:Number(val('profile')||10)}
+ if(kind==='warmup') Object.assign(body,{duration_minutes:el('probe').checked?1/6:+val('minutes'),niche:el('probe').checked?'':val('niche')})
+ if(kind==='outreach') Object.assign(body,{story:el('story').checked,source:val('source'),target_username:val('target').trim()||(dry?'demo':''),spintax_dm_template:val('template'),max_actions:+val('count')})
+ const action=kind==='rotate'?'Disconnect cellular for 5 seconds':kind==='warmup'?'Scroll and like posts':'Send up to '+body.max_actions+' real DMs to '+body.source+' of '+body.target_username
+ if(!dry && !confirm(action+' on '+serial+'?'))return
+ body.confirm=!dry
+ submitting=true
+ try{await api(kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+ finally{submitting=false}
+ await logs()
+}
+function show(e){el('error').textContent=e.message}
+el('device').onchange=selectDevice
+el('refresh').onclick=()=>refresh().catch(show)
+document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>run(b.dataset.action).catch(show))
+refresh().catch(show);logs().catch(show);setInterval(()=>logs().catch(show),1500)
+</script>
+<script src="/studio.js"></script></body></html>

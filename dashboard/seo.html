@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SEO &amp; Traffic · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+
+<body>
+<main>
+<div class="micro">LAB · SEO SYNDICATION</div>
+<h1>SEO &amp; Traffic</h1>
+<p>Research topics, edit drafts and publish for getpurelabs.com.</p>
+<p id="notice" role="status"></p>
+<section>
+<h2><span>01</span> · Topic research</h2>
+<div class="row">
+<label>Keyword<input id="keyword" maxlength="140" placeholder="Enter a topic" list="history"></label>
+<datalist id="history"></datalist>
+<label>Competitor sitemap (optional)<input id="sitemap" placeholder="https://example.com/sitemap.xml"></label>
+</div>
+<details><summary>Request delays · 3–7 seconds</summary>
+<div class="row"><label>Minimum<input id="low" type="number" value="3" min="3" max="7"></label>
+<label>Maximum<input id="high" type="number" value="7" min="3" max="7"></label></div></details>
+
+<div class="row"><button id="research">Run research</button><button class="alt" id="saved">Load saved results</button></div>
+<div id="results"></div>
+</section>
+<section>
+<h2><span>02</span> · Article editor</h2>
+<div class="row"><label>Local model<select id="model"></select></label><button id="generate">Generate draft</button></div>
+<p>Uses the keyword above. If Ollama is unavailable, the editor loads an offline template.</p>
+<label>Saved drafts<select id="draft"></select></label>
+<div id="editor" hidden>
+<label>Title<input id="title" maxlength="200"></label>
+<label>Meta description<textarea id="meta" maxlength="200"></textarea></label>
+<label>Article · Markdown<textarea id="body"></textarea></label>
+<div class="row"><button id="save">Save changes</button><button class="alt" id="md">Export Markdown</button><button class="alt" id="html">Export HTML</button></div>
+</div></section>
+<section>
+<h2><span>03</span> · Publish</h2>
+<p>Review claims and links before publishing. Set API credentials in data/seo-config.json. Medium uses a signed-in browser profile.</p>
+<div class="row"><label>Destination<select id="platform"><option value="wordpress">WordPress</option><option value="blogger">Blogger</option><option value="telegraph">Telegraph</option><option value="medium">Medium</option></select></label>
+<label id="profileLabel">Browser profile<select id="profile"></select></label></div>
+<p id="config"></p>
+<button id="publish">Publish article</button>
+<div id="publication"></div>
+</section>
+<section>
+<h2><span>04</span> · Search discovery</h2>
+<p>IndexNow requires a verified site key. RSS notifies the configured hub about your updated feed. Neither guarantees indexing.</p>
+<label>Published URL on your site<input id="url" type="url" placeholder="https://getpurelabs.com/…"></label>
+<p id="discovery"></p>
+<div class="row"><button id="indexnow">Submit to IndexNow</button><button class="alt" id="rss">Ping RSS hubs</button><button id="xmlrpc">Ping XML-RPC services</button></div>
+</section>
+<div id="studio" data-page="seo"></div>
+<section><h2>Activity · UTC</h2><pre id="logs"></pre></section>
+</main>
+<script src="/shell.js"></script>
+<script>
+const el=id=>document.getElementById(id),val=id=>el(id).value.trim()
+let state,active='',dirty=false
+async function api(path,method='GET',body){
+ const res=await fetch('/api/seo/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ const data=await res.json()
+ if(!res.ok)throw Error(Array.isArray(data.detail)?data.detail.map(x=>x.loc.at(-1)+' '+x.msg).join(', '):data.detail)
+ return data
+}
+async function logs(){el('logs').textContent=(await api('logs')).map(r=>[r.at,r.action,r.message].join(' · ')).join('\n')||'No activity yet.'}
+function configure(){
+ const platform=val('platform')
+ el('profileLabel').style.display=platform==='medium'?'block':'none'
+ el('config').textContent=state.missing[platform].length?'Missing settings: '+state.missing[platform].join(', '):''
+ el('discovery').textContent=[...state.missing.indexnow,...state.missing.rss].map(k=>k+' missing').join(' · ')
+}
+async function refresh(){
+ state=await api('state')
+ const selected=val('model')||state.default
+ el('model').replaceChildren(new Option('Automatic',''),new Option('Offline template','offline'),...state.models.map(m=>new Option(m,m)))
+ if(selected)el('model').value=selected
+ el('draft').replaceChildren(...state.drafts.map(d=>new Option('#'+d.id+' · '+d.title+' · '+d.source,d.id)))
+ if(active)el('draft').value=active
+ el('history').replaceChildren(...state.keywords.map(d=>new Option(d.keyword,d.keyword)))
+ el('publication').replaceChildren(...state.publications.map(d=>{
+  const a=document.createElement('a');a.textContent='#'+d.draft+' · '+d.platform+' · '+d.url;a.href=d.url;a.target='_blank';a.rel='noopener';a.style.display='block';return a
+ }))
+ configure()
+}
+async function load(id){
+ if(!id)return
+ const d=await api('drafts/'+id)
+ active=String(id);el('draft').value=active
+ for(const k of ['title','meta','body'])el(k).value=d[k]
+ el('editor').hidden=false;dirty=false
+}
+async function save(){
+ if(!active)throw Error('Select a draft first.')
+ if(dirty){
+  await api('drafts/'+active,'PUT',{title:val('title'),meta:val('meta'),body:val('body')})
+  dirty=false;await refresh()
+ }
+}
+function show(rows){
+ el('results').replaceChildren()
+ if(!rows.length)el('results').textContent='No results. Check the activity log.'
+ for(const row of rows){
+  const n=document.createElement(row.kind==='Sitemap'?'p':'button')
+  n.textContent=row.kind+' · '+row.value;n.className='alt'
+  if(n.tagName==='BUTTON')n.onclick=()=>el('keyword').value=row.value
+  el('results').append(n)
+ }
+}
+function vpn(){if(!protonConfirmed())throw Error('Confirm Proton VPN first.')}
+async function run(fn){
+ const controls=[...document.querySelector('main').querySelectorAll('button,select,input,textarea')]
+ controls.forEach(c=>c.disabled=true)
+ el('notice').textContent='Working…'
+ try{el('notice').textContent=await fn()||'Done'}
+ catch(e){el('notice').textContent=e.message}
+ finally{controls.forEach(c=>c.disabled=false);logs().catch(console.error)}
+}
+const bind=(id,fn)=>el(id).onclick=()=>run(fn)
+el('editor').oninput=()=>dirty=true
+el('platform').onchange=configure
+el('draft').onchange=()=>run(async()=>{const id=val('draft');if(dirty)await save();await load(id)})
+bind('saved',async()=>show(await api('research?keyword='+encodeURIComponent(val('keyword')))))
+bind('research',async()=>{
+ vpn();show(await api('research','POST',{keyword:val('keyword'),vpn:protonConfirmed(),sitemap:val('sitemap'),minimum:+val('low'),maximum:+val('high')}));await refresh()
+})
+bind('generate',async()=>{
+ if(dirty)await save()
+ const d=await api('drafts','POST',{keyword:val('keyword'),model:val('model'),vpn:protonConfirmed()})
+ active=String(d.id);await refresh();await load(active);return d.warning||'Draft created · '+d.source
+})
+bind('save',save)
+for(const k of ['html','md'])bind(k,async()=>{ 
+ await save()
+ const response=await fetch('/api/seo/drafts/'+active+'/export/'+k)
+ if(!response.ok)throw Error('Export failed. Try saving the draft again.')
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(await response.blob())
+ link.download='purelabs-'+active+'.'+k
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+})
+bind('publish',async()=>{
+ vpn();await save()
+ const platform=val('platform')
+ if(!confirm('Publish “'+val('title')+'” publicly on '+platform+' now?'))return 'Cancelled'
+ const r=await api('drafts/'+active+'/publish/'+platform,'POST',{vpn:protonConfirmed(),confirm:true,profile:val('profile')})
+ el('url').value=r.url;await refresh();return 'Published · '+r.url
+})
+for(const k of ['indexnow','rss','xmlrpc'])bind(k,async()=>{
+ if(!confirm(k!=='indexnow'?'Notify configured '+k+' services?':'Submit '+val('url')+' to IndexNow?'))return 'Cancelled'
+ const r=await api('notify/'+k,'POST',{url:val('url'),confirm:true,vpn:protonConfirmed()});await refresh();return r.results.map(x=>x.host+' · '+(x.status||'unreachable')+' · '+(x.ok?'submitted':x.error)).join(' / ')
+})
+run(async()=>{
+ await refresh();await load(val('draft'))
+ const profiles=await (await fetch('/api/antidetect/profiles')).json()
+ el('profile').replaceChildren(...profiles.map(p=>new Option(p.profile_name,p.id)))
+ return 'Ready'
+})
+setInterval(()=>logs().catch(console.error),2500)
+</script>
+<script src="/studio.js"></script></body></html>

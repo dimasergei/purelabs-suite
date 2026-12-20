@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Video Factory · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+<body>
+<main>
+<div class="micro">LAB · VIDEO ENGINE</div>
+<h1>Video Factory</h1>
+<p class="mt-3 text-zinc-400">Prepare a video you own or have permission to use.</p>
+<form class="my-8 rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
+<details open><summary>Vertical variants · 1080 × 1920</summary>
+<label>Outputs per URL<input id="variants" type="number" min="1" max="5" value="1" required></label>
+<div class="row"><label><input id="speed_shift" type="checkbox" checked> Speed 1.01–1.03×</label>
+<label><input id="pitch_shift" type="checkbox" checked> Pitch ±1%</label>
+<label><input id="color" type="checkbox" checked> Brightness and color</label>
+<label><input id="grain" type="checkbox" checked> Fine grain</label></div>
+<small>5% zoom · Source metadata removed. For captions, select the downloaded source below.</small></details>
+<label for="url" class="font-medium">Video URL</label>
+<div class="my-4 flex flex-wrap gap-3">
+<div class="flex-auto min-w-0"><input id="url" type="url" required placeholder="https://…" class="min-w-0 flex-auto rounded-lg bg-zinc-950 p-3 ring-1 ring-zinc-700"></div>
+<button class="cursor-pointer rounded-lg bg-lime-300 px-5 py-3 font-semibold text-black hover:bg-lime-200">Process video →</button>
+</div>
+
+<p id="error" role="alert" class="text-rose-300"></p>
+</form>
+<div id="studio" data-page="index"></div>
+<h2 class="mb-4 text-xl font-semibold">Recent jobs</h2>
+<section id="jobs"></section>
+<template id="card">
+<article class="rounded-xl border border-zinc-800 p-5">
+<div class="flex justify-between"><b class="text-lime-300"></b><small class="text-zinc-400"></small></div>
+<pre class="my-3 text-sm whitespace-pre-wrap break-all text-zinc-400"></pre>
+<video hidden controls preload="metadata" class="mb-4 max-h-96 w-full rounded-lg bg-black"></video>
+<a hidden class="font-medium text-lime-300 underline">Download MP4</a>
+</article>
+</template>
+</main>
+<script src="/shell.js"></script>
+<script>
+const $ = s => document.querySelector(s)
+async function refresh(){
+ try {
+  const res = await fetch('/jobs')
+  if(!res.ok) throw Error('Could not load jobs')
+  const rows = await res.json()
+  const list = $('#jobs')
+  if(!rows.length) list.textContent = 'No jobs yet.'
+  else if(!list.children.length) list.textContent = ''
+  for(const job of rows.reverse()){
+   let card = document.getElementById(job.id)
+   if(!card){
+    card = $('#card').content.firstElementChild.cloneNode(true)
+    card.id = job.id
+    list.prepend(card)
+   }
+   card.querySelector('small').textContent = job.id.slice(0,8)
+   card.querySelector('b').textContent = job.status
+   card.querySelector('pre').textContent = job.log
+   const video = card.querySelector('video'), link = card.querySelector('a')
+   if(job.file && video.hidden){
+    video.hidden = link.hidden = false
+    video.src = '/videos/'+job.id
+    link.href = video.src+'?download=true'
+    if(job.captions){const sub=link.cloneNode();sub.href=video.src+"/captions";sub.textContent=" · Download SRT";card.append(sub)}
+   }
+  }
+  while(list.children.length>500) list.lastElementChild.remove()
+ } catch(e){ $('#error').textContent = e.message }
+}
+$('form').onsubmit = async e => {
+ e.preventDefault()
+ $('#error').textContent = ''
+ $('form button').disabled = true
+ try{
+  if(!protonConfirmed()) throw Error("Confirm Proton VPN in the sidebar first.")
+  const res = await fetch('/jobs',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({url:$('#url').value,variants:+$('#variants').value,...Object.fromEntries(['speed_shift','pitch_shift','color','grain'].map(k=>[k,$('#'+k).checked])),vpn:protonConfirmed()})})
+  if(!res.ok){
+   const {detail}=await res.json()
+   throw Error(typeof detail==='string'?detail:'Check the URL and variant count.')
+  }
+  $('form').reset()
+  await refresh()
+ }catch(e){ $('#error').textContent = e.message }
+ finally{ $('form button').disabled = false }
+}
+refresh()
+setInterval(refresh,2000)
+</script>
+<script src="/studio.js"></script></body></html>

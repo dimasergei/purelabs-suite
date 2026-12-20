@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser Profiles · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+
+<body>
+<main>
+<div class="micro">LAB · BROWSER PROFILES</div>
+<h1>Browser Profiles</h1>
+<p>Each browser profile keeps its own cookies, local storage and sign-ins on this Mac.</p>
+<details open id="creator"><summary>New profile</summary>
+<form id="new">
+<div class="fields">
+<label>Profile name<input required name="profile_name" maxlength="80" placeholder="Storefront QA"></label>
+<label>Engine<select name="engine"><option value="camoufox">Camoufox</option><option value="chromium">Chromium</option></select></label>
+<datalist id="presets"><option value="390x844">Mobile</option><option value="1280x800">Laptop</option><option value="1920x1080">Desktop</option></datalist>
+<label>Viewport<input list="presets" required name="viewport" value="1280x800" pattern="[1-9][0-9]{2,3}x[1-9][0-9]{2,3}"></label>
+<label>Timezone<input required name="timezone" value="America/Toronto"></label>
+<label>Locale<input required name="locale" value="en-CA"></label>
+</div>
+<label>User agent (optional)<input name="user_agent" placeholder="Chromium default"></label>
+<label>Notes<textarea rows="2" name="notes" placeholder="Avoid storing passwords or other secrets"></textarea></label>
+<button>Create profile</button>
+</form></details>
+<section>
+<h2>Saved profiles</h2>
+<select id="profiles" aria-label="Saved profiles"></select>
+<p id="info"></p>
+<form id="launch">
+<label><input id="geoip" type="checkbox"> Camoufox · use external IP lookup to set location and timezone</label>
+<label>Start URL (optional)<input id="url" type="url" placeholder="Leave blank for a new tab"></label>
+<p>Check Proton VPN before browsing external sites. This page cannot verify your VPN status.</p>
+<div class="flex gap-3 flex-wrap">
+<button id="open">Launch browser</button>
+<button class="alt" type="button" id="close">Close browser</button>
+<button class="alt" type="button" id="remove">Delete profile</button>
+</div></form>
+<details><summary>Storefront preference cookies</summary>
+<p>Transfer theme, language, locale and currency from an open getpurelabs.com profile. Sign-ins stay in the profile.</p>
+<label>Preference JSON<input type="file" id="prefs" accept=".json"></label>
+<button id="importPrefs">Import preferences</button>
+<button id="exportPrefs">Export preferences</button></details>
+</section>
+<section><h2>Offline OCR test</h2>
+<label>Local test image<input id="sample" type="file" accept="image/png,image/jpeg,image/webp"></label>
+<button id="recognize">Read image</button> <output id="result"></output></section>
+<div id="studio" data-page="antidetect"></div>
+<p role="alert" class="text-rose-300" id="error"></p>
+<section><h2>Session log · UTC</h2><pre id="logs"></pre></section>
+</main>
+<script src="/shell.js"></script>
+<script>
+const el=id=>document.getElementById(id), list=el('profiles')
+let rows=[],busy=false
+async function api(path,method='GET',body){
+ const res=await fetch('/api/antidetect/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ const data=await res.json()
+ if(!res.ok) throw Error(Array.isArray(data.detail)?data.detail.map(d=>d.loc.at(-1)+' · '+d.msg).join('\n'):data.detail)
+ return data
+}
+function show(){
+ const p=rows.find(x=>x.id===list.value)
+ el('info').textContent=p?[p.running?'Running':'Closed',p.viewport,p.timezone,p.locale].join(' · ')+'\n'+p.notes:'Create a profile to get started.'
+ el('open').disabled=busy||!p||p.running
+ el('close').disabled=busy||!p?.running
+ el('remove').disabled=busy||!p||p.running
+ list.disabled=busy||!p
+}
+async function refresh(id){
+ const [next,logs]=await Promise.all([api('profiles'),api('logs')])
+ const selected=id||list.value
+ if(JSON.stringify(next)!==JSON.stringify(rows)){
+  rows=next
+  list.replaceChildren(...rows.map(p=>new Option(p.profile_name,p.id)))
+  if(rows.some(p=>p.id===selected))list.value=selected
+ }
+ show()
+ el('logs').textContent=logs.map(l=>[l.at,l.profile_name,l.message].join('  ·  ')).join('\n')||'No sessions yet.'
+}
+function error(e){el('error').textContent=e.message}
+async function action(fn){
+ if(busy)return
+ busy=true;show();el('error').textContent=''
+ try{await refresh(await fn())}catch(e){error(e)}
+ finally{busy=false;show()}
+}
+el('importPrefs').onclick=()=>action(async()=>{
+ const f=el('prefs').files[0]
+ if(!f||f.size>4096)throw Error('Choose a small preference JSON file.')
+ const body=JSON.parse(await f.text())
+ if(!body.values)throw Error('Expected preference values.')
+ await api('profiles/'+list.value+'/preferences','POST',body)
+ el('prefs').value=''
+})
+el('exportPrefs').onclick=()=>action(async()=>{
+ const data=await api('profiles/'+list.value+'/preferences','POST',{})
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
+ a.download='storefront-preferences.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+})
+el('recognize').onclick=async()=>{
+ const file=el('sample').files[0]
+ if(!file)return error(Error('Select a test image.'))
+ const body=new FormData();body.append('file',file)
+ el('result').textContent='Reading…'
+ try{
+  const res=await fetch('/api/antidetect/solve-captcha',{method:'POST',body})
+  const data=await res.json()
+  el('result').textContent=res.ok?(data.text||'No text recognized'):data.detail
+ }catch(e){el('result').textContent=e.message}
+}
+list.onchange=show
+el('new').onsubmit=e=>{
+ e.preventDefault()
+ action(async()=>{
+  const p=await api('profiles','POST',Object.fromEntries(new FormData(el('new'))))
+  el('new').reset();el('creator').open=false
+  return p.id
+ })
+}
+el('launch').onsubmit=e=>{
+ e.preventDefault()
+ const url=el('url').value.trim()||null
+ if((url||el("geoip").checked)&&!protonConfirmed())return alert('Confirm Proton VPN in the sidebar first.')
+ action(async()=>{await api('profiles/'+list.value+'/launch','POST',{url,geoip:el('geoip').checked,vpn_confirmed:protonConfirmed()})})
+}
+el('close').onclick=()=>action(async()=>{await api('profiles/'+list.value+'/close','POST')})
+el('remove').onclick=()=>{
+ if(confirm('Permanently delete '+list.selectedOptions[0].text+' and all its local browser data?'))
+ action(async()=>{await api('profiles/'+list.value,'DELETE')})
+}
+show();refresh().catch(error)
+setInterval(()=>{if(!busy)refresh().catch(error)},3000)
+</script>
+<script src="/studio.js"></script></body></html>

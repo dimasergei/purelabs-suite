@@ -1,0 +1,17 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.sqlite
+*.sqlite3
+*.db
+.env
+.DS_Store
+data/
+profiles/
+browser_data/
+output/
+videos/
+*.mp4
+*.mov
+*.app/

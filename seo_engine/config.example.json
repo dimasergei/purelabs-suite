@@ -1,0 +1,16 @@
+{
+  "SITE_HOST": "getpurelabs.com",
+  "OLLAMA_MODEL": "",
+  "WP_SITE": "",
+  "WP_USER": "",
+  "WP_APP_PASSWORD": "",
+  "BLOGGER_ID": "",
+  "BLOGGER_TOKEN": "",
+  "TELEGRAPH_TOKEN": "",
+  "INDEXNOW_KEY": "",
+  "RSS_FEED": "",
+  "RSS_HUBS": [],
+  "XMLRPC_ENDPOINTS": [],
+  "CHECK_PROXIES": [],
+  "RSS_HUB": "https://pubsubhubbub.appspot.com/"
+}
