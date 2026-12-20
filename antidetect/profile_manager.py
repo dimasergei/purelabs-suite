@@ -9,12 +9,17 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from playwright.async_api import Error as BrowserError
-from playwright.async_api import async_playwright
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from mobile_bot import tether
 from seo_engine import store
+
+try:
+    from playwright.async_api import Error as BrowserError
+    from playwright.async_api import async_playwright
+except ImportError:
+    BrowserError = RuntimeError
+    async_playwright = None
 
 try:
     from camoucat.async_api import AsyncCamoufox
@@ -216,6 +221,8 @@ class Profiles:
                     proxy["username"] = row["proxy_username"]
                     proxy["password"] = row.get("proxy_password", "")
 
+            if engine != "camoufox" and async_playwright is None:
+                raise HTTPException(503, "Install Playwright to launch Chromium")
             try:
                 if engine == "camoufox":
                     if AsyncCamoufox is None:

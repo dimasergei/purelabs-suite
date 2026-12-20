@@ -58,6 +58,37 @@ class Workbenches(unittest.IsolatedAsyncioTestCase):
         r = await self.check("GET", "/settings?panel=1")
         self.assertEqual(r.headers["X-Frame-Options"], "DENY")
 
+    async def test_overview(self):
+        async def summary():
+            return (await self.check("GET", API + "/overview")).json()
+
+        empty = await summary()
+        self.assertEqual(empty["audits"], [])
+        self.assertEqual(len(empty["trend"]), 14)
+        engine.store.query("""INSERT INTO trackers(keyword,active) VALUES
+                          ('research',1),('Research',1),('disabled',0)""")
+        engine.outreach.query("""INSERT INTO prospects(campaign,url,stage,placement)
+                              VALUES('News','https://example.org','Live','https://example.org/story')""")
+        web.query(
+            "INSERT INTO jobs(id,status) VALUES('a','Queued'),('b','Processing'),('c','Ready')"
+        )
+        engine.enqueue(engine.Run(kind="fixer", vpn=True))
+        for domain in ("getpurelabs.com", "other.test"):
+            root = f"https://{domain}/"
+            key = report.start(root, "{}")
+            report.save(key, report.Page(url=root, depth=0, status=200))
+            report.save(
+                key,
+                report.Page(
+                    url=root + "broken", depth=1, status=404, issues=["HTTP error"]
+                ),
+            )
+            report.finish(key, "Complete", "", {root + "unseen"}, True)
+        data = await summary()
+        self.assertEqual((data["keywords"], data["links"], data["videos"]), (1, 1, 2))
+        self.assertEqual(data["trend"][-1]["runs"], 1)
+        self.assertEqual([r["score"] for r in data["audits"]], [50])
+
     async def test_daily_schedule_persistence_and_duplicates(self):
         data = (await self.check("GET", API)).json()
         self.assertEqual(data["plan"]["target"], "getpurelabs.com")

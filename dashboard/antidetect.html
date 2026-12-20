@@ -64,7 +64,7 @@
 <button id="recognize">Read image</button> <output id="result"></output></section>
 <details open><summary>Workflow variables and verification</summary>
 <label>CSV for this run only · up to 100 rows<input id="dataset" type="file" accept=".csv,text/csv"></label>
-<small>Use {{column_name}} in selectors or values. Steps count from 1. Branch forward when a selector is absent, or place Retry before a step. Complete Turnstile, reCAPTCHA, Arkose and SMS checks in the open browser within three minutes.</small>
+<small>Use {{column_name}} in selectors or values. Steps count from 1. Branch forward when a selector is absent, or place Retry before a step. For manual CAPTCHA or SMS verification, select the challenge or code field. Submit in the open browser within three minutes. The workflow resumes when the selected control closes.</small>
 </details>
 <div id="studio" data-page="antidetect"></div>
 <p role="alert" class="text-rose-300" id="error"></p>

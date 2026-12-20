@@ -233,12 +233,27 @@ async def run(req: Run):
                         400, "Image tests require a local or PureLabs page"
                     )
                 image = await page.locator(step.selector).screenshot(type="png")
-                readings.append(
-                    await asyncio.to_thread(profiles.solve_image_captcha, image)
-                )
+                try:
+                    value = await asyncio.to_thread(profiles.solve_image_captcha, image)
+                except (RuntimeError, ImportError):
+                    value = ""
+                if not value:
+                    await page.bring_to_front()
+                    log(
+                        "Local image reading unavailable. Review the test image in the browser."
+                    )
+                    value = "Manual image review required"
+                readings.append(value)
             elif step.action in ("sms_otp", "manual_challenge"):
-                log("Complete verification in the browser within three minutes")
-                await manual_check(page, step.selector, otp=step.action == "sms_otp")
+                action = (
+                    "Submit your SMS code"
+                    if step.action == "sms_otp"
+                    else "Complete the challenge"
+                )
+                log(
+                    f"{action} in the browser within three minutes. The step resumes when the control closes."
+                )
+                await manual_check(page, step.selector)
             elif step.action == "scroll":
                 await smooth_scroll(page, int(value))
                 await page.wait_for_timeout(700)

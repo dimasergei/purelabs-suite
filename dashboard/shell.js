@@ -278,3 +278,202 @@ if(get('feed')){
  activity()
 }
 })()
+
+// Shared presentation primitives. Provider data is always rendered as text or
+// caller-created DOM nodes. Table state lives only as long as its container.
+;(()=>{
+const node=(tag,cls,text)=>{
+ const n=document.createElement(tag)
+ if(cls)n.className=cls
+ if(text!=null)n.textContent=text
+ return n
+}
+function pill(text,tone='neutral'){
+ const n=node('span','pill psBadge',text)
+ n.dataset.tone=tone
+ return n
+}
+function delta(number,suffix='',invert=false){
+ if(number==null||!Number.isFinite(Number(number)))return pill('—')
+ const n=Number(number),good=invert?n<0:n>0
+ const el=pill((n>0?'↑ ':n<0?'↓ ':'')+Math.abs(n).toLocaleString(undefined,{maximumFractionDigits:2})+suffix,n===0?'neutral':good?'green':'red')
+ el.classList.add('psDelta')
+ return el
+}
+function drawer(title,content){
+ const dialog=node('dialog','psDrawer'),bar=node('header'),close=node('button','','Done')
+ close.type='button'
+ bar.append(node('h2','',title),close)
+ dialog.setAttribute('aria-label',title)
+ dialog.append(bar,content)
+ document.body.append(dialog)
+ const opener=document.activeElement
+ close.onclick=()=>dialog.close()
+ dialog.onclose=()=>{dialog.remove();opener?.focus({preventScroll:true})}
+ dialog.onclick=e=>{
+  if(e.target===dialog&&e.clientX<dialog.getBoundingClientRect().left)dialog.close()
+ }
+ dialog.showModal()
+ return ()=>dialog.close()
+}
+
+let series=0
+function chart(container,points,options={}){
+ const {color='#0071e3',height=150,unit='',label='Trend',compact=false,invert=false}=options
+ const data=points.filter(p=>p.value!=null&&Number.isFinite(+p.value))
+ container.replaceChildren()
+ if(!data.length){
+  if(!compact)container.append(node('p','psEmpty',options.empty||'No observations yet.'))
+  return
+ }
+ const values=data.map(p=>+p.value)
+ let low=options.min??Math.min(...values),high=options.max??Math.max(...values)
+ if(low===high){high=low+1;if(options.min==null)low-=1}
+ const ns='http://www.w3.org/2000/svg'
+ function svg(tag,attrs){
+  const n=document.createElementNS(ns,tag)
+  for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v)
+  return n
+ }
+ const box=node('div','psChart'+(compact?' psSpark':'')),h=Math.max(24,height)
+ const plot=svg('svg',{viewBox:'0 0 500 '+h,preserveAspectRatio:'none',role:'img'})
+ box.style.height=h+'px'
+ const fmt=n=>Number(n).toLocaleString(undefined,{maximumFractionDigits:2})+unit
+ const desc=svg('title',{})
+ desc.textContent=label+' · '+data.map(p=>p.label+' '+fmt(p.value)).join(', ')
+ const id='psGradient'+(++series)
+ const gradient=svg('linearGradient',{id,x1:'0%',x2:'0%',y1:'0%',y2:'100%'})
+ for(const [offset,alpha] of [[0,.2],[1,.015]])gradient.append(svg('stop',{offset,'stop-color':color,'stop-opacity':alpha}))
+ plot.append(desc,gradient)
+ box.append(plot)
+ const coords=values.map((value,i)=>{
+  const ratio=Math.max(0,Math.min(1,(value-low)/(high-low)))
+  return [data.length===1?250:i*500/(data.length-1),5+(h-10)*(invert?ratio:1-ratio)]
+ })
+ if(!compact){
+  for(const t of [0,.5,1]){
+   const y=5+(h-10)*t
+   plot.append(svg('line',{x1:0,x2:500,y1:y,y2:y,stroke:'#e1e4ec','stroke-dasharray':'4 4'}))
+   const tick=node('span','psTick',fmt(low+(high-low)*(invert?t:1-t)))
+   tick.style.top=y+'px';box.append(tick)
+  }
+  const x=node('div','psAxis')
+  for(const i of new Set([0,...(data.length>3?[Math.floor(data.length/2)]:[]),data.length-1]))x.append(node('span','',data[i].label))
+  box.append(x)
+ }
+ if(data.length>1){
+  const d='M'+coords.map(p=>p.join(',')).join(' L')
+  plot.append(svg('path',{d:d+' L500,'+h+' L0,'+h+' Z',fill:'url(#'+id+')'}))
+  plot.append(svg('path',{d,stroke:color,fill:'none','stroke-width':compact?1.8:2.4,'stroke-linejoin':'round','stroke-linecap':'round','vector-effect':'non-scaling-stroke'}))
+ }
+ const marker=node('span','psMarker')
+ marker.style.background=color
+ const tip=node('span','psChartTip')
+ tip.hidden=true
+ function highlight(i,active){
+  const [x,y]=coords[i]
+  marker.style.left=x/5+'%';marker.style.top=y+'px'
+  tip.textContent=data[i].label+' · '+fmt(values[i])
+  tip.style.left=Math.max(20,Math.min(80,x/5))+'%'
+  tip.style.top=y+'px';tip.hidden=!active
+ }
+ box.append(marker,tip);highlight(data.length-1,false)
+ if(compact&&data.length>1)marker.hidden=true
+ if(!compact){
+  plot.onpointermove=e=>{
+   const r=plot.getBoundingClientRect()
+   highlight(Math.round(Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))*(data.length-1)),true)
+  }
+  plot.onpointerleave=()=>highlight(data.length-1,false)
+ }
+ container.append(box)
+ return box
+}
+const tableState=new WeakMap()
+const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'})
+function table(container,rows,columns,options={}){
+ const {pageSize=8,empty='No records yet.',placeholder='Filter rows…'}=options
+ const signature=columns.map(c=>c.key).join('|')
+ let state=tableState.get(container)
+ if(!state||state.signature!==signature||!container.contains(state.frame)){
+  const frame=node('div','psTable'),tools=node('div','psTableTools'),filter=node('input')
+  filter.type='search';filter.placeholder=placeholder;filter.setAttribute('aria-label',placeholder)
+  const count=node('small'),viewport=node('div','psScroller'),grid=node('table')
+  grid.setAttribute('aria-label',options.label||placeholder)
+  tools.append(filter,count);viewport.append(grid)
+  const footer=node('div','psPager'),back=node('button','','Previous'),next=node('button','','Next'),page=node('small')
+  back.type=next.type='button'
+  footer.append(back,page,next)
+  frame.append(tools,viewport,footer)
+  container.replaceChildren(frame)
+  state={frame,signature,grid,tools,filter,count,footer,back,next,page,index:0,sort:null,direction:1}
+  tableState.set(container,state)
+ }
+ const {grid,tools,filter,count,footer,back,next,page}=state
+ const read=(row,col)=>col.value?col.value(row):row[col.key]
+ function draw(){
+  const term=filter.value.trim().toLowerCase()
+  const matching=term?rows.filter(r=>columns.some(c=>String(read(r,c)??'').toLowerCase().includes(term))):[...rows]
+  const sort=columns.find(c=>c.key===state.sort)
+  if(sort)matching.sort((a,b)=>{
+   const x=read(a,sort),y=read(b,sort)
+   if(x==null||y==null)return Number(x==null)-Number(y==null)
+   return state.direction*(typeof x==='number'&&typeof y==='number'?x-y:collator.compare(x,y))
+  })
+  grid.replaceChildren()
+  const header=grid.createTHead().insertRow(),body=grid.createTBody()
+  for(const col of columns){
+   const th=node('th')
+   th.scope='col';header.append(th)
+   if(col.sortable===false||!col.label){th.textContent=col.label||'';continue}
+   const active=state.sort===col.key
+   th.setAttribute('aria-sort',active?(state.direction===1?'ascending':'descending'):'none')
+   const btn=node('button','',col.label)
+   btn.type='button'
+   btn.onclick=()=>{
+    state.direction=active?-state.direction:1;state.sort=col.key;state.index=0
+    draw();grid.tHead.rows[0].cells[columns.indexOf(col)].firstChild.focus({preventScroll:true})
+   }
+   th.append(btn)
+  }
+  const pages=Math.max(1,Math.ceil(matching.length/pageSize))
+  state.index=Math.max(0,Math.min(state.index,pages-1))
+  for(const row of matching.slice(state.index*pageSize,(state.index+1)*pageSize)){
+   const tr=body.insertRow()
+   for(const col of columns){
+    const td=tr.insertCell()
+    const item=col.render?col.render(row):read(row,col)
+    td.append(item??'—')
+   }
+   if(options.expand){
+    const detail=body.insertRow(),cell=detail.insertCell()
+    cell.colSpan=columns.length;detail.hidden=true;detail.className='psExpanded'
+    const btn=node('button','psExpand','›');btn.type='button'
+    btn.setAttribute('aria-label','Toggle run details')
+    tr.cells[0].prepend(btn)
+    function toggle(open){
+     detail.hidden=!open;btn.setAttribute('aria-expanded',String(open))
+     if(open&&!cell.hasChildNodes())cell.append(options.expand(row))
+     if(open)state.expanded.add(row.id);else state.expanded.delete(row.id)
+    }
+    state.expanded??=new Set()
+    toggle(state.expanded.has(row.id))
+    btn.onclick=()=>toggle(detail.hidden)
+   }
+  }
+  if(!matching.length){
+   const td=body.insertRow().insertCell()
+   td.colSpan=columns.length;td.className='psEmpty'
+   td.textContent=term?'No results match this filter.':empty
+  }
+  tools.hidden=options.search===false||(!rows.length&&!term)
+  count.textContent=term?matching.length+' of '+rows.length:rows.length+' '+(rows.length===1?'record':'records')
+  page.textContent=(state.index+1)+' / '+pages
+  footer.hidden=pages<=1;back.disabled=!state.index;next.disabled=state.index>=pages-1
+ }
+ filter.oninput=()=>{state.index=0;draw()}
+ back.onclick=()=>{state.index--;draw()};next.onclick=()=>{state.index++;draw()}
+ draw()
+}
+window.Pure={pill,delta,drawer,chart,table}
+})()

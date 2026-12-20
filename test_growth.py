@@ -68,6 +68,41 @@ class Growth(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result.json()["proxy_active"])
             self.assertIn("p%40ss", factory.call_args.kwargs["proxy"])
 
+    async def test_usb_and_emulator_on_one_host(self):
+        dm = scheduler.dm
+        devices = [
+            MagicMock(
+                serial="USB", state="device", tags={"usb": "1-1", "model": "Android"}
+            ),
+            MagicMock(serial="emulator-5554", state="device", tags={}),
+            MagicMock(serial="other:5555", state="device", tags={}),
+        ]
+
+        def shell(serial, *args):
+            if args[0] == "pm":
+                number = 10 if serial == "USB" else 11
+                return f"UserInfo{{0:Owner:c13}} running\nUserInfo{{{number}:Work:1030}} running"
+            if args[0] == "dumpsys":
+                return "Active default network: 12\nnetwork{12} CELLULAR"
+            return "0"
+
+        with (
+            patch.object(dm.adbutils.adb, "list", return_value=devices),
+            patch.object(dm.adbutils.adb, "device", side_effect=lambda serial: serial),
+            patch.object(dm, "shell", side_effect=shell),
+        ):
+            rows = (await self.check("GET", "/api/mobile/devices?dry=false")).json()
+            self.assertEqual([d["serial"] for d in rows], ["USB", "emulator-5554"])
+            results = []
+            for row in rows:
+                path = "/api/mobile/devices/" + row["serial"] + "/network?dry=false"
+                info = (await self.check("GET", path)).json()
+                results.append((info["type"], info["profiles"], info["airplane_mode"]))
+            self.assertEqual(
+                results,
+                [("CELLULAR", [10], "READY"), ("EMULATOR", [11], "UNSUPPORTED")],
+            )
+
     async def test_workflow(self):
         key = pm.manager.create(pm.Profile(profile_name="CSV"))["id"]
         page = MagicMock()

@@ -12,7 +12,6 @@ from pathlib import Path
 
 import httpx
 from imageio_ffmpeg import get_ffmpeg_exe
-from PIL import Image, ImageOps
 
 from . import DATA, uniqueizer
 
@@ -37,6 +36,7 @@ def files(folder, types):
 def ffmpeg(*args, cwd=None):
     result = subprocess.run(
         [get_ffmpeg_exe(), "-nostdin", "-v", "error", "-y", *args],
+        check=False,
         cwd=cwd,
         capture_output=True,
         timeout=7200,
@@ -50,6 +50,7 @@ def recognize(raw):
     # A native inference crash must not terminate the dashboard and scheduler.
     worker = subprocess.run(
         [sys.executable, "-m", "video_factory.whisper_worker"],
+        check=False,
         cwd=Path(__file__).resolve().parents[1],
         input=raw,
         capture_output=True,
@@ -78,7 +79,7 @@ def word_timings(audio, transcript=""):
     if not duration:
         raise ValueError("Empty audio track")
     if transcript.strip():
-        result = {"segments": [dict(text=transcript, start=0, end=duration)]}
+        result = {"segments": [{"text": transcript, "start": 0, "end": duration}]}
     else:
         result = recognize(raw)
     words = []
@@ -142,30 +143,38 @@ def lipsync_avatar(source, voice, work, mode):
                 "Configure LIPSYNC_COMMAND with {video}, {audio} and {output}"
             )
         args = [arg.format(video=source, audio=voice, output=output) for arg in command]
-        result = subprocess.run(args, timeout=3600, capture_output=True)
+        result = subprocess.run(args, timeout=3600, capture_output=True, check=False)
         if result.returncode:
             raise RuntimeError("Lip sync command failed")
     elif mode == "remote":
         url = setting("LIPSYNC_ENDPOINT")
-        if not url.startswith("https://"):
+        endpoint = httpx.URL(url)
+        if endpoint.scheme != "https" or not endpoint.host or endpoint.userinfo:
             raise ValueError("Configure an HTTPS LIPSYNC_ENDPOINT")
-        with source.open("rb") as video, Path(voice).open("rb") as audio:
-            with httpx.stream(
+        key = setting("LIPSYNC_API_KEY")
+        with (
+            source.open("rb") as video,
+            Path(voice).open("rb") as audio,
+            httpx.stream(
                 "POST",
                 url,
+                headers={"Authorization": "Bearer " + key} if key else {},
                 files={"video": video, "audio": audio},
                 timeout=900,
                 trust_env=False,
-            ) as res:
-                if res.status_code != 200 or res.headers.get("content-type", "").split(
-                    ";"
-                )[0] not in ("video/mp4", "application/octet-stream"):
-                    raise RuntimeError("GPU endpoint must return an MP4")
-                with output.open("wb") as file:
-                    for part in res.iter_bytes():
-                        if file.tell() + len(part) > 1_000_000_000:
-                            raise ValueError("Avatar exceeds 1 GB")
-                        file.write(part)
+            ) as res,
+        ):
+            if res.status_code != 200 or res.headers.get("content-type", "").split(";")[
+                0
+            ] not in ("video/mp4", "application/octet-stream"):
+                raise RuntimeError("GPU endpoint must return an MP4")
+            with output.open("wb") as file:
+                for part in res.iter_bytes():
+                    if file.tell() + len(part) > 1_000_000_000:
+                        raise ValueError("Avatar exceeds 1 GB")
+                    file.write(part)
+    else:
+        raise ValueError("Choose a local or remote lip-sync processor.")
     if not output.is_file() or output.stat().st_size == 0:
         raise RuntimeError("No avatar video produced")
     return output
@@ -185,6 +194,12 @@ def compose(
         if source.suffix.lower() in IMAGE:
             if not voice:
                 raise ValueError("A still image needs narration")
+            try:
+                from PIL import Image, ImageOps
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Install Pillow for still image composition."
+                ) from exc
             with Image.open(source) as im:
                 ImageOps.fit(
                     ImageOps.exif_transpose(im).convert("RGB"), (1080, 1920)

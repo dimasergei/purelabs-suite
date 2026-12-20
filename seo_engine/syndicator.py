@@ -18,7 +18,6 @@ import httpx
 from bs4 import BeautifulSoup, NavigableString
 from defusedxml import ElementTree
 from markdown_it import MarkdownIt
-from playwright.async_api import expect
 
 from antidetect import profile_manager
 from antidetect.session_helpers import navigate, step_delay
@@ -240,6 +239,11 @@ async def api_publish(platform, draft):
 
 
 async def medium(draft, profile):
+    try:
+        from playwright.async_api import expect
+    except ImportError as exc:
+        raise ValueError("Install Playwright for Medium publishing") from exc
+
     manager = profile_manager.manager
     if manager.get(profile)["network"] == "phone":
         raise ValueError("Use a desktop profile behind Proton VPN to publish")

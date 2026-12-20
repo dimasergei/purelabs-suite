@@ -42,6 +42,33 @@
 #planNote{margin:8px 0 0;font-size:12px}
 @media(max-width:1020px){#runCards{grid-template-columns:1fr}#runCards article{display:grid;grid-template-columns:42px 1fr minmax(125px,25%);align-items:center}#runCards .runGlyph{grid-row:1/3}#runCards p{grid-column:2}#runCards button{grid-column:3;grid-row:1/3}#runCards label{grid-column:2/4}}
 @media(max-width:620px){#runCards article{display:flex;gap:9px;align-items:flex-start}#runCards .runGlyph{display:none}#plan button{margin:0}}
+#metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(180px,1.3fr);align-items:center;gap:0;margin-bottom:16px;padding:16px 4px}
+#metrics>div{padding:2px clamp(12px,1.35vw,22px);min-width:0}
+#metrics>div+div{border-left:1px solid #eaebf0}
+#metrics :is(a,button,.metricTitle){display:inline-flex;align-items:center;gap:7px;color:#4d5463;font-size:13px;font-weight:550;border:0;padding:0;text-align:left;background:transparent}
+#metrics button:hover{text-decoration:underline}
+#metrics svg:not(.psChart svg){width:17px;height:17px;stroke-width:1.9;flex-shrink:0}
+#metrics b{display:block;font-size:30px;letter-spacing:-.04em;line-height:1.25;font-weight:630;font-variant-numeric:tabular-nums}
+#metrics b .psBadge{margin-left:8px;vertical-align:middle}
+#metrics small{margin-top:1px;font-size:12px}
+#weekChart{display:flex;gap:12px;align-items:center}
+#spark{flex:1;min-width:30px}
+#metricsError{margin:0 0 10px}
+#runCards .cardTop,#historyTitle{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
+#historyTitle{margin:18px 0 12px}
+#historyTitle h2{font-size:16px}
+#runHistory .psExpanded td{max-width:none}
+#runHistory ol li{padding:5px 0;overflow-wrap:anywhere}
+#runHistory td:first-child{min-width:175px}
+#runHistory td:nth-child(3){white-space:nowrap}
+#runHistory .psExpand{width:24px}
+#output:empty{margin:0}
+#progress{font-size:14px}
+#runs:has(#output:empty) #historyTitle{display:none}
+#runHistory:empty{display:none}
+@media(max-width:1130px){#metrics{grid-template-columns:repeat(4,minmax(0,1fr))}#metrics>div:last-child{grid-column:1/-1;border-left:0;display:flex;align-items:center;gap:14px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}#weekChart{flex:1}#metrics b{font-size:26px}}
+@media(max-width:1020px) and (min-width:621px){#runCards .cardTop{grid-row:1/3;align-self:start;display:block}#runCards .cardTop .psBadge{display:none}}
+@media(max-width:660px){#metrics{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px}#metrics>div:nth-child(3){border-left:0}#metrics>div:last-child{margin-top:0;flex-wrap:wrap}#metrics>div:last-child small{width:100%}#metrics b{font-size:24px}#metrics>div{padding:0 14px}}
 </style>
 <body>
 <main class="bench">
@@ -49,6 +76,14 @@
 <div><h1>Autopilot</h1><p>Run a task now or schedule daily research for your site.</p></div>
 <div id="scheduleBox"><span id="next" class="pill">Checking schedule…</span><label>24/7<input type="checkbox" role="switch" id="schedule" disabled aria-label="24/7 daily growth loop"></label></div>
 </header>
+<div id="metrics" class="panel" aria-label="Workspace metrics">
+<div><a href="/growth#seo"><svg viewBox="0 0 24 24" aria-hidden="true" style="color:var(--blue)"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Tracked keywords</a><b id="keywordCount">—</b><small>Active keywords</small></div>
+<div><a href="/growth#outreach"><svg viewBox="0 0 24 24" aria-hidden="true" style="color:var(--green)"><path d="M9 14l6-6m-4 0 4-4a4 4 0 0 1 6 6l-4 4M7 10l-4 4a4 4 0 0 0 6 6l4-4"/></svg>Live links</a><b id="linkCount">—</b><small>Marked live in CRM</small></div>
+<div><a href="/studio#video"><svg viewBox="0 0 24 24" aria-hidden="true" style="color:var(--purple)"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="M16 10l6-4v12l-6-4"/></svg>Videos queued</a><b id="videoCount">—</b><small>Waiting or rendering</small></div>
+<div><button id="scoreInfo"><svg viewBox="0 0 24 24" aria-hidden="true" style="color:var(--orange)"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Audit score</button><b id="auditScore">—</b><small id="auditCaption">Latest crawl</small></div>
+<div><span class="metricTitle">Last 7 days</span><div id="weekChart"><b id="runCount">—</b><div id="spark"></div></div><small id="comparison">Last 14 days · UTC</small></div>
+</div>
+<p role="alert" id="metricsError"></p>
 <form id="plan" class="panel">
 <label>Website<input id="target" required autocomplete="off"></label>
 <label>Keywords · separate with commas<textarea id="keywords" rows="1" required></textarea></label>
@@ -84,7 +119,9 @@
 <div class="segments"><button aria-pressed="true" id="showRuns">Live output</button><button aria-pressed="false" id="showActivity">All activity</button></div>
 <select id="history" hidden aria-label="Recent runs"></select>
 </div>
-<div id="runs"><p role="status" id="progress"></p><ol id="output"></ol></div>
+<div id="runs"><p role="status" id="progress"></p><ol id="output"></ol>
+<div id="historyTitle"><h2>Run history</h2><small>Last 15 runs</small></div>
+<div id="runHistory"></div></div>
 <div id="activity" hidden>
 <div class="heading activity-head"><h2>Recent activity</h2><small id="sync">Connecting…</small>
 <div id="filters" role="group" aria-label="Filter recent activity">
@@ -101,6 +138,7 @@
 ;(()=>{
 const el=id=>document.getElementById(id)
 const labels={daily:'Daily Growth Loop',videos:'Link → 5 Videos',fixer:'SEO Fixer'}
+let overview,lastMetrics='',lastHistory=''
 let plan,selected,history=[],saving=false,pending=false,last='',sequence=0
 const form=()=>({target:el('target').value.trim(),keywords:el('keywords').value.split(/[,\n]/).map(x=>x.trim()).filter(Boolean),vpn:protonConfirmed()})
 async function api(path='',body){
@@ -117,21 +155,7 @@ function showActivity(visible){
 }
 el('showActivity').onclick=()=>showActivity(true)
 el('showRuns').onclick=()=>showActivity(false)
-function display(){
- const run=history.find(r=>r.id===selected)||history[0]
- const value=JSON.stringify(run)
- if(last===value)return
- last=value
- const output=el('output')
- output.replaceChildren()
- if(!run){
-  el('progress').textContent='Ready. Start a run to see each step here.'
-  return
- }
- el('history').value=run.id
- const badge=document.createElement('span')
- badge.className='pill';badge.dataset.state=run.state;badge.textContent=run.state
- el('progress').replaceChildren(badge,'  '+labels[run.kind]+' · '+run.target)
+function logLines(run,output){
  for(const m of run.messages){
   const line=document.createElement('li'),text=document.createElement(m.href?'a':'span')
   if(m.href)text.href=m.href
@@ -145,6 +169,95 @@ function display(){
   })
   output.append(line)
  }
+ if(!output.children.length)output.append(Object.assign(document.createElement('li'),{textContent:'Waiting for the worker to start.'}))
+}
+const colors={Queued:'orange',Running:'blue',Complete:'green',Partial:'orange',Failed:'red',Interrupted:'red'}
+function stage(run){
+ if(!run)return 'Ready'
+ if(run.state!=='Running')return run.state
+ if(run.kind==='videos')return run.videos.length?'Rendering':'Preparing'
+ return run.audit_id?'Crawling':run.kind==='daily'?'Researching':'Starting'
+}
+const badges={}
+for(const [i,article] of document.querySelectorAll('#runCards article').entries()){
+ const top=document.createElement('div')
+ top.className='cardTop'
+ top.append(article.querySelector('.runGlyph'))
+ article.prepend(top)
+ badges[Object.keys(labels)[i]]=top
+}
+function runTable(){
+ const key=JSON.stringify(history)
+ if(key===lastHistory)return
+ lastHistory=key
+ for(const [kind,top] of Object.entries(badges)){
+  const run=history.find(r=>r.kind===kind)
+  top.querySelector('.pill')?.remove()
+  top.append(Pure.pill(stage(run),colors[run?.state]))
+ }
+ if(!history.length){el('runHistory').replaceChildren();return}
+ Pure.table(el('runHistory'),history,[
+  {key:'kind',label:'Workflow',value:r=>labels[r.kind]},
+  {key:'target',label:'Website'},
+  {key:'state',label:'Stage',value:stage,render:r=>Pure.pill(stage(r),colors[r.state])},
+  {key:'created',label:'Started',render:r=>new Date(r.created*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})},
+  {key:'message',label:'Latest update',value:r=>r.messages.at(-1)?.text||'Waiting for worker'}
+ ],{pageSize:5,placeholder:'Filter by workflow, site or stage',expand:run=>{
+  const list=document.createElement('ol')
+  logLines(run,list)
+  return list
+ }})
+}
+async function metrics(){
+ try{
+  const data=await api('/overview')
+  el('metricsError').textContent=''
+  if(JSON.stringify(data)===lastMetrics)return
+  lastMetrics=JSON.stringify(data);overview=data
+  for(const [id,name] of [['keywordCount','keywords'],['linkCount','links'],['videoCount','videos']])el(id).textContent=data[name].toLocaleString()
+  const [latest,previous]=data.audits
+  el('auditScore').textContent=latest?latest.score+'%':'—'
+  if(previous)el('auditScore').append(Pure.delta(latest.score-previous.score,' pp'))
+  el('auditCaption').textContent=latest?latest.clean+' of '+latest.checked+' clean':'No crawl yet'
+  const counts=data.trend.map(p=>p.runs)
+  const total=arr=>arr.reduce((n,v)=>n+v,0)
+  const n=total(counts.slice(7)),before=total(counts.slice(0,7))
+  el('runCount').textContent=n
+  el('comparison').replaceChildren(Pure.delta(n-before),' vs prior 7 days')
+  Pure.chart(el('spark'),data.trend.map(p=>({label:p.day,value:p.runs})),{min:0,height:32,compact:true,label:'Daily runs · 14 days UTC'})
+ }catch{el('metricsError').textContent='Local metrics are unavailable. Retrying…'}
+}
+el('scoreInfo').onclick=()=>{
+ const content=document.createElement('div')
+ const intro=document.createElement('p')
+ intro.textContent='The score is the share of checked URLs that returned HTTP 200 with no flagged issues. Only completed home page crawls for the saved site count. The change is measured in percentage points.'
+ content.append(intro)
+ for(const item of overview?.audits||[]){
+  const link=document.createElement('a')
+  link.href='/growth?audit='+item.id+'#audit'
+  link.textContent=item.created+' UTC · '+item.clean+' of '+item.checked+' clean · '+item.score+'%'
+  content.append(link,document.createElement('hr'))
+ }
+ const link=document.createElement('a')
+ link.href='/growth#audit';link.textContent='Open Site Audit →'
+ content.append(link)
+ Pure.drawer('Audit score',content)
+}
+function display(){
+ const run=history.find(r=>r.id===selected)||history[0]
+ const value=JSON.stringify(run)
+ if(last===value)return
+ last=value
+ const output=el('output')
+ output.replaceChildren()
+ if(!run){
+  el('progress').textContent='Ready. Start a run to see each step here.'
+  return
+ }
+ el('history').value=run.id
+ const badge=Pure.pill(stage(run),colors[run.state])
+ el('progress').replaceChildren(badge,'  '+labels[run.kind]+' · '+run.target)
+ logLines(run,output)
  output.scrollTop=run.state==='Running'?output.scrollHeight:0
 }
 el('history').onchange=()=>{selected=+el('history').value;display()}
@@ -177,8 +290,10 @@ async function refresh(){
   if(!data.runs.some(r=>r.id===selected))selected=null
   if(selected)el('history').value=selected
  }
+ const changed=options(history)!==options(data.runs)
  history=data.runs
- controls();display()
+ controls();display();runTable()
+ if(changed||overview?.target!==plan?.target)metrics()
 }
 function error(e){el('feedback').textContent=e.message}
 async function schedule(enabled){
@@ -211,5 +326,6 @@ async function poll(){
  setTimeout(poll,history.some(r=>['Running','Queued'].includes(r.state))?1500:6000)
 }
 controls();poll()
+setInterval(()=>{if(!document.hidden)metrics()},30000)
 })()
 </script></body></html>

@@ -47,6 +47,10 @@ class Organize(BaseModel):
     tags: str = Field("", max_length=300)
 
 
+class CreativeEdit(Organize):
+    brief: str | None = Field(None, max_length=24000)
+
+
 class Watch(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     platform: Platform
@@ -78,8 +82,11 @@ def save(item, row, data, suffix, shot):
     for name, blob in [(filename, data), (screenshot, shot)]:
         if name:
             temp = folder / uuid4().hex
-            temp.write_bytes(blob)
-            temp.replace(folder / name)
+            try:
+                temp.write_bytes(blob)
+                temp.replace(folder / name)
+            finally:
+                temp.unlink(missing_ok=True)
     brand = row["brand"] or (
         item.query if "://" not in item.query else "Unknown advertiser"
     )
@@ -189,8 +196,13 @@ def asset(key: str, kind: Literal["media", "shot"]):
 
 
 @router.put("/{key}")
-def organize(key: str, item: Organize):
-    query("UPDATE ads SET board=?,tags=? WHERE id=?", *labels(item), key)
+def organize(key: str, item: CreativeEdit):
+    query(
+        "UPDATE ads SET board=?,tags=?,brief=coalesce(?,brief) WHERE id=?",
+        *labels(item),
+        item.brief,
+        key,
+    )
     return find(key)
 
 

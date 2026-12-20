@@ -62,16 +62,11 @@ async def navigate(page, url, log, *, vpn_confirmed=False):
     return response
 
 
-async def manual_check(page, selector, *, otp=False):
+async def manual_check(page, selector):
     """Leave verification in the browser. Never collect codes or challenge tokens."""
     await page.bring_to_front()
     field = page.locator(selector).first
     await field.wait_for(state="visible", timeout=15000)
-    if otp:
-        await page.wait_for_function(
-            "s => document.querySelector(s)?.value?.length > 0",
-            arg=selector,
-            timeout=180000,
-        )
-    else:
-        await field.wait_for(state="hidden", timeout=180000)
+    # Typing the first digit does not establish that an SMS check completed.
+    # Wait for the operator to submit the form and the control to disappear.
+    await field.wait_for(state="hidden", timeout=180000)

@@ -9,7 +9,9 @@
 #services button{display:flex;justify-content:space-between;align-items:center;border:0;width:100%;padding:7px 10px;text-align:left}
 #services button[aria-pressed=true]{background:#ededf2}
 #services button:after{content:'';background:#d5d5dd;border-radius:50%;width:7px;height:7px;flex:none}
-#services button.ready:after{background:#30ae60}
+#services button.ready:after{background:#4385dc}
+#services button[data-outcome=ok]:after{background:#23a56f}
+#services button[data-outcome=failed]:after{background:#cc4b4a}
 #services button.dirty:after{background:#ed992b}
 #servicePicker{display:none}
 #saveBar,.checkRow,.keyRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -29,18 +31,37 @@
  #services{display:none}
  #servicePicker{display:block;margin:0}
 }
+#testsHeader{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#connectionList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:18px}
+#connectionList button{display:flex;text-align:left;align-items:center;justify-content:space-between;gap:6px;border:0;border-top:1px solid #ebedf1;border-radius:0;padding:9px 2px;min-width:0}
+#connectionList button>span:first-child{overflow-wrap:anywhere;line-height:1.4}
+#connectionList button small{margin:2px 0 0;font-size:11px;font-weight:400}
+#connectionList button:disabled{opacity:.78}
+#connectionList button:hover:not(:disabled){background:#f5f8fc}
+#connectionList .psBadge{flex:none}
+#vault #testSummary{margin:8px 0;color:var(--muted);font-size:12px}
+#connectionList [data-outcome=failed]{color:#ab3a35}
+#serviceLegend{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin:0 0 14px}
+#serviceLegend small{display:flex;align-items:center;gap:5px;margin:0}
+#serviceLegend i{display:block;width:7px;height:7px;border-radius:50%}
+@media(max-width:540px){#connectionList{grid-template-columns:1fr}}
 </style>
 <body><main class="bench">
 <header class="benchHead"><div><h1>Settings</h1><p>Manage your keys and check connections on this Mac.</p></div>
 <div id="saveBar"><span id="saveStatus" role="status"></span><button class="primary" id="saveKeys" disabled>Save all keys</button></div></header>
+<div id="serviceLegend"><small><i style="background:#4385dc"></i>Configured</small><small><i style="background:#23a56f"></i>Connected</small><small><i style="background:#cc4b4a"></i>Check settings</small><small><i style="background:#ed992b"></i>Unsaved</small><small><i style="background:#c6cad3"></i>Optional</small></div>
 <div id="vault">
 <div id="services" class="panel" role="group" aria-label="Services"></div>
 <label id="servicePicker">Service<select id="pick"></select></label>
 <div>
 <div id="groups" class="panel"></div>
-<div class="panel"><h2>Local connections</h2>
-<p>Check your Android connection or start a temporary headless browser.</p>
-<div id="checks" class="checkRow"></div><small id="checkResult" role="status"></small></div>
+<div class="panel">
+<div id="testsHeader"><h2>Connection checks</h2><button id="testAll" disabled>Test All</button></div>
+<p>Test local tools and configured services using saved keys. Mail checks sign in without sending a message.</p>
+<div id="connectionList"></div>
+<div id="testSummary" role="status"></div>
+<small id="checkResult" role="status"></small>
+</div>
 <p class="hint">Keys are stored in the local .env file. The dashboard hides saved secrets. Environment variables take priority over .env and JSON settings.</p>
 </div>
 </div>
@@ -79,15 +100,83 @@ const labels={
  PROXY_URL:'Browser proxy URL',HARVEST_PROXY:'Research proxy URL',WP_URL:'Website URL',WP_USER:'Username',
  WP_APP_PASSWORD:'Application password',GHOST_URL:'Site URL',GHOST_ADMIN_KEY:'Admin key',TELEGRAPH_TOKEN:'Access token',
  BLOGGER_ID:'Blog ID',BLOGGER_TOKEN:'Access token',WEBHOOK_URL:'Destination URL',WEBHOOK_TOKEN:'Access token',
- LIPSYNC_ENDPOINT:'GPU endpoint URL',CAPSOLVER_API_KEY:'CapSolver key','2CAPTCHA_API_KEY':'2Captcha key'
+ LIPSYNC_ENDPOINT:'GPU endpoint URL',LIPSYNC_API_KEY:'GPU access token',CAPSOLVER_API_KEY:'CapSolver key','2CAPTCHA_API_KEY':'2Captcha key'
 }
 const services={'Open PageRank':['Open PageRank'],'Local AI':['Ollama'],Inbox:['IMAP'],'Mail delivery':['SMTP'],DataForSEO:['DataForSEO'],'5sim':['5sim'],WordPress:['WordPress'],Verification:['CapSolver','2Captcha']}
 const categories={'Open PageRank':'Free & local',DataForSEO:'Optional · pay as you go',WordPress:'Publishing & media'}
-let selected='',saving=false
+const required={
+ 'Open PageRank':['OPEN_PAGERANK_API_KEY'],DataForSEO:['DATAFORSEO_LOGIN','DATAFORSEO_PASSWORD'],
+ WordPress:['WP_URL','WP_USER','WP_APP_PASSWORD'],IMAP:['IMAP_HOST','IMAP_USER','IMAP_PASSWORD'],
+ SMTP:['SMTP_HOST','SMTP_USER','SMTP_PASSWORD'],'5sim':['SMS_API_KEY'],CapSolver:['CAPSOLVER_API_KEY'],'2Captcha':['2CAPTCHA_API_KEY']
+}
+const checks=['Ollama','ADB','Playwright','Camoufox',...Object.keys(required)]
+const results=new Map(),checking=new Set()
+let selected='',saving=false,allBusy=false,fields={}
+const serviceId=name=>name.toLowerCase().replaceAll(' ','')
+const configured=name=>(required[name]||[]).every(k=>fields[k]?.configured)
+function connectionRows(){
+ const list=get('connectionList')
+ for(const name of checks){
+  const ready=configured(name),r=results.get(name),running=checking.has(name)
+  const outcome=r?(r.ok?'ok':'failed'):''
+  const rowId='probe-'+serviceId(name)
+  let b=get(rowId)
+  if(!b){
+   b=make('button',name);b.id=rowId;b.setAttribute('aria-label','Test '+name+' connection')
+   b.onclick=()=>probe(name)
+   list.append(b)
+  }
+  b.disabled=running||allBusy||!ready||saving
+  const label=make('span',name)
+  const webOnly=['5sim','CapSolver','2Captcha'].includes(name)
+  const state=running?'Testing…':r?(r.ok?(webOnly?'Reachable':'Ready'):'Check'):!ready?'No keys':'Test'
+  const duration=r?.latency_ms!=null?r.latency_ms.toLocaleString()+' ms':webOnly?'Website only':''
+  if(duration)label.append(make('small',duration))
+  b.replaceChildren(label,Pure.pill(state,running?'blue':r?r.ok?'green':'red':ready?'blue':'neutral'))
+  b.dataset.outcome=outcome
+  b.title=r?.detail||'Test '+name
+  const dest=get('result-'+name.replaceAll(' ',''))
+  if(dest)dest.textContent=running?'Checking…':r?state+' · '+duration+' · '+r.detail:''
+ }
+ for(const b of get('services').querySelectorAll('button')){
+  const current=(services[b.textContent]||[]).map(n=>results.get(n)).filter(Boolean)
+  b.dataset.outcome=current.some(r=>!r.ok)?'failed':current.length?'ok':''
+  b.title=b.classList.contains('dirty')?'Unsaved edits':current.map(r=>r.detail).join(' · ')||(b.classList.contains('ready')?'Configured':'Optional setup')
+ }
+ const tested=[...results.values()],passed=tested.filter(r=>r.ok).length
+ const skipped=checks.filter(name=>!configured(name)).length
+ get('testSummary').textContent=(checking.size?'Checking '+checking.size+' · ':'')+passed+' ready · '+(tested.length-passed)+' need attention · '+skipped+' without keys'
+ get('testAll').disabled=allBusy||saving||checking.size>0
+ get('testAll').textContent=allBusy?'Testing…':'Test All'
+ get('saveKeys').disabled=allBusy||saving||checking.size>0||!Object.keys(changes).length
+ for(const b of get('groups').querySelectorAll('[data-name]'))b.disabled=allBusy||checking.size>0
+}
+async function probe(name){
+ if(checking.has(name))return
+ checking.add(name);connectionRows()
+ try{
+  results.set(name,await request('/test/'+serviceId(name),{}))
+ }catch(e){results.set(name,{ok:false,detail:e.message})}
+ finally{
+  checking.delete(name);connectionRows()
+  const r=results.get(name)
+  if(!allBusy)get('checkResult').textContent=name+' · '+r.detail
+ }
+}
+get('testAll').onclick=async()=>{
+ allBusy=true;get('checkResult').textContent='';results.clear()
+ const queue=checks.filter(configured)
+ async function next(){while(queue.length)await probe(queue.shift())}
+ try{await Promise.all([next(),next()])}
+ finally{
+  allBusy=false;connectionRows()
+  get('checkResult').textContent=[...results].filter(([,r])=>!r.ok).map(([name,r])=>name+' · '+r.detail).join(' / ')
+ }
+}
 function update(){
  const n=Object.keys(changes).length
  status.textContent=n?n+' unsaved '+(n===1?'change':'changes'):''
- get('saveKeys').disabled=!n||saving
+ get('saveKeys').disabled=!n||saving||allBusy||checking.size>0
 }
 async function save(keys){
  const patch=Object.fromEntries(keys.filter(k=>k in changes).map(k=>[k,changes[k]]))
@@ -98,28 +187,29 @@ async function save(keys){
  try{
   const data=await request('',patch)
   for(const key in patch)delete changes[key]
+  results.clear()
+  get('checkResult').textContent=''
   show(data)
  }finally{
-  saving=false;get('groups').inert=false;update()
+  saving=false;get('groups').inert=false;update();connectionRows()
  }
  if(!Object.keys(changes).length)status.textContent='Saved locally'
 }
-function check(name,row,out,keys=[]){
+function check(name,row,out,keys){
  const button=make('button','Test '+name)
  button.onclick=async()=>{
+  if(allBusy||checking.has(name))return
   button.disabled=true
   try{
    if(keys.some(key=>key in changes))await save(keys)
-   const dest=keys.length?get('result-'+name.replaceAll(' ','')):out
-   dest.textContent='Checking '+name+'…'
-   const result=await request('/test/'+name.toLowerCase().replaceAll(' ',''),{})
-   dest.textContent=name+' · '+(result.ok?'Ready':'Check connection')+' · '+result.detail
-  }catch(e){(keys.length?get('result-'+name.replaceAll(' ','')):out).textContent=e.message}
+   await probe(name)
+  }catch(e){out.textContent=e.message}
   finally{button.disabled=false}
  }
  row.append(button)
 }
 function show(data){
+ fields=data.fields
  const groups=get('groups'),list=get('services'),pick=get('pick')
  groups.replaceChildren();list.replaceChildren();pick.replaceChildren()
  const buttons=new Map()
@@ -131,9 +221,9 @@ function show(data){
   }
  }
  let category
- for(const [group,fields] of Object.entries(data.groups)){
+ for(const [group,fieldNames] of Object.entries(data.groups)){
   const parts={}
-  for(const key of fields.split(' ')){
+  for(const key of fieldNames.split(' ')){
    const prefix=key.split('_')[0]
    const title=({WP:'WordPress',GHOST:'Ghost',TELEGRAPH:'Telegraph',BLOGGER:'Blogger',WEBHOOK:'Webhook',LIPSYNC:'Lip sync',CAPSOLVER:'Verification','2CAPTCHA':'Verification'})[prefix]||group
    ;(parts[title]??=[]).push(key)
@@ -145,7 +235,12 @@ function show(data){
    }
    category.append(new Option(title,title))
    const panel=make('div',''),button=make('button',title)
-   button.classList.toggle('ready',keys.some(k=>data.fields[k].configured))
+   const probes=services[title]
+   const available=probes?probes.some(configured):
+     title==='Indexing'?['INDEXNOW_KEY','GOOGLE_INDEXING_JSON_PATH'].some(k=>fields[k].configured):
+     title==='Browser proxy'?keys.some(k=>fields[k].configured):
+     title==='Lip sync'?fields.LIPSYNC_ENDPOINT.configured:keys.every(k=>fields[k].configured)
+   button.classList.toggle('ready',available)
    button.classList.toggle('dirty',keys.some(k=>k in changes))
    button.onclick=()=>focus(title)
    buttons.set(title,{panel,button});list.append(button)
@@ -192,9 +287,10 @@ function show(data){
  }
  pick.onchange=()=>focus(pick.value)
  focus(selected||'Open PageRank')
+ connectionRows()
  list.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})
 }
-for(const name of ['ADB','Playwright','Camoufox'])check(name,get('checks'),get('checkResult'))
+
 get('saveKeys').onclick=()=>save(Object.keys(changes)).catch(e=>status.textContent=e.message)
 request().then(show).catch(e=>status.textContent=e.message)
 })()

@@ -68,6 +68,7 @@ class Query(BaseModel):
     device: Literal["desktop", "mobile"] = "desktop"
     confirm: bool = False
     vpn: bool = Field(False, exclude=True)
+    include_links: bool = Field(False, exclude=True)
     engine: Engine = Field("dataforseo", exclude_if=lambda x: x == "dataforseo")
 
     @model_validator(mode="after")
@@ -212,16 +213,20 @@ async def report(session, q):
             )
         return {"Referring domains missing from " + q.domain: rows}
     summary = await call(session, "backlinks/summary/live", target=q.domain)
-    total = summary.get("backlinks") or 0
-    nofollow = (summary.get("referring_links_attributes") or {}).get("nofollow") or 0
+    total = summary.get("backlinks")
+    nofollow = (summary.get("referring_links_attributes") or {}).get("nofollow")
+    has_split = total is not None and nofollow is not None and 0 <= nofollow <= total
     results = {
         "Backlink profile": [
             {
                 "referring domains": summary.get("referring_domains"),
                 "backlinks": total,
-                "follow / nofollow": f"{total - nofollow} / {nofollow}",
+                "DataForSEO rank": summary.get("rank"),
+                "follow / nofollow": f"{total - nofollow} / {nofollow}"
+                if has_split
+                else None,
                 "follow %": round(100 * (total - nofollow) / total, 1)
-                if total
+                if total and has_split
                 else None,
             }
         ]
@@ -245,6 +250,29 @@ async def report(session, q):
                 "backlinks": (x.get("page_summary") or x).get("backlinks"),
             }
             for x in result.get("items") or []
+        ]
+    if q.include_links:
+        links = await call(
+            session,
+            "backlinks/backlinks/live",
+            target=q.domain,
+            limit=100,
+            mode="as_is",
+            order_by=["rank,desc"],
+        )
+        results["Backlinks"] = [
+            {
+                "source": item.get("url_from"),
+                "target": item.get("url_to"),
+                "anchor": item.get("anchor"),
+                "domain rank": item.get("domain_from_rank"),
+                "page rank": item.get("page_from_rank"),
+                "dofollow": item.get("dofollow"),
+                "first seen": item.get("first_seen"),
+                "last seen": item.get("last_seen"),
+            }
+            for item in links.get("items") or []
+            if item.get("url_from")
         ]
     return results
 

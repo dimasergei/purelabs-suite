@@ -19,25 +19,47 @@
 #growthViews .minor{font-size:12px;font-weight:550;padding:5px 2px;background:none;border:0;color:var(--muted);border-radius:5px;cursor:pointer;text-decoration:none}
 #growthViews .minor:hover{color:var(--ink);text-decoration:underline}
 #growthViews .more{display:flex;gap:6px 16px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px;margin-top:auto}
-#growthViews .scroll{max-height:clamp(165px,30vh,360px);overflow:auto;overscroll-behavior:contain}
-#growthViews .entry{display:flex;align-items:center;gap:12px;padding:10px 0}
-#growthViews .entry+.entry{border-top:1px solid var(--line)}
-#growthViews .entry>div{flex:1;min-width:0;overflow-wrap:anywhere}
-#growthViews .entry strong{font-weight:550;font-size:13px}
-#growthViews .entry small{line-height:1.5}
-#growthViews .score{font-weight:600;font-variant-numeric:tabular-nums;font-size:19px;letter-spacing:-.03em}
-#growthViews .counts{background:var(--wash);display:flex;flex-wrap:wrap;border-radius:14px;padding:12px 0}
-#growthViews .counts div{flex:1 1 65px;padding:0 12px}
-#growthViews .counts div+div{border-left:1px solid var(--line)}
-#growthViews .counts b{display:block;font-size:23px;letter-spacing:-.04em;font-weight:600}
-#growthViews .counts small{font-size:11px}
-#growthViews .empty{padding:20px 12px;background:var(--wash);border-radius:14px;text-align:center;font-size:13px}
-#growthViews .empty:empty,#growthViews .scroll:empty{display:none}
+#growthViews .wide{grid-column:1/-1}
+#growthViews .counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(105px,100%),1fr));gap:8px}
+#growthViews .counts>div{background:var(--wash);border-radius:13px;padding:11px 14px;min-width:0}
+#growthViews .counts b{display:block;font-size:24px;line-height:1.3;letter-spacing:-.04em;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#growthViews .counts small{font-size:12px}
+#growthViews .empty{padding:18px;background:var(--wash);border-radius:13px;text-align:center;font-size:13px}
+#growthViews .headingRow{flex-wrap:wrap}
+#growthViews .tableActions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#growthViews .badgeRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}
+#growthViews .matrix{min-width:0}
+#growthViews .matrix a{overflow-wrap:anywhere}
+#growthViews .reportNote{font-size:12px;color:var(--muted)}
+#growthViews .headingRow select{width:auto;margin:0;max-width:100%;font-size:13px}
+#growthViews :is(.wide,.matrix)>.segments{margin-bottom:0}
+#growthViews .matrix:empty,#growthViews .reportNote:empty{display:none}
+#growthViews .tick{font-variant-numeric:tabular-nums}
+#growthViews .stack{display:flex;height:10px;border-radius:8px;overflow:hidden;background:#e8ebf0}
+#growthViews .stack span{height:100%;transition:width .25s ease}
+#growthViews .keyDot{width:8px;height:8px;display:inline-block;border-radius:100%;margin-right:5px}
+#growthViews .mix{display:grid;gap:12px}
+#growthViews .mixLabel{display:flex;align-items:baseline;justify-content:space-between;gap:9px}
+#growthViews .mixLabel b{font-size:13px;font-variant-numeric:tabular-nums}
+#growthViews .mixLabel span{font-size:13px}
+#growthViews .mix .stack{height:6px;margin-top:6px}
 #growthViews [data-level=warning],#growthStatus[data-error=true]{color:#a34b13}
 #growthStatus{font-size:13px;margin:0 0 14px}
 #growthStatus:empty{display:none}
 #growthViews progress{width:100%;accent-color:#0071e3;height:7px}
 #growthViews [hidden]{display:none}
+#growthViews .funnelRow{display:grid;grid-template-columns:1fr minmax(100px,35%) 32px;align-items:center;gap:12px;font-size:12px;margin:3px 0}
+#growthViews .funnelRow b{text-align:right;font-variant-numeric:tabular-nums}
+#growthViews .funnelRow svg{width:100%;height:24px;background:var(--wash);border-radius:5px;stroke:none}
+#trendBox{min-width:0}
+#growthViews .headingRow #trendKeyword{max-width:min(100%,490px)}
+#growthViews .panel .psTable input{margin:0}
+#growthViews .panel .psTable td{overflow-wrap:anywhere}
+@keyframes growthIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:no-preference){
+ #growthViews .benchGrid:not([hidden]){animation:growthIn .2s ease-out}
+ #growthViews .funnelRow polygon,#growthViews .stack span{animation:growthIn .26s ease-out}
+}
 @media(max-width:520px){
  #growthTabs{display:grid;grid-template-columns:repeat(4,1fr);width:100%}
  #growthTabs button{padding-inline:5px;font-size:12px}
@@ -60,15 +82,15 @@
 <div id="growthViews">
 <div class="benchGrid" id="seo">
 <form class="panel" id="keywordForm">
-<div class="headingRow"><h2>Keyword research</h2><span class="pill">Free</span></div>
+<div class="headingRow"><h2>Keyword research</h2><span id="searchMode"></span></div>
 <label>Keyword<input id="term" required maxlength="140" placeholder="Try a product or topic" type="search"></label>
 <div class="row">
-<label>Search engine<select id="engine"><option value="duckduckgo">DuckDuckGo</option><option value="bing">Bing</option></select></label>
+<label>Search engine<select id="engine"><option value="duckduckgo">DuckDuckGo</option><option value="bing">Bing</option><option value="dataforseo">Google · DataForSEO</option></select></label>
 <label>Audience<select id="audience"><option value="US desktop">US · Desktop</option><option value="US mobile">US · Mobile</option><option value="CA desktop">CA · Desktop</option><option value="CA mobile">CA · Mobile</option></select></label>
 </div>
 <div class="row"><button class="primary">Find keywords</button><button class="alt" type="button" id="savedSearch">Load saved</button></div>
 <p class="muted" id="searchNote">Connect Proton VPN to check Google suggestions, related questions and the top 10 results.</p>
-<div class="scroll" id="ideas"></div>
+
 <div class="more">
 <button type="button" class="minor" data-tool="/seo#intel">Competitors &amp; optimization</button>
 <button type="button" class="minor" data-tool="/seo#draft">Draft &amp; publish</button>
@@ -77,12 +99,36 @@
 </div>
 </form>
 <div class="panel">
-<div class="headingRow"><h2>Daily rankings</h2><span id="rankCount" class="pill">Loading</span></div>
+<div class="headingRow"><h2>Domain overview</h2><span id="domainSource"></span></div>
 <label>Domain<input id="rankSite" value="getpurelabs.com" autocapitalize="none" spellcheck="false"></label>
-<div class="row"><button class="alt" id="track">Track keyword</button><small id="trackHint">Uses the selected engine and audience</small></div>
-<div class="scroll" id="rankRows"></div>
-<small>Free trackers check the top 10 once per UTC day. Keep Proton VPN connected while they run.</small>
+<div class="row"><button id="domainSearch">Check backlinks</button><button id="domainSaved" class="alt">Saved domain</button></div>
+<div id="domainStats" class="counts" hidden></div>
+<p class="muted" id="domainNote">Load saved authority metrics or check a domain with Open PageRank or DataForSEO.</p>
 <div class="more"><button class="minor" data-tool="/seo#intel">Ranking history &amp; paid searches</button></div>
+</div>
+<div class="panel wide" id="keywordResults" hidden>
+<div class="headingRow"><h2 id="keywordTitle">Keywords</h2><span id="keywordSource"></span></div>
+<div class="matrix" id="ideas"></div>
+<h3>Organic results</h3>
+<div class="matrix" id="serp"></div>
+</div>
+<div class="panel wide" id="domainResults" hidden>
+<div class="headingRow"><h2 id="domainTitle">Backlinks</h2>
+<select id="linkType" aria-label="Backlink report"></select></div>
+<div id="authorityChart"></div>
+<p id="linkNote" class="reportNote"></p>
+<div class="matrix" id="linksTable"></div>
+</div>
+<div class="panel wide">
+<div class="headingRow"><div class="badgeRow"><h2>Daily rankings</h2><span id="rankCount" class="pill">Loading</span></div>
+<button class="alt" id="track">Track keyword</button></div>
+<small id="trackHint">Free trackers check the top 10 once per UTC day. Keep Proton VPN connected while they run.</small>
+<div id="trendBox" hidden>
+<div class="headingRow"><div class="badgeRow"><h3>Visibility &amp; rank trends</h3><span id="trendValue"></span></div><select id="trendKeyword" aria-label="Keyword history"></select></div>
+<div id="positionChart"></div>
+<p class="reportNote" id="positionNote"></p>
+</div>
+<div class="matrix" id="rankRows"></div>
 </div>
 </div>
 
@@ -103,10 +149,17 @@
 </div>
 </form>
 <div class="panel">
-<div class="headingRow"><h2>Crawl changes</h2><span class="pill" id="diffCount">Loading</span></div>
+<div class="headingRow"><h2>Issue severity</h2><span class="pill" id="diffCount">Loading</span></div>
 <p class="muted" id="baseline"></p>
-<div class="scroll" id="diffRows"></div>
+<div id="auditMix" class="mix"></div>
+<small>Each flagged issue counts once per affected URL. A page can have multiple issues.</small>
 <div class="more"><button class="minor" data-tool="/audit#runs">Compare saved crawls</button></div>
+</div>
+<div class="panel wide" id="changesPanel">
+<h2>Crawl issues</h2>
+<div class="matrix" id="issueRows"></div>
+<h2>Changed pages</h2>
+<div class="matrix" id="diffRows"></div>
 </div>
 </div>
 
@@ -128,13 +181,15 @@
 <div class="headingRow"><h2>Campaign pipeline</h2><span id="leadCount" class="pill">Loading</span></div>
 <label>Campaign<select id="campaignFilter"><option value="">All campaigns</option></select></label>
 <div id="pipelineStages" class="counts"></div>
-<div class="scroll" id="prospects"></div>
+<div id="stageMix"></div>
+<small>Funnel width shows publishers at or beyond each stage. Counts show the current stage.</small>
 <div class="more">
 <button class="minor" data-tool="/outreach#filter">Manage contacts &amp; follow-ups</button>
 <button class="minor" data-tool="/outreach#monitor">Verify links</button>
 <a class="minor" id="placements" download>Export live placements</a>
 </div>
 </div>
+<div class="panel wide"><h2>Publishers</h2><div class="matrix" id="prospects"></div></div>
 </div>
 
 <div class="benchGrid" id="indexing" hidden>
@@ -152,10 +207,11 @@
 <div class="panel">
 <div class="headingRow"><h2>Indexing queue</h2><span id="queueCount" class="pill">Loading</span></div>
 <div class="counts" id="queueTotals"></div>
-<div class="scroll" id="queueRows"></div>
+<div class="stack" id="deliveryMix"></div>
 <small>Submitted means the provider received your request. It can still choose whether to index the page.</small>
 <div class="more"><button class="minor" data-tool="/seo#indexQueue">Review all notifications</button></div>
 </div>
+<div class="panel wide"><h2>Delivery history</h2><div class="matrix" id="queueRows"></div></div>
 </div>
 </div>
 </main>
@@ -226,35 +282,63 @@ function node(tag,text,cls){
  if(cls)out.className=cls
  return out
 }
-function entry(parent,title,subtitle,score){
- const row=node('div',null,'entry')
- const name=node('div')
- name.append(node('strong',title))
- if(subtitle)name.append(node('small',subtitle))
- if(score!=null)row.append(node('span',score,'score'))
- row.append(name)
- byId(parent).append(row)
- return row
-}
-function action(row,title,callback){
+const {pill,delta,chart,table}=window.Pure
+const engines={duckduckgo:'DuckDuckGo',bing:'Bing',dataforseo:'DataForSEO'}
+const number=n=>Number.isFinite(n)?n.toLocaleString():'—'
+const usd=n=>Number.isFinite(n)?n.toLocaleString('en-US',{style:'currency',currency:'USD'}):'—'
+const badge=(id,text,tone)=>byId(id).replaceChildren(pill(text,tone))
+function action(title,callback){
  const button=node('button',title,'minor')
  button.type='button'
  button.onclick=()=>perform(callback)
- row.append(button)
+ return button
 }
-function empty(parent,text){
- byId(parent).replaceChildren(node('p',text,'empty'))
+function cell(title,subtitle){
+ const out=node('div')
+ out.append(node('strong',title||'—'))
+ if(subtitle)out.append(node('small',subtitle))
+ return out
 }
-function counts(id,values){
- byId(id).replaceChildren(...Object.entries(values).map(([key,count])=>{
-  const stat=node('div')
-  stat.append(node('b',count),node('small',key))
+function link(url,label=url){
+ if(!/^https?:\/\//i.test(url))return label||'—'
+ const a=node('a',label||url)
+ a.href=url
+ a.target='_blank'
+ a.rel='noopener noreferrer'
+ return a
+}
+function rows(id,data,columns,placeholder,emptyText){
+ table(byId(id),data,columns,{placeholder,empty:emptyText,pageSize:8})
+}
+function counts(id,values,colors=[]){
+ byId(id).replaceChildren(...Object.entries(values).map(([key,count],i)=>{
+  const stat=node('div'),label=node('small',key)
+  if(colors[i]){
+   const dot=node('i',null,'keyDot')
+   dot.style.background=colors[i]
+   label.prepend(dot)
+  }
+  stat.append(label,node('b',typeof count==='number'?number(count):count??'—'))
   return stat
  }))
 }
-function date(utc){
- return new Date(utc.replace(' ','T')+'Z').toLocaleDateString(undefined,{month:'short',day:'numeric'})
+function progressBars(id,stats,colors){
+ const total=stats.reduce((sum,item)=>sum+item[1],0)
+ byId(id).replaceChildren(...stats.map(([label,count],i)=>{
+  const row=node('div'),heading=node('div',null,'mixLabel')
+  heading.append(node('span',label),node('b',number(count)))
+  const track=node('div',null,'stack'),bar=node('span')
+  bar.style.width=(total?100*count/total:0)+'%'
+  bar.style.background=colors[i]
+  track.append(bar)
+  row.append(heading,track)
+  return row
+ }))
 }
+function date(utc){
+ return new Date(utc.replace(' ','T')+'Z').toLocaleDateString(undefined,{month:'short',day:'numeric',timeZone:'UTC'})
+}
+
 function workspace(){
  const name=location.hash.slice(1)
  view=Object.hasOwn(intro,name)?name:'seo'
@@ -297,50 +381,212 @@ function submit(form,progress,fn){
  byId(form).onsubmit=event=>{event.preventDefault();perform(fn,progress)}
 }
 
+let domainReports={}, domainVersion=0, rankSeries=[]
 function searchParams(){
  const [country,device]=value('audience').split(' ')
  return {country,device,engine:value('engine'),keyword:value('term')}
 }
+function searchMode(){
+ const paid=value('engine')==='dataforseo'
+ badge('searchMode',paid?'Paid':'Free',paid?'orange':'green')
+ set('searchNote',paid?'DataForSEO supplies keyword metrics and Google results. Live requests use credits.':'Connect Proton VPN to check Google suggestions, related questions and the top 10 results.')
+ set('trackHint',paid?'Paid trackers request the Google top 100 once per UTC day.':'Free trackers check the top 10 once per UTC day. Keep Proton VPN connected while they run.')
+}
+byId('engine').onchange=searchMode
+searchMode()
 async function find(live){
- if(!value('term'))throw Error('Enter a keyword first.')
+ const params=searchParams()
+ if(!params.keyword)throw Error('Enter a keyword first.')
+ const paid=params.engine==='dataforseo'
+ if(live&&paid&&!confirm('Use DataForSEO credits for keyword metrics, suggestions and Google results?'))return
  const request=++searchVersion
- const data=await api('seo/intel',{...searchParams(),tool:'keywords',confirm:live,vpn:live&&vpn()})
+ const data=await api('seo/intel',{...params,tool:'keywords',confirm:live,vpn:live&&!paid&&vpn()})
  if(request!==searchVersion)return
- const ideas=[...(data.results['Google Autocomplete']||[]),...(data.results['People Also Ask']||[])]
- const organic=data.results['Organic top 10']||[]
- set('searchNote',[data.offline?data.saved?'Saved '+date(data.saved):'No saved report':'Live results',ideas.length+' ideas',organic.length+' pages',data.note].filter(Boolean).join(' · '))
- byId('ideas').replaceChildren()
- for(const idea of ideas){
-  const row=entry('ideas',idea.keyword)
-  action(row,'Use',()=>{byId('term').value=idea.keyword;edited.add('term')})
+ const results=data.results
+ const columns=[
+  {key:'keyword',label:'Keyword'},
+  {key:'origin',label:'Source',render:r=>pill(r.origin,r.origin==='Questions'?'purple':'blue')}
+ ]
+ if(paid)columns.push(
+  {key:'volume',label:'Volume',render:r=>number(r.volume)},
+  {key:'KD',label:'Difficulty',render:r=>r.KD==null?'—':pill(r.KD,r.KD>=70?'red':r.KD>=40?'orange':'green')},
+  {key:'CPC',label:'CPC',render:r=>usd(r.CPC)},
+  {key:'intent',label:'Intent',render:r=>r.intent?pill(r.intent,'purple'):'—'}
+ )
+ columns.push({key:'use',label:'Action',sortable:false,render:r=>action('Use',()=>{
+  byId('term').value=r.keyword
+  edited.add('term')
+  return 'Keyword selected. Run a search or start tracking it.'
+ })})
+ const ideas=[]
+ for(const [key,origin] of [['Keyword','Seed'],['Ideas','Related'],['Google Autocomplete','Autocomplete'],['People Also Ask','Questions']]){
+  for(const row of results[key]||[])if(row.keyword)ideas.push({...row,origin})
  }
- for(const page of organic)entry('ideas',page.title||page.url,page.url,'#'+page.position)
+ const organic=results['Organic top 10']||[]
+ const source=engines[params.engine]
+ const time=data.offline?(data.saved?'Saved '+date(data.saved):'No saved report'):'Live results'
+ set('searchNote',[time,ideas.length+' ideas',organic.length+' pages',data.note].filter(Boolean).join(' · '))
+ byId('keywordResults').hidden=!ideas.length&&!organic.length
+ set('keywordTitle','Keywords · '+params.keyword)
+ badge('keywordSource',[source,params.country,params.device].join(' · '),'blue')
+ rows('ideas',ideas,columns,'Search keyword ideas','No keyword suggestions were returned.')
+ rows('serp',organic,[
+  {key:'position',label:'Rank',render:r=>pill('#'+r.position,r.position<=3?'green':'blue')},
+  {key:'title',label:'Page'},
+  {key:'url',label:'URL',render:r=>link(r.url)}
+ ],'Filter organic results','No readable results.')
 }
 submit('keywordForm','Checking suggestions and rankings…',()=>find(true))
 byId('savedSearch').onclick=()=>perform(()=>find(false),'Reading saved keywords…')
 byId('track').onclick=()=>perform(async()=>{
  if(!value('term')||!value('rankSite'))throw Error('Enter a keyword and a domain to start tracking.')
  const params=searchParams()
- vpn()
- if(!confirm('Check “'+params.keyword+'” daily on '+byId('engine').selectedOptions[0].text+' and save VPN confirmation? Keep Proton VPN connected while the tracker runs.'))return
- await api('seo/intel',{...params,domain:value('rankSite'),tool:'rank',confirm:true,vpn:true})
+ const paid=params.engine==='dataforseo'
+ if(!paid)vpn()
+ const prompt=paid?'Approve daily paid Google top-100 requests for “'+params.keyword+'” as soon as DataForSEO is configured?':'Check “'+params.keyword+'” daily on '+engines[params.engine]+' and save VPN confirmation? Keep Proton VPN connected while the tracker runs.'
+ if(!confirm(prompt))return
+ await api('seo/intel',{...params,domain:value('rankSite'),tool:'rank',confirm:true,vpn:!paid})
  return 'Daily tracking enabled.'
 })
+
+async function domainOverview(live){
+ const domain=value('rankSite')
+ if(!domain)throw Error('Enter a domain first.')
+ if(live&&!confirm('Refresh '+domain+' with DataForSEO if configured? Five paid requests cover the summary, referring domains, anchors, top pages and individual links. Otherwise PureStudio will use Open PageRank if available.'))return
+ const request=++domainVersion
+ const data=await api('seo/intel',{tool:'domain',domain,confirm:live,include_links:true})
+ if(request!==domainVersion)return
+ const results=data.results
+ const profile=results['Backlink profile']?.[0]
+ const authority=results['Open PageRank']?.[0]
+ const found=!!(profile||authority)
+ byId('domainStats').hidden=byId('domainResults').hidden=!found
+ byId('domainSource').replaceChildren()
+ if(!found){
+  set('domainNote','No saved report for '+domain+'. Configure Open PageRank or DataForSEO in Settings for a live lookup.')
+  return
+ }
+ const origin=authority?'Open PageRank':'DataForSEO'
+ badge('domainSource',origin,authority?'purple':'blue')
+ const stats=authority?{
+  'Open PageRank':authority['authority (0–10)']==null?'—':authority['authority (0–10)']+' / 10',
+  'Weighted domains':authority['weighted referring domains'],
+  'Global rank':authority['global rank']
+ }:{
+  'Backlinks':profile.backlinks,'Referring domains':profile['referring domains'],
+  'Follow share':profile['follow %']==null?'—':profile['follow %']+'%'
+ }
+ counts('domainStats',stats)
+ set('domainNote',[domain,data.saved?'Saved '+date(data.saved):'Live report',authority?'Weighted referring domains are provider estimates.':profile['DataForSEO rank']!=null?'DataForSEO rank '+profile['DataForSEO rank']:null].filter(Boolean).join(' · '))
+ set('domainTitle',authority?'Authority history · '+domain:'Backlinks · '+domain)
+ domainReports=results
+ const options=authority?['Authority history']:['Backlinks','Referring domains','Anchor text','Top pages']
+ const choices=options.filter(key=>results[key]?.length)
+ byId('linkType').replaceChildren(...choices.map(key=>new Option(key,key)))
+ byId('linkType').hidden=choices.length===0||authority!=null
+ const series=(results['Authority history']||[]).filter(r=>Number.isFinite(r.authority)).map(r=>({label:r.month,value:r.authority})).sort((a,b)=>a.label.localeCompare(b.label))
+ byId('authorityChart').hidden=series.length<2
+ if(series.length>=2)chart(byId('authorityChart'),series,{label:'Open PageRank',height:130,min:0,max:10,color:'#7956cc'})
+ linkTable()
+}
+function linkTable(){
+ const type=value('linkType')
+ const data=domainReports[type]||[]
+ let columns
+ if(type==='Backlinks'){
+  set('linkNote','DataForSEO supplies the domain rank (DR) and page rank (PR) shown here. These scores use its own scale.')
+  columns=[
+   {key:'source',label:'Linking page',render:r=>link(r.source)},
+   {key:'domain rank',label:'Domain rank',render:r=>r['domain rank']==null?'—':pill('DR '+number(r['domain rank']),'purple')},
+   {key:'page rank',label:'Page rank',render:r=>r['page rank']==null?'—':pill('PR '+number(r['page rank']),'blue')},
+   {key:'anchor',label:'Anchor'},
+   {key:'dofollow',label:'Link type',render:r=>r.dofollow==null?'—':pill(r.dofollow?'Dofollow':'Nofollow',r.dofollow?'green':'orange')},
+   {key:'target',label:'Target',render:r=>link(r.target)},
+   {key:'first seen',label:'First seen',render:r=>r['first seen']?.slice(0,10)||'—'}
+  ]
+ }else if(type==='Authority history'){
+  set('linkNote','Open PageRank measures domain authority on a 0–10 scale. It does not provide individual backlinks.')
+  columns=[{key:'month',label:'Month'},{key:'authority',label:'Open PageRank',render:r=>r.authority==null?'—':pill('PR '+r.authority+' / 10','purple')},
+    {key:'estimated',label:'Source',render:r=>r.estimated?'Estimated':'Reported'}]
+ }else{
+  const field={'Referring domains':'domain','Anchor text':'anchor','Top pages':'page'}[type]
+  set('linkNote',type?'':'Individual backlinks require a DataForSEO report. No detailed rows are available.')
+  columns=[{key:field||'domain',label:type||'Domain'},{key:'backlinks',label:'Backlinks',render:r=>number(r.backlinks)}]
+ }
+ rows('linksTable',data,columns,'Filter '+(type||'backlinks').toLowerCase(),'No rows for this report.')
+}
+byId('linkType').onchange=linkTable
+byId('domainSearch').onclick=()=>perform(()=>domainOverview(true),'Checking the domain…')
+byId('domainSaved').onclick=()=>perform(()=>domainOverview(false),'Loading the saved domain report…')
+byId('rankSite').addEventListener('input',()=>{
+ domainVersion++
+ byId('domainStats').hidden=byId('domainResults').hidden=true
+ byId('domainSource').replaceChildren()
+ set('domainNote','Check this domain or load a saved report.')
+})
+
+function plotRank(){
+ const selected=rankSeries.find(series=>series.key===value('trendKeyword'))||rankSeries[0]
+ if(!selected)return
+ const samples=selected.samples
+ const latest=samples.at(-1)?.value, previous=samples.at(-2)?.value
+ const metric=byId('trendValue')
+ metric.replaceChildren()
+ if(latest!=null){
+  const score=selected.key==='visibility'?latest+'%':'#'+latest
+  metric.append(pill(score,'blue'))
+  if(previous!=null)metric.append(' ',selected.key==='visibility'?delta(latest-previous,' pp'):delta(previous-latest))
+ }
+ const mount=byId('positionChart')
+ mount.replaceChildren()
+ chart(mount,samples,{height:145,color:'#0071e3',...selected.style,empty:'Rank trends appear after the first completed check.'})
+ set('positionNote',selected.caption+(samples.length<2?' A second day adds the trend line.':''))
+}
+byId('trendKeyword').onchange=plotRank
 function ranks(data){
- const names={duckduckgo:'DuckDuckGo',bing:'Bing',dataforseo:'DataForSEO'}
  const active=data.trackers
  set('rankCount',active.length+' active')
- byId('rankRows').replaceChildren()
- for(const t of active){
-  const latest=data.history.find(h=>['country','device','engine','keyword','domain'].every(k=>h[k]===t[k]))
-  const score=latest?(latest.position?'#'+latest.position:'>'+latest.depth):'—'
-  const label=t.error||(!latest?'Awaiting first check':latest.day)
-  const row=entry('rankRows',t.keyword,[t.domain,names[t.engine],t.country,t.device,label].join(' · '),score)
-  action(row,'Stop',async()=>{
-   if(confirm('Stop tracking “'+t.keyword+'” on '+names[t.engine]+'?'))await api('seo/intel/ranks/'+t.id,undefined,'DELETE')
-  })
+ const group=t=>JSON.stringify([t.domain,t.keyword,t.engine,t.country,t.device])
+ const timelines=new Map(),totals=new Map()
+ for(const item of data.history){
+  const key=group(item)
+  if(!timelines.has(key))timelines.set(key,[])
+  timelines.get(key).push(item)
+  const day=totals.get(item.day)||{inTop:0,total:0}
+  day.total++
+  if(item.position>0&&item.position<=10)day.inTop++
+  totals.set(item.day,day)
  }
- if(!active.length)empty('rankRows','Enter a keyword and choose Track keyword to start your history.')
+ const points=Array.from(totals).sort(([a],[b])=>a.localeCompare(b)).slice(-30).map(([label,day])=>({label,value:Math.round(100*day.inTop/day.total)}))
+ rankSeries=[{key:'visibility',title:'Top 10 visibility',style:{unit:'%',min:0,max:100,label:'Top 10 visibility'},samples:points,
+  caption:'Share of recorded checks in the top 10 across engines and domains, by UTC day. Unavailable checks are excluded.'}]
+ for(const [key,history] of timelines){
+  history.sort((a,b)=>b.day.localeCompare(a.day))
+  const t=history[0]
+  const samples=history.slice(0,30).reverse().filter(row=>row.position>0).map(r=>({label:r.day,value:r.position}))
+  if(samples.length)rankSeries.push({key,title:[t.keyword,t.domain,engines[t.engine],t.country,t.device].join(' · '),style:{label:'Position',invert:true},samples,caption:'Lower positions are better. Only days with a measured position are plotted.'})
+ }
+ const picker=byId('trendKeyword'), before=picker.value
+ picker.replaceChildren(...rankSeries.map(r=>new Option(r.title,r.key)))
+ if(rankSeries.some(s=>s.key===before))picker.value=before
+ byId('trendBox').hidden=!points.length&&!active.length
+ if(points.length||active.length)plotRank()
+ const trackers=active.map(t=>{
+  const [current,previous]=timelines.get(group(t))||[]
+  return {...t,position:current?.position,score:current?(current.position?'#'+current.position:'>'+t.depth):'—',
+   movement:previous?.position&&current?.position?previous.position-current.position:null,
+   status:t.error||(data.offline&&t.engine==='dataforseo'?'Credentials required':current?.day||'Awaiting first check')}
+ })
+ rows('rankRows',trackers,[
+  {key:'keyword',label:'Keyword',render:r=>cell(r.keyword,r.domain)},
+  {key:'engine',label:'Search',render:r=>cell(engines[r.engine],r.country+' · '+r.device)},
+  {key:'position',label:'Position',render:r=>pill(r.score,r.position>0&&r.position<=10?'green':'neutral')},
+  {key:'movement',label:'Change',render:r=>r.movement==null?'—':delta(r.movement)},
+  {key:'status',label:'Last check'},
+  {key:'stop',label:'Action',sortable:false,render:r=>action('Stop',async()=>{
+   if(confirm('Stop tracking “'+r.keyword+'” on '+engines[r.engine]+'?'))await api('seo/intel/ranks/'+r.id,undefined,'DELETE')
+  })}
+ ],'Find a tracker','Choose a keyword and domain, then select Track keyword to start a daily history.')
 }
 
 submit('auditForm','Starting crawl…',async()=>{
@@ -351,6 +597,11 @@ submit('auditForm','Starting crawl…',async()=>{
 byId('crawlStop').onclick=()=>perform(async()=>{
  if(confirm('Stop the crawl and keep the pages checked so far?'))await api('audit/'+currentRun+'/stop',{})
 })
+function classifyIssue({value}){
+ if(/HTTP error|fetch failed|redirect loop|invalid redirect|too many redirects|missing title/i.test(value))return 'Error'
+ if(/missing|invalid|multiple|duplicate|orphan|failed|exceeds/i.test(value))return 'Warning'
+ return 'Notice'
+}
 function crawl(run,report,diff){
  const running=run?.state==='Running'
  currentRun=run?.id
@@ -361,30 +612,43 @@ function crawl(run,report,diff){
  byId('crawlSummary').hidden=!run
  byId('crawlProgress').hidden=!running
  byId('crawlCsv').hidden=!run
- set('diffCount',diff?.previous?diff.changes.length+' changes':'No baseline')
+ set('diffCount',diff?.previous?diff.changes.length+(diff.changes.length===1?' change':' changes'):'No baseline')
+ byId('changesPanel').hidden=!run
  if(!run){
   set('crawlNote','Confirm Proton VPN before starting.')
-  set('baseline','')
-  empty('diffRows','Complete two crawls of the same start URL to compare pages.')
+  set('baseline','Start a crawl to see errors, warnings and notices.')
+  byId('auditMix').replaceChildren()
   return
  }
- const issues=report.issues
+ const issues=report.issues.map(issue=>({...issue,severity:classifyIssue(issue)}))
  const previous=diff.previous
+ const tones={Error:'red',Warning:'orange',Notice:'blue'}
+ const severity=Object.keys(tones).map(key=>[key,issues.reduce((sum,row)=>sum+(row.severity===key?row.n:0),0)])
  counts('crawlSummary',{'Checked':run.checked,'In sitemap':running?'…':run.sitemap_urls,'HTTP errors':issues.find(x=>x.value==='HTTP error')?.n||0})
  byId('crawlProgress').max=JSON.parse(run.options||'{}').max_urls||25
  byId('crawlProgress').value=run.checked
  byId('crawlCsv').href='/api/audit/'+run.id+'/export.csv'
  set('crawlNote',[date(run.created),run.url,run.message].filter(Boolean).join(' · '))
  set('baseline',previous?'Compared with audit #'+previous.id+' · '+date(previous.created)+(running?' · In progress':''):'This crawl is the first for this start URL.')
- byId('diffRows').replaceChildren()
- if(!previous)empty('diffRows','Crawl this URL again to see new 404s, title changes and updated canonical URLs.')
- else if(!diff.changes.length)empty('diffRows','No new 404s or changes to titles or canonicals found.')
- for(const change of diff.changes.slice(0,50)){
-  const label={status:'New 404',canonical:'Canonical',title:'Title'}[change.field]
-  const before=change.before==null?'Unchecked':change.before||'Missing'
-  entry('diffRows',label+' · '+change.url,before+' → '+(change.after||'Missing'))
- }
- if(diff.changes.length>50)entry('diffRows','Showing the first 50 changes','Open saved crawls for the full list.')
+ progressBars('auditMix',severity,['#e14f48','#e99b20','#4188db'])
+ rows('issueRows',issues,[
+  {key:'value',label:'Issue'},
+  {key:'severity',label:'Severity',render:r=>pill(r.severity,tones[r.severity])},
+  {key:'n',label:'URLs',render:r=>number(r.n)},
+  {key:'export',label:'Report',sortable:false,render:r=>{
+   const a=node('a','CSV')
+   a.href=byId('crawlCsv').href+'?'+new URLSearchParams({issue:r.value})
+   a.download=''
+   return a
+  }}
+ ],'Filter issues','No issues recorded.')
+ const labels={status:'New 404',canonical:'Canonical',title:'Title'}
+ rows('diffRows',diff.changes,[
+  {key:'url',label:'Page',render:r=>link(r.url)},
+  {key:'field',label:'Change',value:r=>labels[r.field],render:r=>pill(labels[r.field],r.field==='status'?'red':'blue')},
+  {key:'before',label:'Previous',render:r=>r.before==null?'Unchecked':r.before||'Missing'},
+  {key:'after',label:'Current',render:r=>r.after||'Missing'}
+ ],'Filter changes',previous?'No new 404s or changes to titles or canonicals found.':'Repeat this crawl to compare 404s, titles and canonicals.')
 }
 
 submit('prospectForm','Finding publishers and contact details…',async()=>{
@@ -406,24 +670,55 @@ function outreach(data){
  byId('knownCampaigns').replaceChildren(...campaigns.map(c=>new Option(c,c)))
  showPipeline()
 }
+const stages=['Prospect','Contacted','Negotiating','Content Drafted','Live']
+const stageTones=['neutral','blue','purple','orange','green']
+const stageColors=['#92a8c6','#297eea','#8b67d3','#df9225','#248f65']
+function funnel(leads){
+ const target=byId('stageMix')
+ target.replaceChildren()
+ const ns='http://www.w3.org/2000/svg'
+ const totals=stages.map(stage=>leads.filter(p=>p.stage===stage).length)
+ const reached=totals.map((_,i)=>totals.slice(i).reduce((sum,n)=>sum+n,0))
+ for(const [i,name] of stages.entries()){
+  const row=node('div',null,'funnelRow')
+  const band=document.createElementNS(ns,'svg')
+  band.setAttribute('viewBox','0 0 200 28')
+  band.setAttribute('preserveAspectRatio','none')
+  band.setAttribute('aria-hidden','true')
+  const shape=document.createElementNS(ns,'polygon')
+  const width=leads.length?100*reached[i]/leads.length:0
+  const base=i===stages.length-1?width:Math.max(width*.88,100*(reached[i+1]||0)/(leads.length||1))
+  shape.setAttribute('points',[[100-width,0],[100+width,0],[100+base,28],[100-base,28]].join(' '))
+  shape.setAttribute('fill',stageColors[i])
+  band.append(shape)
+  row.append(band,node('span',name),node('b',number(totals[i])))
+  row.title=reached[i]+' at or beyond this stage'
+  target.append(row)
+ }
+}
 function showPipeline(){
  const campaign=value('campaignFilter')
  const leads=pipeline.filter(p=>!campaign||p.campaign===campaign)
  set('leadCount',leads.length+' total')
- counts('pipelineStages',Object.fromEntries(['Prospect','Contacted','Negotiating','Content Drafted','Live'].map(stage=>[stage==='Content Drafted'?'Drafted':stage,leads.filter(p=>p.stage===stage).length])))
+ counts('pipelineStages',{'Publishers':leads.length,'With email':leads.filter(r=>r.email).length,'Live':leads.filter(r=>r.stage==='Live').length})
+ funnel(leads)
  byId('placements').href='/api/outreach/placements.csv?'+new URLSearchParams({campaign})
- byId('prospects').replaceChildren()
- if(!leads.length)empty('prospects','New publishers will appear here when the search finishes.')
- for(const lead of leads.slice(0,50)){
-  const row=entry('prospects',new URL(lead.url).hostname,[lead.stage,lead.campaign,lead.report||lead.email||'No public email'].join(' · '))
-  if(lead.stage==='Live'&&lead.placement&&lead.target&&lead.anchor){
-   action(row,'Verify',async()=>{
+ rows('prospects',leads,[
+  {key:'url',label:'Publisher',render:r=>link(r.url,new URL(r.url).hostname)},
+  {key:'campaign',label:'Campaign'},
+  {key:'stage',label:'Stage',value:r=>stages.indexOf(r.stage)+' '+r.stage,render:r=>pill(r.stage,stageTones[stages.indexOf(r.stage)])},
+  {key:'email',label:'Contact',render:r=>r.email||'—'},
+  {key:'report',label:'Placement',render:r=>r.placement?cell(r.anchor,r.report||'Unchecked'):'—'},
+  {key:'monitor',label:'Action',sortable:false,render:lead=>{
+   if(lead.stage!=='Live'||!lead.placement||!lead.target||!lead.anchor)return '—'
+   return action('Verify',async()=>{
     const result=await api('outreach/prospects/'+lead.id+'/check',{vpn:vpn()})
     return result.report
    })
-  }
- }
+  }}
+ ],'Find a publisher, contact or stage','New publishers appear here when the search finishes.')
 }
+
 byId('campaignFilter').onchange=showPipeline
 
 byId('usePublication').onclick=()=>{
@@ -442,21 +737,40 @@ submit('indexForm','Queueing notifications…',async()=>{
 function indexing(items){
  const total=(...states)=>items.filter(item=>states.includes(item.state)).length
  set('queueCount',items.length+' total')
- counts('queueTotals',{Pending:total('Queued','Sending'),Submitted:total('Submitted'),Retry:total('Retry'),Failed:total('Failed')})
- byId('queueRows').replaceChildren()
- if(!items.length)empty('queueRows','New submissions and retry attempts will appear here.')
- for(const item of items.slice(0,50)){
-  const due=item.state==='Retry'?'Next '+new Date(1000*item.due).toLocaleTimeString():''
-  const row=entry('queueRows',item.url,[item.provider==='google'?'Google':'IndexNow',item.state,item.attempts+' attempts',item.detail,due].filter(Boolean).join(' · '))
-  if(['Retry','Failed'].includes(item.state))row.dataset.level='warning'
-  function manage(label,verb){
-   action(row,label,async()=>{
-    if(confirm(label+' for '+item.url+'?'))await api('seo/indexing/'+item.id+'/'+verb,{confirm:true})
-   })
-  }
-  if(['Retry','Failed'].includes(item.state))manage('Retry','retry')
-  if(['Retry','Queued'].includes(item.state))manage('Cancel','cancel')
+ const stats={Pending:total('Queued','Sending'),Submitted:total('Submitted'),Retry:total('Retry'),Failed:total('Failed')}
+ if(total('Cancelled'))stats.Cancelled=total('Cancelled')
+ const colors=['#3183e9','#23855c','#e59a32','#d75247','#a2a5ae']
+ counts('queueTotals',stats,colors)
+ const mix=byId('deliveryMix')
+ mix.replaceChildren()
+ for(const [i,[label,count]] of Object.entries(stats).entries()){
+  if(!count)continue
+  const part=node('span')
+  part.title=label+' · '+number(count)
+  part.style.width=(100*count/items.length)+'%'
+  part.style.background=colors[i]
+  mix.append(part)
  }
+ const tones={Queued:'blue',Sending:'purple',Submitted:'green',Retry:'orange',Failed:'red'}
+ rows('queueRows',items,[
+  {key:'url',label:'Published URL',render:r=>link(r.url)},
+  {key:'provider',label:'Provider',render:r=>r.provider==='google'?'Google':'IndexNow'},
+  {key:'state',label:'Status',render:r=>pill(r.state,tones[r.state])},
+  {key:'attempts',label:'Attempts',render:r=>number(r.attempts)},
+  {key:'due',label:'Next retry',value:r=>r.state==='Retry'?r.due:null,render:r=>r.state==='Retry'?new Date(r.due*1000).toLocaleString():'—'},
+  {key:'detail',label:'Response',render:r=>r.detail||'—'},
+  {key:'action',label:'Actions',sortable:false,render:r=>{
+   const tools=node('div',null,'tableActions')
+   function manage(label,verb){
+    tools.append(action(label,async()=>{
+     if(confirm(label+' for '+r.url+'?'))await api('seo/indexing/'+r.id+'/'+verb,{confirm:true})
+    }))
+   }
+   if(['Retry','Failed'].includes(r.state))manage('Retry','retry')
+   if(['Retry','Queued'].includes(r.state))manage('Cancel','cancel')
+   return tools.childElementCount?tools:'—'
+  }}
+ ],'Filter by URL, status or provider','New submissions and retry attempts will appear here.')
 }
 
 async function defaults(){
@@ -496,7 +810,7 @@ async function refresh(){
   }else{
    const [path,render]={seo:['seo/intel/ranks',ranks],outreach:['outreach',outreach],indexing:['seo/indexing',indexing]}[scope]
    const data=await api(path)
-   if(valid()&&!byId(scope).querySelector('.scroll :focus, #campaignFilter:focus'))render(data)
+   if(valid()&&!byId(scope).querySelector('.matrix :focus, #campaignFilter:focus, #trendKeyword:focus'))render(data)
   }
   if(valid()&&messages[scope]?.syncError)status()
  }catch(error){

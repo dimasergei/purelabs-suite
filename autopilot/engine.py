@@ -6,12 +6,14 @@ import logging
 import sqlite3
 import time
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import unquote, urlencode, urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
+from outreach_crm import db as outreach
 from seo_engine import intel, store
 from site_auditor import api as audit, report
 from video_factory.api import validate_source_url
@@ -93,6 +95,63 @@ def status():
                 item[key] = json.loads(item[key])
             history.append(item)
     return {"plan": plan, "runs": history}
+
+
+@router.get("/overview")
+def overview():
+    """Local aggregates only. Reading this view never initiates research."""
+    from dashboard import app as web
+
+    today = datetime.now(UTC).date()
+    start = today - timedelta(days=13)
+    with database() as db:
+        target = db.execute("SELECT target FROM plan WHERE id=1").fetchone()[0]
+        daily = dict(
+            db.execute(
+                """
+            SELECT date(created,'unixepoch') day, count(*)
+            FROM runs WHERE created>=unixepoch(?) GROUP BY day
+        """,
+                (start.isoformat(),),
+            )
+        )
+    trend = [
+        {"day": day.isoformat(), "runs": daily.get(day.isoformat(), 0)}
+        for day in (start + timedelta(days=i) for i in range(14))
+    ]
+    intel.init()
+    report.init()
+    keywords = store.query(
+        "SELECT count(DISTINCT lower(keyword)) n FROM trackers WHERE active=1"
+    )[0]["n"]
+    links = outreach.query("""SELECT count(DISTINCT placement) n FROM prospects
+                           WHERE stage='Live' AND trim(placement)<>''""")[0]["n"]
+    jobs = web.query("""SELECT count(*) n FROM jobs
+                    WHERE status IN ('Queued','Processing','Downloading')""")[0]["n"]
+    # Compare the same root URL, omitting URLs that were only listed in a sitemap.
+    audits = report.query(
+        """
+        SELECT id,url,created,checked FROM audits WHERE state='Complete'
+        AND checked>0 AND url IN (?,?) ORDER BY id DESC LIMIT 2
+    """,
+        f"https://{target}/",
+        f"https://www.{target}/",
+    )
+    for item in audits:
+        clean = report.query(
+            """SELECT count(*) n FROM pages WHERE audit=?
+                             AND status=200 AND json_array_length(issues)=0""",
+            item["id"],
+        )[0]["n"]
+        item.update(clean=clean, score=round(100 * clean / item["checked"]))
+    return dict(
+        keywords=keywords,
+        links=links,
+        videos=jobs,
+        audits=audits,
+        trend=trend,
+        target=target,
+    )
 
 
 def insert(db, kind, target, keywords, url=None):

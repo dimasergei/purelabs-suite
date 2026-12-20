@@ -25,6 +25,27 @@
 #fleet .fleetRoster small,#fleet .fleetRoster b{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #fleet .fleetRoster b{font-weight:600;font-size:14px}
 #fleet .fleetRoster small{margin-top:2px}
+#fleet .fleetBadges{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+#fleet .fleetRoster .fleetBadges{grid-column:1/-1}
+#fleet .fleetRoster .fleetBadges>*{padding:3px 7px;font-size:11px;line-height:1.4}
+#fleet .fleetBadges>*{min-width:0;white-space:normal;overflow-wrap:anywhere}
+#fleet #workSummary,#fleet #ipBadges{margin:10px 0 6px}
+#fleet .warmTrack{padding:10px 0 4px;display:grid;gap:6px}
+#fleet .warmTrack strong{font-size:13px;letter-spacing:-.01em}
+#fleet .warmTrack small{margin:0}
+#fleet .warmTrack svg{width:100%;height:12px;stroke:none;display:block}
+#fleet .warmTrack .row{margin:0;gap:6px}
+#fleet .warmTrack .dayDone{fill:#188463}
+#fleet .warmTrack .dayPending{fill:#e7e9ef}
+#fleet .warmTrack .dayNow{fill:var(--accent)}
+#fleet .warmTrack .dayStopped{fill:#bb6423}
+#fleet #warmPlans{max-height:225px;overflow:auto}
+#fleet #warmPlans .warmTrack+.warmTrack{border-top:1px solid var(--line);margin-top:8px}
+@keyframes fleetProgress{from{opacity:.2;transform:scaleY(.45)}}
+@media(prefers-reduced-motion:no-preference){
+ #fleet .warmTrack .dayDone,#fleet .warmTrack .dayNow{transform-origin:center;animation:fleetProgress .28s ease-out backwards;animation-delay:var(--delay)}
+ #fleet .fleetRoster button{transition:background .18s,border-color .18s}
+}
 .fleetGlyph{display:grid;place-items:center;width:32px;height:32px;background:white;border:1px solid var(--line,#ddd);border-radius:10px}
 .fleetGlyph svg{stroke-width:1.6;color:#4f5964}
 .fleetDot{width:7px;height:7px;background:#c3c7cf;border-radius:50%}
@@ -82,6 +103,10 @@
    <div class="records" id="sessions"></div>
   </div>
   <div id="deviceTools" hidden>
+   <div id="warmOverview" hidden>
+    <div class="minor"><b>14-day warm-up</b></div>
+    <div id="warmPlans" aria-live="polite"></div>
+   </div>
    <div class="minor"><b>Device queue</b><button class="textButton" data-phone="#studio">Manage queue</button></div>
    <div class="records" id="mobileQueue"></div>
    <div class="tools"><button data-phone="#logs">Activity log</button><button data-phone="#target">Outreach</button><button data-phone="#studio">Multi-profile tasks</button></div>
@@ -103,6 +128,7 @@
    <p id="sessionFacts" class="muted fine"></p>
    <div class="factBox">
     <div class="row"><b class="grow" id="connectionName"></b><button id="checkIP" class="alt">Check IP</button></div>
+    <div class="fleetBadges" id="ipBadges" aria-label="Profile connection details"></div>
     <p id="ipDetails" role="status"></p>
    </div>
    <div id="connectionEditor">
@@ -127,7 +153,8 @@
   <p class="fine muted" id="deviceCaption"></p>
   <div class="factBox" role="status">
    <div class="row"><b id="networkType" class="grow"></b><button class="textButton" id="rotate">Cycle Airplane Mode</button></div>
-   <p id="workSummary"></p>
+   <div id="workSummary" class="fleetBadges"></div>
+   <div id="workProfiles" class="fleetBadges" aria-label="Android work profiles"></div>
   </div>
   <div id="deviceSetup">
    <div class="fields">
@@ -178,6 +205,10 @@ const currentBrowser=()=>browsers.find(p=>p.id===browserId)
 const currentPhone=()=>phones.find(p=>p.serial===serial)
 const profilePath=()=>profiles+'/'+encodeURIComponent(browserId)
 const devicePath=()=>mobile+'devices/'+encodeURIComponent(serial)
+// IP lookups are user-triggered and scoped to this page, never saved to browser storage.
+const checks=new Map()
+const connectionKey=p=>[p.network,p.tethered].join('/')
+const pill=(label,tone='neutral')=>window.Pure?.pill(label,tone)??node('span',label,'pill')
 function tell(message,error=false){
  el('fleetNotice').textContent=message
  el('fleetNotice').dataset.error=String(error)
@@ -203,7 +234,23 @@ function node(tag,text,css){
  if(css)n.className=css
  return n
 }
-function rosterRow(title,detail,ready,selected,choose){
+function profileBadges(profile,compact=false){
+ const check=checks.get(profile.id)
+ const hasAddress=!!check?.ip
+ const ip=pill(hasAddress?check.ip:check?.failed?'IP unavailable':'IP unchecked',hasAddress?'blue':check?.failed?'red':'neutral')
+ const latency=pill(check?.latency||'Latency —',check?.latency?'green':'neutral')
+ ip.title=latency.title=check?'Last check · '+check.time:'Select Check IP to measure this connection.'
+ const sticky=pill((compact?'Sticky':'Sticky session')+(profile.sticky_session?' on':' off'),profile.sticky_session?'purple':'neutral')
+ sticky.title='Saved profile preference. The provider controls address assignment.'
+ return [ip,latency,sticky]
+}
+function connectionDetails(profile){
+ const check=checks.get(profile.id)
+ el('ipBadges').replaceChildren(...profileBadges(profile))
+ el('ipDetails').textContent=!check?'Check the public address and response time.':
+  [check.failed?'Lookup failed':check.location,check.mode,'Checked '+check.time].filter(Boolean).join(' · ')
+}
+function rosterRow(title,detail,ready,selected,choose,profile){
  const b=node('button','')
  b.title=[title,detail].join(' · ')
  b.setAttribute('aria-pressed',String(selected))
@@ -214,6 +261,11 @@ function rosterRow(title,detail,ready,selected,choose){
  const dot=node('span','','fleetDot')
  dot.dataset.ready=String(ready)
  b.append(icon,meta,dot)
+ if(profile){
+  const badges=node('span','','fleetBadges')
+  badges.append(...profileBadges(profile,true))
+  b.append(badges)
+ }
  b.onclick=()=>{tell('');choose()}
  return b
 }
@@ -227,7 +279,7 @@ function roster(){
   browserId=p.id
   roster()
   showBrowser()
- }))
+ },p))
  el('roster').replaceChildren(...rows)
  el('roster').hidden=!rows.length
  el('newSession').hidden=creating
@@ -238,11 +290,65 @@ function historyRow(title,detail){
  row.append(text)
  return row
 }
+function warmProgress(plan,phone){
+ const card=node('div','','warmTrack')
+ const row=node('div','','row')
+ const day=plan?.day
+ const finished=plan?.state==='Completed'
+ const stopped=['Failed','Cancelled','Interrupted'].includes(plan?.state)
+ // Queued day N is the next scheduled session, so only days 1…N-1 finished.
+ const done=plan?(finished?day:day-1):0
+ const work=phone.profiles.find(p=>p.id===plan?.profiles[0])
+ const name=plan?[plan.platform==='instagram'?'Instagram':'TikTok',work?.name||'Profile '+plan.profiles[0]].join(' · '):'No plan in the queue'
+ row.append(node('strong',name,'grow'))
+ if(plan)row.append(pill(plan.state,finished?'green':stopped?'orange':'blue'))
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ svg.setAttribute('viewBox','0 0 278 12')
+ svg.setAttribute('preserveAspectRatio','none')
+ if(plan){
+  svg.setAttribute('role','progressbar')
+  svg.setAttribute('aria-label',name+' warm-up progress')
+  svg.setAttribute('aria-valuenow',String(done))
+  svg.setAttribute('aria-valuemin','0')
+  svg.setAttribute('aria-valuemax','14')
+  svg.setAttribute('aria-valuetext',done+' of 14 days complete')
+ }else svg.setAttribute('aria-hidden','true')
+ for(let i=1;i<=14;i++){
+  const segment=document.createElementNS(svg.namespaceURI,'rect')
+  const mark=i<=done?'dayDone':i!==day?'dayPending':stopped?'dayStopped':'dayNow'
+  const attrs={x:(i-1)*20,y:0,width:17,height:12,rx:3,class:mark}
+  for(const [key,value] of Object.entries(attrs))segment.setAttribute(key,value)
+  segment.style.setProperty('--delay',i*17+'ms')
+  svg.append(segment)
+ }
+ card.append(row,svg)
+ if(plan){
+  const status=finished?done+' of 14 days complete':'Day '+day+' of 14 · '+done+' complete'
+  const next=plan.state==='Queued'?' · '+new Date(plan.scheduled*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''
+  card.append(node('small',status+next))
+ }
+ return card
+}
+let lastProgress=''
+function renderWarmups(records){
+ const phone=currentPhone()
+ const show=devicesView&&phone&&!isEmulator(phone)
+ el('warmOverview').hidden=!show
+ if(!show)return
+ const plans=records.filter(q=>q.kind==='progressive_warmup'&&Number.isInteger(q.day)&&q.day>=1&&q.day<=14)
+ const active=plans.filter(q=>['Queued','Running'].includes(q.state)).sort((a,b)=>a.scheduled-b.scheduled)
+ const visible=active.length?active:[plans[0]]
+ const key=JSON.stringify([serial,phone.profiles,visible])
+ if(key===lastProgress)return
+ lastProgress=key
+ el('warmPlans').replaceChildren(...visible.map(plan=>warmProgress(plan,phone)))
+}
 function renderHistory(){
  const entries=logs.filter(r=>!browserId||r.profile_name===currentBrowser()?.profile_name).slice(0,3)
  el('sessions').replaceChildren(...entries.map(r=>historyRow(r.message,r.at+' UTC')))
  if(!entries.length)el('sessions').append(node('p','No sessions yet.','fine'))
  const records=queue.filter(q=>q.serial===serial)
+ renderWarmups(records)
  const pending=q=>['Queued','Running','Awaiting VPN'].includes(q.state)
  const recent=records.filter(pending).sort((a,b)=>a.scheduled-b.scheduled).concat(records.filter(q=>!pending(q))).slice(0,3)
  const names={warmup:'Warm-up',outreach:'Outreach',publish_video:'Video post',progressive_warmup:'14-day plan',latest:'Latest post'}
@@ -279,7 +385,7 @@ function showBrowser(){
  el('sessionState').dataset.state=el('sessionState').textContent
  el('sessionFacts').textContent=[engineName(p),p.viewport?.replace('x',' × '),p.timezone,p.locale].filter(Boolean).join(' · ')
  el('connectionName').textContent=p.network==='phone'?(p.tethered?'USB tether':'Tether disconnected'):p.network==='settings'?'Saved proxy':'Profile connection'
- el('ipDetails').textContent='Check the public address and response time.'
+ connectionDetails(p)
  el('profileNote').textContent=p.notes||''
  el('connectionEditor').hidden=p.running
  el('routeMode').value=p.network||'profile'
@@ -314,12 +420,28 @@ el('quickProfile').onsubmit=e=>{
 el('routeMode').onchange=el('tetherSerial').onchange=routeOptions
 el('bindRoute').onclick=()=>run(async()=>{
  await request(profilePath()+'/network',{mode:value('routeMode'),serial:value('tetherSerial')})
+ checks.delete(browserId)
  await refresh()
  return 'Connection saved. Check the IP before browsing.'
 })
 el('checkIP').onclick=()=>run(async()=>{
- const data=await request(profilePath()+'/check-ip',{})
- el('ipDetails').textContent=[data.ip||'Address unavailable',data.city,data.country,data.latency,data.proxy_active?'Proxy active':'Direct'].filter(Boolean).join(' · ')
+ const p=currentBrowser()
+ const result={connection:connectionKey(p)}
+ try{
+  const data=await request(profilePath()+'/check-ip',{})
+  result.ip=data.ip
+  result.latency=data.latency
+  result.location=[data.city,data.country].filter(Boolean).join(', ')
+  result.mode=data.proxy_active?'Proxy active':'Direct'
+ }catch(e){
+  result.failed=true
+  throw e
+ }finally{
+  result.time=new Date().toLocaleTimeString()
+  checks.set(p.id,result)
+  if(browserId===p.id)connectionDetails(p)
+  if(!devicesView)roster()
+ }
 })
 el('toggleBrowser').onclick=()=>run(async()=>{
  const running=currentBrowser().running,url=value('startUrl')||null
@@ -365,6 +487,7 @@ function showDevice(){
  el('deviceTask').hidden=!valid||isEmulator(d)
  el('networkType').textContent=valid?'Checking connection…':'Device unavailable'
  el('workSummary').textContent=''
+ el('workProfiles').replaceChildren()
  el('workUser').replaceChildren(...d.profiles.map(p=>new Option(p.name+' · '+p.id,p.id)))
  el('workUser').dataset.serial=serial
  if(d.profiles.some(p=>String(p.id)===previous))el('workUser').value=previous
@@ -374,9 +497,18 @@ function showDevice(){
  request(devicePath()+'/network?dry='+isDry(d)).then(data=>{
   if(version!==networkVersion)return
   network=data
-  const work=data.profiles.filter(id=>id!==0)
-  el('networkType').textContent=data.type
-  el('workSummary').textContent='Active work profiles '+(work.join(', ')||'none')+' · Airplane Mode '+data.airplane_mode
+  const active=new Set(data.profiles.filter(id=>id!==0))
+  const all=new Set([...d.profiles.map(p=>p.id).filter(Boolean),...active])
+  const tone={CELLULAR:'green',WIFI:'orange',EMULATOR:'purple'}[data.type]
+  el('networkType').replaceChildren(pill(data.type,tone))
+  el('workSummary').replaceChildren(
+   pill('Airplane Mode '+data.airplane_mode,data.airplane_mode==='READY'?'green':data.airplane_mode==='ERROR'?'red':'neutral'),
+   node('span',active.size+' active work '+(active.size===1?'profile':'profiles'),'fine muted'))
+  for(const id of all){
+   const name=d.profiles.find(p=>p.id===id)?.name||'Work'
+   const label=[name,id,active.has(id)?'Active':'Inactive'].join(' · ')
+   el('workProfiles').append(pill(label,active.has(id)?'blue':'neutral'))
+  }
   deviceControls()
  }).catch(e=>{
   if(version===networkVersion)el('networkType').textContent=e.message
@@ -457,6 +589,10 @@ async function refresh(){
    preview()
   }else{
    browsers=rows
+   for(const [id,check] of checks){
+    const p=browsers.find(row=>row.id===id)
+    if(!p||connectionKey(p)!==check.connection)checks.delete(id)
+   }
    if(!currentBrowser())browserId=browsers[0]?.id||''
    creating=!browsers.length
    const tether=connected.filter(d=>d.state==='device'&&!isEmulator(d))

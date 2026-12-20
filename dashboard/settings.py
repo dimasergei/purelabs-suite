@@ -7,6 +7,7 @@ import os
 import smtplib
 import ssl
 import tempfile
+import time
 from pathlib import Path
 from threading import RLock
 from urllib.parse import urlsplit
@@ -32,7 +33,7 @@ GROUPS = {
     "5sim": "SMS_API_PROVIDER SMS_API_KEY",
     "Browser proxy": "PROXY_URL HARVEST_PROXY",
     "Publishing": "WP_URL WP_USER WP_APP_PASSWORD GHOST_URL GHOST_ADMIN_KEY TELEGRAPH_TOKEN BLOGGER_ID BLOGGER_TOKEN WEBHOOK_URL WEBHOOK_TOKEN",
-    "Additional connections": "LIPSYNC_ENDPOINT CAPSOLVER_API_KEY 2CAPTCHA_API_KEY",
+    "Additional connections": "LIPSYNC_ENDPOINT LIPSYNC_API_KEY CAPSOLVER_API_KEY 2CAPTCHA_API_KEY",
 }
 KEYS = {key for group in GROUPS.values() for key in group.split()}
 PRIVATE = {
@@ -165,6 +166,8 @@ async def probe(service):
     if service in ("imap", "smtp"):
         return await asyncio.to_thread(test_mail, service)
     if service == "playwright":
+        if not profile_manager.async_playwright:
+            return False, "Playwright is not installed"
         async with profile_manager.async_playwright() as pw:
             channel = None if Path(pw.chromium.executable_path).exists() else "chrome"
             browser = await pw.chromium.launch(
@@ -224,10 +227,13 @@ async def probe(service):
 
 @router.post("/test/{service}")
 async def check(service: str):
+    started = time.perf_counter()
     try:
         ok, detail = await asyncio.wait_for(probe(service.lower()), timeout=35)
     except HTTPException:
         raise
     except Exception as exc:
         ok, detail = False, f"{type(exc).__name__} · check installation and settings"
-    return dict(ok=ok, detail=detail)
+    return dict(
+        ok=ok, detail=detail, latency_ms=round((time.perf_counter() - started) * 1000)
+    )

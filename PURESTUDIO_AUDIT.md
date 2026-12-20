@@ -1,6 +1,6 @@
 # PureStudio verification · 20 December 2026
 
-The five workbenches passed all 99 isolated tests in `./venv/bin/python verify_routes.py`. The verifier observed the expected success status for each of the 112 registered HTTP operations, including all 104 previous operations. Some operations share a parameterized route. Passing a route check does not establish live provider compatibility.
+The five workbenches passed all 112 isolated tests in `./venv/bin/python verify_routes.py`. The verifier observed the expected success status for each of the 113 registered HTTP operations, including all 112 previous operations. Some operations share a parameterized route. Passing a route check does not establish live provider compatibility.
 
 ## Workbenches
 
@@ -10,6 +10,26 @@ The five workbenches passed all 99 isolated tests in `./venv/bin/python verify_r
 - [Studio](http://localhost:8000/studio) accepts an ad link, a direct video link or a local file. Check the transcript and clip order before rendering. If speech recognition is unavailable, edit the script and use the Mac voice.
 - [Fleet](http://localhost:8000/fleet) manages browser profiles and Android devices. The original tool URLs remain available. Detailed controls open inline and Done returns to the workbench.
 - [Settings](http://localhost:8000/settings) saves edits across services. Each service test uses the saved configuration or offers to save that service’s changes first.
+
+## Visual reports and verification
+
+The metrics, charts and progress indicators use local records. Empty datasets stay empty. Tables keep the current filter, sort and page while the data refreshes.
+
+| Area | Verified behavior | Live dependencies |
+| --- | --- | --- |
+| Autopilot | The overview counts unique active keywords, distinct placement URLs marked Live and unfinished video jobs. The sparkline compares two seven-day UTC windows. Expand a history row for the full output. | The audit score is the percentage of checked URLs with HTTP 200 and no reported issues in the latest completed HTTPS home page crawl. The delta compares the last two crawls of the saved site. |
+| Profile connectivity | The IP check uses the selected profile. Credentials stay out of responses. Latency and IP badges reflect the most recent manual check on this page. Sticky session shows the saved preference. | No external proxy or USB tether was tested. |
+| Android fleet | A mixed USB and emulator fixture verified independent network, work profile and Airplane Mode reporting. The 14-day bar separates completed days from pending sessions. | ADB detected no authorized devices. No real phone or emulator actions ran. |
+| Browser workflows | Branching, forward jumps, bounded retries, CSV mapping and manual verification waits were exercised locally. | Test-image OCR runs locally. Complete challenges and submit SMS codes in the browser. |
+| Email and prospect research | Fixtures cover IMAP recipient and host checks, search targets, duplicates, indexing retries and queue actions. | No live inbox or index submissions. |
+| Video production | FFmpeg rendered five distinct clips. The system voice and local Whisper produced a timed transcript. Tests cover the optional cloning and GPU hooks with fixtures. | A real voice clone, lip-sync CLI and remote rendering were not exercised. |
+| Site audit | SQLite reports, extraction, comparisons, issue categorization and CSV export were checked with fixtures. | No customer website was crawled. |
+| Search intelligence | Rank visibility is the share of recorded checks in the top ten each UTC day. Missing checks are excluded. The domain report uses [DataForSEO backlink fields](https://docs.dataforseo.com/v3/backlinks/backlinks/live/) for domain and page ranks, and [summary data](https://docs.dataforseo.com/v3/backlinks/summary/live/) for follow counts. | Paid reports and Open PageRank used recorded response shapes. No credits were spent. |
+| Outreach | The pipeline, contact table, reports and live-link checker were verified with local responses. | No mail, follow-up or publication was sent. |
+| Saved ads | Offline browser checks exercised board and tag filters, creative briefs, Spyder, transcription handoff and rendering progress. | No live ad library requests. |
+| Settings | Test All probes local tools and services with saved credentials. The status grid reports elapsed server time for each completed check. Local checks launched Chromium and Camoufox and contacted Ollama. | Third-party checks used fixtures. The 5sim, CapSolver and 2Captcha checks only measure website availability. |
+
+Set `WHISPER_ENGINE` to `faster-whisper` to use an installed CTranslate2 model with cached weights. The default is `openai-whisper`. `WHISPER_MODEL` selects the model. `QWEN_TTS_MODEL` overrides the voice model. Set `LIPSYNC_API_KEY` in Settings only if the selected HTTPS processor requires a bearer token.
 
 ## Getting started
 
@@ -33,6 +53,7 @@ GET /jobs [200]
 POST /jobs [202, 400, 422]
 GET /videos/{key} [200]
 GET /api/autopilot [200]
+GET /api/autopilot/overview [200]
 POST /api/autopilot/schedule [200, 400]
 POST /api/autopilot/run [200, 400, 409]
 GET /autopilot [200]
@@ -108,7 +129,7 @@ POST /api/campaigns/{key}/schedule [200, 409]
 POST /api/campaigns/{key}/{action} [200]
 GET /api/seo/indexing [200]
 POST /api/seo/indexing [200, 400]
-POST /api/seo/indexing/{key}/{action} [200]
+POST /api/seo/indexing/{key}/{action} [200, 400]
 GET /studio.js [200]
 GET /api/antidetect/profiles [200]
 POST /api/antidetect/profiles [200, 409]

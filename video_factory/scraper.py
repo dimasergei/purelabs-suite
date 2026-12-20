@@ -9,9 +9,13 @@ from . import DATA
 
 
 def download(url: str):
-    from yt_dlp import YoutubeDL
-    from yt_dlp.utils import random_user_agent
     from imageio_ffmpeg import get_ffmpeg_exe
+
+    try:
+        from yt_dlp import YoutubeDL
+        from yt_dlp.utils import random_user_agent
+    except ImportError as exc:
+        raise RuntimeError("Install yt-dlp to download videos or choose a local source.") from exc
 
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username:

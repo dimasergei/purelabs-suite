@@ -76,7 +76,7 @@ function workflows(){
  <div class="row"><label>Profiles<select multiple size="4" id="batchProfiles"></select></label>
  <label>Concurrent workers<input type="number" min="1" max="6" id="parallel" value="3"></label></div>
  <button id="runBatch">Save and run batch</button><pre id="batchResult"></pre></details></section>`)
- const actions={if_selector_exists:'If selector exists',retry:'Retry next step',manual_challenge:'Wait for challenge to close',sms_otp:'Wait for SMS entry',open:'Open URL',wait:'Wait random seconds',click:'Click selector',type:'Type Spintax text',scroll:'Scroll page',screenshot:'Save screenshot',solve_captcha:'Read test image (local or PureLabs)'}
+ const actions={if_selector_exists:'If selector exists',retry:'Retry next step',manual_challenge:'Wait for challenge to close',sms_otp:'Wait for manual SMS submission',open:'Open URL',wait:'Wait random seconds',click:'Click selector',type:'Type Spintax text',scroll:'Scroll page',screenshot:'Save screenshot',solve_captcha:'Read test image (local or PureLabs)'}
  let flows=[],dragged,currentField
  function graph(){
   by('review').checked=false

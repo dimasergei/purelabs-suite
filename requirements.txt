@@ -1,9 +1,10 @@
 fastapi
+pydantic>=2.12,<3
 uvicorn
 yt-dlp
 imageio-ffmpeg
 edge-tts
-httpx[socks]
+httpx[socks]>=0.28,<1
 beautifulsoup4
 uiautomator2
 adbutils==2.12.0
@@ -20,6 +21,10 @@ rumps==0.4.0
 python-dotenv
 google-auth[requests]
 pytest
-# Optional on Apple Silicon: pip install mlx-audio
 lxml
 regex
+
+# Optional local speech engines. Install individually when needed.
+# mlx-audio  (Apple Silicon voice cloning, falls back to macOS voice)
+# faster-whisper  (optional local transcription with CTranslate2)
+# The browser manager can also use camoufox when camoucat is absent.
