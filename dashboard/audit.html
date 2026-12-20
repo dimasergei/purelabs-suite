@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Site Audit · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+.audit-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin:18px 0}
+.audit-metrics div{background:var(--paper);border-radius:14px;padding:14px 18px}
+.audit-metrics b{display:block;font-size:26px;font-weight:550;letter-spacing:-.03em}
+#inventory th:first-child{width:39%}
+#inventory th:nth-child(2){width:14%}
+#inventory th:last-child{width:25%}
+#inventory button{background:transparent;color:inherit;padding:0;text-align:left;overflow-wrap:anywhere}
+#inventory button:hover{text-decoration:underline}
+#inventory td{vertical-align:top}
+#inspector{margin-top:5vh;width:min(760px,94vw);max-height:90vh;padding:24px}
+#inspector dt{font-weight:550}
+#inspector dd{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);padding-bottom:12px}
+#inspector dl{display:grid;grid-template-columns:1fr 2.5fr;gap:12px;margin-top:18px}
+#inspector h2{max-width:80%;overflow-wrap:anywhere}
+#diffTable th:first-child{width:32%}
+#diffTable th:nth-child(2){width:18%}
+#diffTable th:last-child{width:25%}
+#rules .row{border-bottom:1px solid var(--line)}
+#extractPanel{margin:12px 0}
+#export{text-decoration:underline;font-size:13px;font-weight:550}
+</style>
+<body>
+<main>
+<div class="micro">LAB · TECHNICAL SEO</div>
+<h1>Site Audit</h1>
+<p>Trace internal links, check on-page SEO and compare your crawl with the XML sitemap.</p>
+<p id="notice" role="status"></p>
+<form id="crawl">
+<h2>New crawl</h2>
+<div class="row">
+<label>Start URL<input type="url" required id="url" value="https://getpurelabs.com/"></label>
+<label>XML sitemap<input id="sitemap" placeholder="Auto-discover from robots.txt"></label>
+</div>
+<div class="row">
+<label>Max URLs<input id="limit" type="number" min="1" max="5000" value="100" required></label>
+<label>Max depth<input id="depth" type="number" min="0" max="30" value="3" required></label>
+<label><input id="render" type="checkbox"> Render JavaScript<small>Requires Playwright and Chromium or Chrome</small></label>
+<button id="start">Start crawl</button>
+</div>
+<details id="extractPanel">
+<summary>Custom extractors</summary>
+<p>Choose up to 10 fields. CSS reads text or an attribute, XPath reads elements or values, and regex reads the first capture group or full match in the HTML. The inspector and CSV keep up to 25 matches per field, each up to 1,000 characters.</p>
+<div id="rules"></div>
+<template id="ruleTemplate">
+<div class="row">
+<label>Field name<input required maxlength="50" placeholder="Product price"></label>
+<label>Method<select><option value="css">CSS</option><option value="xpath">XPath</option><option value="regex">Regex</option></select></label>
+<label>Expression<input required maxlength="300"></label>
+<label>Attribute<input maxlength="80" placeholder="Text by default"></label>
+<button type="button" class="alt">Remove</button>
+</div>
+</template>
+<div class="row">
+<button type="button" id="addRule" class="alt">Add extractor</button>
+<button type="button" id="reuseRules" class="alt" disabled>Load from selected audit</button>
+</div>
+</details>
+<small>Connect Proton VPN first. Requests stay on this host, follow robots.txt and run 3–7 seconds apart.
+After following links to your depth limit, the crawler uses the remaining URL budget for sitemap entries.</small>
+</form>
+<div class="row"><label>Saved audits<select id="runs"></select></label>
+<button id="stop" class="alt" hidden>Stop crawl</button></div>
+<p id="status" role="status"></p>
+<div id="report" hidden>
+<div class="audit-metrics">
+<div><span class="micro">Checked</span><b id="checked"></b></div>
+<div><span class="micro">In sitemap</span><b id="mapped"></b></div>
+<div><span class="micro">HTTP errors</span><b id="errors"></b></div>
+<div><span class="micro">Duplicates</span><b id="duplicates"></b></div>
+</div>
+<div class="row" aria-label="Report views">
+<button id="pagesTab" aria-pressed="true">Pages</button>
+<button id="diffTab" class="alt" aria-pressed="false">Compare to previous crawl</button>
+</div>
+<div id="diffPanel" hidden>
+<p id="baseline"></p>
+<label>Change<select id="changeKind"><option value="">All changes</option><option value="status">New 404s</option><option value="title">Changed titles</option><option value="canonical">Changed canonicals</option></select></label>
+<div class="activity">
+<table id="diffTable">
+<thead><tr><th>Page</th><th>Change</th><th>Previous</th><th>Current</th></tr></thead>
+<tbody id="changes"></tbody></table>
+</div>
+<p id="changeCount"></p>
+</div>
+<div id="pagesPanel">
+<div class="row">
+<label>Issue<select id="issue"></select></label>
+<label>URL contains<input id="query" type="search" placeholder="/products/"></label>
+<a id="export" download>Export filtered CSV</a>
+</div>
+<div class="activity">
+<table id="inventory">
+<thead><tr><th>Page · View details</th><th>Status</th><th>Inlinks</th><th>Time</th><th>Issues</th></tr></thead>
+<tbody id="pages"></tbody>
+</table>
+</div>
+<div class="flex flex-wrap gap-3 justify-between items-center my-3"><p id="count"></p>
+<div class="flex gap-3"><button class="alt" id="prev">Previous</button><button class="alt" id="next">Next</button></div></div>
+<small>Orphan candidates have no incoming links in this sample. Results depend on depth and crawl limits.
+Uncrawled sitemap entries appear separately from checked pages. Inlinks and duplicate groups update when the crawl ends.</small>
+</div>
+</div>
+</main>
+<dialog id="inspector" aria-labelledby="inspected">
+<div class="flex items-center justify-between"><h2 id="inspected"></h2>
+<form method="dialog"><button class="alt">Close</button></form></div>
+<dl id="details"></dl>
+</dialog>
+<script src="/shell.js"></script>
+<script>
+const el = id => document.getElementById(id)
+let timer, offset = 0, generation = 0
+const root = '/api/audit'
+const path = () => root + '/' + el('runs').value
+let savedRules=[], comparison
+function addRule(rule={}){
+ const row=el('ruleTemplate').content.firstElementChild.cloneNode(true)
+ const [name,kind,expression,attribute]=row.querySelectorAll('input,select')
+ name.value=rule.name||''
+ kind.value=rule.kind||'css'
+ expression.value=rule.expression||''
+ attribute.value=rule.attribute||''
+ kind.onchange=()=>{
+  attribute.parentElement.hidden=kind.value!=='css'
+  expression.placeholder={css:'.price',xpath:'//meta/@content',regex:'USD ([0-9.]+)'}[kind.value]
+ }
+ kind.onchange()
+ row.querySelector('button').onclick=()=>{row.remove();el('addRule').disabled=false}
+ el('rules').append(row)
+ el('addRule').disabled=el('rules').children.length>=10
+}
+el('addRule').onclick=()=>addRule()
+el('reuseRules').onclick=()=>{
+ el('rules').replaceChildren()
+ savedRules.forEach(addRule)
+}
+function rules(){
+ return Array.from(el('rules').children,row=>{
+  const [name,kind,expression,attribute]=Array.from(row.querySelectorAll('input,select'),i=>i.value.trim())
+  return {name,kind,expression,attribute:kind==='css'?attribute:''}
+ })
+}
+function showDiff(){
+ const selected=el('changeKind').value
+ const matches=(comparison?.changes||[]).filter(row=>!selected||row.field===selected)
+ el('changes').replaceChildren()
+ for(const change of matches){
+  const row=el('changes').insertRow()
+  const label={status:'New 404',title:'Title',canonical:'Canonical'}[change.field]
+  for(const item of [change.url,label,change.before,change.after]){
+   row.insertCell().textContent=item==null?'Not checked':item===''?'Missing':item
+  }
+ }
+ el('changeCount').textContent=comparison?.previous?matches.length+' changes':''
+}
+async function loadDiff(){
+ const current=path()
+ const data=await request(current+'/diff')
+ if(current!==path())return
+ comparison=data
+ const prev=data.previous
+ el('baseline').textContent=prev?'Compared with audit #'+prev.id+' · '+new Date(prev.created.replace(' ','T')+'Z').toLocaleString()+'. Titles and canonicals compare pages returning HTTP 200 in both runs.':'No earlier completed crawl for this start URL.'
+ showDiff()
+}
+function switchTab(diff){
+ el('pagesPanel').hidden=diff
+ el('diffPanel').hidden=!diff
+ for(const [id,on] of [['pagesTab',!diff],['diffTab',diff]]){
+  el(id).classList.toggle('alt',!on)
+  el(id).setAttribute('aria-pressed',String(on))
+ }
+ if(diff)loadDiff().catch(showError)
+}
+el('pagesTab').onclick=()=>switchTab(false)
+el('diffTab').onclick=()=>switchTab(true)
+el('changeKind').onchange=showDiff
+function showError(error){el('notice').textContent=error.message}
+async function request(url, data){
+ const res=await fetch(url,data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)} : {})
+ const obj=await res.json()
+ if(!res.ok)throw Error(Array.isArray(obj.detail)?obj.detail.map(e=>e.msg).join(', '):obj.detail)
+ return obj
+}
+async function inspect(url){
+ const page=await request(path()+'/page?'+new URLSearchParams({url}))
+ const dl=el('details')
+ dl.replaceChildren()
+ for(const [field,value] of Object.entries(page)){
+  if(['audit','url'].includes(field))continue
+  const label=document.createElement('dt'), content=document.createElement('dd')
+  label.textContent=field.replaceAll('_',' ').replace(/^./, c=>c.toUpperCase())
+  if(field==='extracted')content.textContent=Object.entries(value).map(([name,items])=>name+' · '+(items.join(' | ')||'No matches')).join('\n')||'—'
+  else if(Array.isArray(value))content.textContent=value.map(v=>typeof v==='string'?v:JSON.stringify(v)).join('\n')||'—'
+  else if(['in_sitemap','duplicate','orphan'].includes(field))content.textContent=value==null?'—':value?'Yes':'No'
+  else content.textContent=value==='' || value==null?'—':value
+  dl.append(label,content)
+ }
+ el('inspected').textContent=url
+ el('inspector').showModal()
+ el('inspector').scrollTop=0
+}
+function pageRow(page){
+ const row=el('pages').insertRow(), cell=row.insertCell()
+ const button=document.createElement('button'), title=document.createElement('small')
+ button.textContent=page.url
+ button.onclick=()=>inspect(page.url).catch(showError)
+ title.textContent=page.title||''
+ cell.append(button,title)
+ row.insertCell().textContent=page.status??'—'
+ row.insertCell().textContent=page.inlinks
+ row.insertCell().textContent=page.response_ms==null?'—':page.response_ms+' ms'
+ row.insertCell().textContent=page.issues.join(' · ')||'—'
+}
+async function refresh(reset=false){
+ clearTimeout(timer)
+ const epoch=++generation
+ if(reset)offset=0
+ const issue=el('issue').value
+ const params=new URLSearchParams({issue,q:el('query').value.trim()})
+ const {audit,issues,pages,total}=await request(path()+'?'+params+'&offset='+offset)
+ if(epoch!==generation)return
+ savedRules=JSON.parse(audit.options||'{}').extractors||[]
+ el('reuseRules').disabled=!savedRules.length
+ el('report').hidden=false
+ if(!el('diffPanel').hidden)loadDiff().catch(showError)
+ el('status').textContent=[audit.state,audit.message].filter(Boolean).join(' · ')
+ el('stop').hidden=audit.state!=='Running'
+ el('start').disabled=audit.state==='Running'
+ el('checked').textContent=audit.checked
+ el('mapped').textContent=audit.state==='Running'?'…':audit.sitemap_urls
+ el('errors').textContent=issues.find(x=>x.value==='HTTP error')?.n??0
+ el('duplicates').textContent=audit.state==='Running'?'…':issues.find(x=>x.value==='Duplicate content')?.n??0
+ el('export').href=path()+'/export.csv?'+params
+ el('issue').replaceChildren(new Option('All URLs',''),...issues.map(i=>new Option(i.value+' · '+i.n,i.value)))
+ el('issue').value=issue
+ el('pages').replaceChildren()
+ pages.forEach(pageRow)
+ el('count').textContent=total?(offset+1)+'–'+(offset+pages.length)+' of '+total+' URLs':'No matching pages'
+ el('prev').disabled=!offset
+ el('next').disabled=offset+pages.length>=total
+ if(audit.state==='Running')timer=setTimeout(()=>refresh().catch(showError),3000)
+}
+async function historyList(){
+ const runs=await request(root)
+ el('runs').replaceChildren(...runs.map(r=>new Option(r.url+' · '+new Date(r.created.replace(' ','T')+'Z').toLocaleString(),r.id)))
+ if(!runs.length){el('status').textContent='Start a crawl to see your first report.';return}
+ el('issue').value=''
+ el('query').value=''
+ await refresh(true)
+}
+el('crawl').onsubmit=async e=>{
+ e.preventDefault()
+ el('notice').textContent=''
+ el('start').disabled=true
+ try{
+  await request(root,{url:el('url').value,sitemap:el('sitemap').value,max_urls:+el('limit').value,
+    extractors:rules(),max_depth:+el('depth').value,render_js:el('render').checked,vpn:protonConfirmed()})
+  switchTab(false)
+  await historyList()
+ }catch(err){showError(err);el('start').disabled=false}
+}
+el('stop').onclick=()=>request(path()+'/stop',{}).then(()=>refresh()).catch(showError)
+el('runs').onchange=()=>{
+ el('issue').value=''
+ el('query').value=''
+ refresh(true).catch(showError)
+}
+el('issue').onchange=el('query').oninput=()=>refresh(true).catch(showError)
+el('prev').onclick=()=>{offset-=50;refresh().catch(showError)}
+el('next').onclick=()=>{offset+=50;refresh().catch(showError)}
+historyList().catch(showError)
+</script>
+</body>
+</html>

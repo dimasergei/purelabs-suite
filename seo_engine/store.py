@@ -4,19 +4,41 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from dotenv import dotenv_values
+
 ROOT = Path(__file__).resolve().parents[1] / "data"
 ROOT.mkdir(exist_ok=True)
 
 
+ALIASES = {
+    "WP_SITE": "WP_URL",
+    "TARGET_DOMAIN": "IMAP_TARGET_DOMAIN",
+    "GOOGLE_SERVICE_ACCOUNT_JSON": "GOOGLE_INDEXING_JSON_PATH",
+}
+
+
+def settings():
+    values = {}
+    for file in (ROOT.parent / "seo_engine" / "config.json", ROOT / "seo-config.json"):
+        if file.is_file():
+            for key, value in json.loads(file.read_text()).items():
+                if value:
+                    values[ALIASES.get(key.upper(), key.upper())] = value
+    for source in (dotenv_values(ROOT.parent / ".env", interpolate=False), os.environ):
+        for key, value in source.items():
+            if value:
+                values[ALIASES.get(key.upper(), key.upper())] = value
+    return values
+
+
 def setting(name, default=""):
-    file = ROOT / "seo-config.json"
-    return os.getenv(name) or (json.loads(file.read_text()).get(name) if file.exists() else "") or default
+    return settings().get(ALIASES.get(name.upper(), name.upper()), default)
 
 
 def query(sql, *values):
     with closing(sqlite3.connect(ROOT / "seo.sqlite", timeout=10)) as db, db:
         db.row_factory = sqlite3.Row
-        return [dict(row) for row in db.execute(sql,values)]
+        return [dict(row) for row in db.execute(sql, values)]
 
 
 def init():
@@ -35,7 +57,7 @@ def log(action, message):
 
 
 def draft(key):
-    rows = query("SELECT * FROM drafts WHERE id=?",key)
+    rows = query("SELECT * FROM drafts WHERE id=?", key)
     if not rows:
         raise ValueError("Unknown draft")
     return rows[0]

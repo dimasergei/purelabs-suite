@@ -1,0 +1,122 @@
+import asyncio
+from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from . import crawler, report
+from .extractors import Extractor
+
+active = {}
+
+
+@asynccontextmanager
+async def lifespan(app):
+    report.init()
+    report.query("UPDATE audits SET state='Interrupted' WHERE state='Running'")
+    try:
+        yield
+    finally:
+        tasks = list(active.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+router = APIRouter(prefix="/api/audit", lifespan=lifespan)
+
+
+class Options(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    url: str = Field(min_length=8, max_length=4096)
+    max_urls: int = Field(default=100, ge=1, le=5000)
+    max_depth: int = Field(default=3, ge=0, le=30)
+    sitemap: str = Field(default="", max_length=4096)
+    render_js: bool = False
+    vpn: bool = False
+    extractors: list[Extractor] = Field(default_factory=list, max_length=10)
+
+    @field_validator("extractors")
+    @classmethod
+    def unique_names(cls, rules):
+        if len({r.name.casefold() for r in rules}) != len(rules):
+            raise ValueError("Choose distinct extractor names")
+        return rules
+
+
+@router.post("")
+async def start(options: Options):
+    if not options.vpn:
+        raise HTTPException(400, "Confirm Proton VPN first")
+    seed = crawler.normalize("", options.url)
+    try:
+        await crawler.validate(seed)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(400, "Choose a public HTTP or HTTPS site") from exc
+    if options.sitemap:
+        sitemap = crawler.normalize(seed, options.sitemap)
+        if not sitemap or not crawler.same_site(sitemap, urlsplit(seed).hostname):
+            raise HTTPException(400, "Use a sitemap on the same host")
+    if active:
+        raise HTTPException(409, "Stop the current audit or wait for it to finish")
+    key = report.start(seed, options.model_dump_json())
+    task = asyncio.create_task(crawler.Crawler(key, options).run())
+    active[key] = task
+    task.add_done_callback(lambda _: active.pop(key, None))
+    await asyncio.sleep(0)
+    return {"id": key}
+
+
+@router.get("")
+def history():
+    report.init()
+    return report.query("SELECT * FROM audits ORDER BY id DESC")
+
+
+def lookup(key):
+    report.init()
+    runs = report.query("SELECT * FROM audits WHERE id=?", key)
+    if not runs:
+        raise HTTPException(404, "Audit not found")
+    return runs[0]
+
+
+@router.post("/{key}/stop")
+async def stop(key: int):
+    lookup(key)
+    if task := active.get(key):
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    return lookup(key)
+
+
+@router.get("/{key}")
+def results(key: int, issue: str = "", q: str = "", offset: int = Query(0, ge=0)):
+    return dict(audit=lookup(key), **report.results(key, issue, q, offset))
+
+
+@router.get("/{key}/page")
+def detail(key: int, url: str):
+    lookup(key)
+    page = report.detail(key, url)
+    if not page:
+        raise HTTPException(404, "Page not found")
+    return page
+
+
+@router.get("/{key}/export.csv")
+def export(key: int, issue: str = "", q: str = ""):
+    lookup(key)
+    return StreamingResponse(
+        report.csv_rows(key, issue, q),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="audit-{key}.csv"'},
+    )
+
+
+@router.get("/{key}/diff")
+def compare(key: int):
+    audit = lookup(key)
+    return report.diff(key, audit["url"])

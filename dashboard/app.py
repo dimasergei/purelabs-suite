@@ -3,32 +3,48 @@ import sqlite3
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 from uuid import uuid4
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, HttpUrl
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from ad_swipe import api as ads
 from antidetect import profile_manager, workflow_builder
+from dashboard import settings
 from mobile_bot import scheduler
 from mobile_bot.api import router as mobile_router
-from seo_engine import domain_research, tiered_campaign
+from outreach_crm import api as outreach
+from seo_engine import domain_research, intel, tiered_campaign
 from seo_engine.api import router as seo_router
+from site_auditor import api as audit
 from video_factory import DATA, scraper, tts_captions, uniqueizer
+from video_factory import api as video_api
 from video_factory import caption_and_compose as compose
 
 
 @asynccontextmanager
 async def lifespan(app):
+    settings.bootstrap()
     init_db()
     stop = asyncio.Event()
-    worker = asyncio.create_task(scheduler.worker(stop))
+    workers = [
+        asyncio.create_task(start(stop))
+        for start in (
+            scheduler.worker,
+            outreach.worker,
+            intel.worker,
+            tiered_campaign.drip_worker,
+            tiered_campaign.index_worker,
+        )
+    ]
     try:
         yield
     finally:
         stop.set()
-        await worker
+        await asyncio.gather(*workers)
         await profile_manager.manager.shutdown()
 
 
@@ -38,6 +54,23 @@ ROOT = Path(__file__).parent
 DATA.mkdir(exist_ok=True)
 DB = DATA / "jobs.sqlite"
 lock = Lock()
+
+
+@app.middleware("http")
+async def local_writes(request: Request, call_next):
+    # A browser visiting a third-party page must not be able to change local
+    # configuration or enqueue work through a cross-origin form submission.
+    origin = request.headers.get("origin")
+    if (
+        request.method not in {"GET", "HEAD", "OPTIONS"}
+        and origin
+        and origin != str(request.base_url).rstrip("/")
+    ):
+        return JSONResponse({"detail": "Use the local dashboard"}, status_code=403)
+    response = await call_next(request)
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def query(sql, *args):
@@ -103,7 +136,9 @@ def submit(job: Job, tasks: BackgroundTasks):
     keys = [uuid4().hex for _ in range(job.variants)]
     for key in keys:
         query("INSERT INTO jobs VALUES (?, 'Queued', ?, NULL)", key, job.url.host)
-    tasks.add_task(run, keys, str(job.url), job.model_dump(exclude={"url", "vpn", "variants"}))
+    tasks.add_task(
+        run, keys, str(job.url), job.model_dump(exclude={"url", "vpn", "variants"})
+    )
     return {"id": keys[0], "ids": keys}
 
 
@@ -112,6 +147,12 @@ def jobs():
     return [
         dict(
             row,
+            karaoke=bool(
+                row["file"]
+                and (DATA / "processed_videos" / row["file"])
+                .with_suffix(".ass")
+                .is_file()
+            ),
             captions=bool(
                 row["file"]
                 and (DATA / "processed_videos" / row["file"])
@@ -161,11 +202,42 @@ def browser_profiles():
     return FileResponse(ROOT / "antidetect.html")
 
 
+@app.get("/settings")
+def settings_page():
+    return FileResponse(ROOT / "settings.html")
+
+
+app.include_router(settings.router)
+app.include_router(video_api.router)
+
+
+@app.get("/ads")
+def ads_page():
+    return FileResponse(ROOT / "ads.html")
+
+
+app.include_router(ads.router)
+
+
+@app.get("/audit")
+def audit_page():
+    return FileResponse(ROOT / "audit.html")
+
+
+@app.get("/outreach")
+def outreach_page():
+    return FileResponse(ROOT / "outreach.html")
+
+
+app.include_router(audit.router)
+app.include_router(outreach.router)
 app.include_router(scheduler.router)
 app.include_router(mobile_router)
 app.include_router(workflow_builder.router)
+app.include_router(workflow_builder.batch_router)
 app.include_router(domain_research.router)
 app.include_router(tiered_campaign.router)
+app.include_router(tiered_campaign.index_router)
 
 
 @app.get("/studio.js")
@@ -182,6 +254,7 @@ def seo():
 
 
 app.include_router(seo_router)
+app.include_router(intel.router)
 
 
 class Composition(BaseModel):
@@ -191,6 +264,11 @@ class Composition(BaseModel):
     transcript: str = Field("", max_length=8000)
     audio: str = ""
     narration: str = Field("", max_length=8000)
+    mode: Literal["edge", "voice_clone", "local"] = "edge"
+    reference: str = ""
+    reference_text: str = Field("", max_length=1500)
+    lipsync_avatar: Literal["", "cli", "remote"] = ""
+    consent: bool = False
     voice: str = Field("en-US-AriaNeural", pattern=r"^[A-Za-z0-9-]{3,75}$")
 
 
@@ -212,15 +290,26 @@ def batch_process(items, request):
 
                 voice = None
                 if request.narration.strip():
-                    log("Generating voiceover via Edge TTS")
+                    log("Generating voiceover · " + request.mode)
                     voice = asyncio.run(
-                        tts_captions.voiceover(request.narration, request.voice)
+                        tts_captions.voiceover(
+                            request.narration,
+                            request.voice,
+                            mode=request.mode,
+                            reference=DATA / "audio" / request.reference,
+                            reference_text=request.reference_text,
+                            log=log,
+                        )
                     )
                 elif request.audio:
                     voice = DATA / "audio" / request.audio
                 music = DATA / "audio" / request.music if request.music else None
                 path = compose.compose(
-                    DATA / "raw_videos" / name, voice, log, music=music,
+                    DATA / "raw_videos" / name,
+                    voice,
+                    log,
+                    music=music,
+                    lipsync=request.lipsync_avatar,
                     transcript=request.transcript.strip() or request.narration.strip(),
                 )
                 update(key, "Ready", path.name, path.name)
@@ -237,6 +326,22 @@ def enqueue_video(request: Composition, tasks: BackgroundTasks):
         names = compose.files("raw_videos", compose.VIDEO)
         request = Composition(batch=True, music=request.music)
     else:
+        if (
+            request.mode == "voice_clone" or request.lipsync_avatar
+        ) and not request.consent:
+            raise HTTPException(
+                400, "Confirm permission for the voice, likeness and selected processor"
+            )
+        if request.mode == "voice_clone" and (
+            request.reference not in choices["audio"]
+            or Path(request.reference).suffix.lower() not in (".mp3", ".wav")
+            or not request.narration.strip()
+        ):
+            raise HTTPException(
+                400, "Select a WAV or MP3 reference and enter narration"
+            )
+        if request.lipsync_avatar and not (request.audio or request.narration.strip()):
+            raise HTTPException(400, "Lip sync needs audio or narration")
         names = [request.source] if request.source in choices["sources"] else []
         if request.audio and request.audio not in choices["audio"]:
             raise HTTPException(400, "Select a local audio track")

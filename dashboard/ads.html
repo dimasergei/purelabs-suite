@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swipe File · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+#collection { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,295px),1fr)); gap:18px }
+#collection article { min-width:0; border:1px solid var(--line); border-radius:20px; overflow:hidden; overflow-wrap:anywhere }
+.creative { width:100%; aspect-ratio:4/5; background:var(--wash); object-fit:contain }
+.description { max-height:9em; overflow:auto; white-space:pre-wrap; color:var(--ink) }
+#collection summary {font-size:14px}
+#collection h3 {font-size:20px; margin:8px 0}
+#collection button,#spies button {padding:8px 14px}
+#collection a { text-decoration:underline; font-size:12px }
+#collection details {padding:12px 0; border-top:1px solid var(--line)}
+#collection pre {margin:10px 0; font:inherit}
+#capture .row {align-items:center}
+#capture .search {flex:3 1 270px}
+#capture .amount {flex:0 1 90px}
+#spies small {margin-top:0}
+#spies .row {align-items:center}
+#device {max-width:340px}
+</style>
+</head>
+<body>
+<script src="/shell.js"></script>
+<main>
+<span class="micro">Creative research</span>
+<h1>Swipe File</h1>
+<p>Save ads and landing pages to your Mac. Organize references by campaign and draft original briefs with Ollama.</p>
+<div id="notice" role="status"></div>
+<form id="capture">
+<h2>Capture ads</h2>
+<div class="row">
+<label>Library<select id="library"><option>Meta</option><option>TikTok</option></select></label>
+<label class="search">Brand or public library URL<input id="query" placeholder="Brand name or Meta Ad Library link" required maxlength="2048"></label>
+<label class="amount">Limit<input id="amount" type="number" min="1" max="12" value="3"></label>
+</div>
+<div class="fields">
+<label>Save to board<input id="board" placeholder="Inbox" maxlength="80" list="boards"></label>
+<label>Tags<input id="tags" placeholder="e.g. demo, summer" maxlength="300"></label>
+</div>
+<datalist id="boards"></datalist>
+<div id="android" hidden>
+<label>USB Android phone<select id="device"></select></label>
+<small>Unlock the phone and open Chrome with cellular data on, Wi-Fi and VPN off. Capture opens new tabs on that phone.</small>
+</div>
+<p id="desktop">Connect this Mac to Proton VPN and confirm in the sidebar. Only public ads are supported.</p>
+<div class="row">
+<button id="go">Save ads</button>
+<button type="button" class="alt" id="watch">Watch brand</button>
+</div>
+<small>Media and landing screenshots are stored in data/ad_vault/. Each page and media request starts after a short delay.</small>
+</form>
+<section>
+<details id="spyder">
+<summary>Spyder · <span id="watchCount"></span></summary>
+<p>Check saved brand searches for new creatives. Checks use the capture settings above. Previously saved ads keep their boards and tags.</p>
+<div id="spies"></div>
+<label><input id="auto" type="checkbox"> Check Meta brands hourly while this page stays open and VPN is confirmed</label>
+</details>
+</section>
+<div class="flex items-center justify-between heading"><h2>Saved creatives</h2><span class="micro" id="count"></span></div>
+<div class="fields mb-4" id="narrow">
+<label>Search<input type="search" id="searchAds" placeholder="Brand, copy or CTA"></label>
+<label>Board<select id="byBoard"></select></label>
+<label>Tag<select id="byTag"></select></label>
+<label>Library<select id="byPlatform"><option value="">All libraries</option><option>Meta</option><option>TikTok</option></select></label>
+<label>Status<select id="byStatus"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="unknown">Unknown</option></select></label>
+</div>
+<div id="collection"></div>
+<p id="empty">Save an ad to start your first board.</p>
+<template id="card">
+<article>
+<div class="p-5">
+<span class="micro"></span>
+<h3></h3>
+<p class="description"></p>
+<strong></strong>
+<p class="labels"></p>
+<div class="row"><a class="source" target="_blank" rel="noopener noreferrer">Source ad</a>
+<a class="shot" target="_blank" rel="noopener">Landing screenshot</a></div>
+<details>
+<summary>Board and tags</summary>
+<label>Board<input list="boards" maxlength="80"></label>
+<label>Tags<input maxlength="300"></label>
+<button class="alt">Update</button>
+</details>
+<div class="flex gap-3 flex-wrap"><button class="brief">Creative brief</button>
+<button class="remix secondary">Transcribe &amp; remix</button></div>
+<pre></pre>
+</div>
+</article>
+</template>
+</main>
+<script>
+const el = id => document.getElementById(id)
+let ads = [], watches = [], busy = false
+async function api(path='', method='GET', body){
+  const res = await fetch('/api/ads'+path, {method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const data = await res.json()
+  if(!res.ok) throw Error(Array.isArray(data.detail) ? data.detail[0].msg : data.detail)
+  return data
+}
+async function run(button, action, msg='Working…'){
+  button.disabled=true
+  el('notice').textContent=msg
+  try { el('notice').textContent=await action()||'' }
+  catch(e) { el('notice').textContent=e.message }
+  finally {button.disabled=false}
+}
+function options(id, title, values){
+  const select=el(id), last=select.value
+  select.replaceChildren(new Option(title,''),...values.map(v=>new Option(v,v)))
+  if(values.includes(last))select.value=last
+}
+function card(ad){
+  const node=el('card').content.firstElementChild.cloneNode(true)
+  const get=s=>node.querySelector(s)
+  const video=/\.(mp4|webm)$/.test(ad.media), media=document.createElement(video?'video':'img')
+  const path='/api/ads/'+ad.id+'/asset/'
+  media.className='creative'
+  if(video){media.controls=true; media.preload='metadata'}
+  else{media.loading='lazy';media.alt=ad.brand+' creative'}
+  media.src=path+'media'
+  node.prepend(media)
+  get('.micro').textContent=[ad.platform,ad.status,ad.seen.slice(0,10)].join(' · ')
+  get('h3').textContent=ad.brand
+  get('.description').textContent=ad.copy
+  get('strong').textContent=ad.cta
+  get('.labels').textContent=[ad.board,ad.tags].filter(Boolean).join(' · ')
+  if(/^https:\/\//.test(ad.source))get('.source').href=ad.source
+  else get('.source').remove()
+  if(ad.shot)get('.shot').href=path+'shot'
+  else get('.shot').remove()
+  const [board,tags]=node.querySelectorAll('input')
+  board.value=ad.board; tags.value=ad.tags
+  get('.alt').onclick=e=>run(e.target,async()=>{
+    await api('/'+ad.id,'PUT',{board:board.value,tags:tags.value})
+    await refresh()
+    return 'Board and tags updated.'
+  })
+  get('.remix').hidden=!video
+  get('.remix').onclick=e=>run(e.target,async()=>{
+    const draft=await api('/'+ad.id+'/remix','POST')
+    sessionStorage.setItem('pure.remix',JSON.stringify(draft))
+    location.assign('/video#timeline')
+    return 'Opening Video Factory…'
+  },'Transcribing with local Whisper…')
+  get('pre').textContent=ad.brief
+  get('.brief').onclick=e=>run(e.target,async()=>{
+    ad.brief=(await api('/'+ad.id+'/brief','POST')).brief
+    get('pre').textContent=ad.brief
+    return 'Creative brief saved.'
+  },'Writing with local Ollama…')
+  return node
+}
+function render(){
+  const q=el('searchAds').value.trim().toLowerCase()
+  const rows=ads.filter(ad=>[ad.brand,ad.copy,ad.cta].join(' ').toLowerCase().includes(q)
+    && (!el('byBoard').value || ad.board===el('byBoard').value)
+    && (!el('byTag').value || ad.tags.split(', ').includes(el('byTag').value))
+    && (!el('byPlatform').value || ad.platform===el('byPlatform').value)
+    && (!el('byStatus').value || ad.status===el('byStatus').value))
+  el('count').textContent=rows.length+' of '+ads.length
+  el('collection').replaceChildren(...rows.map(card))
+  el('empty').hidden=!!rows.length
+  el('empty').textContent=ads.length?'No ads match the current filters.':'Save an ad to start your first board.'
+}
+async function refresh(){
+  const data=await api()
+  ads=data.ads; watches=data.watches
+  const boards=[...new Set(ads.map(a=>a.board))].sort()
+  el('boards').replaceChildren(...boards.map(b=>new Option(b,b)))
+  options('byBoard','All boards',boards)
+  options('byTag','All tags',[...new Set(ads.flatMap(a=>a.tags.split(', ')).filter(Boolean))].sort())
+  el('watchCount').textContent=watches.length+' watched'
+  el('spies').replaceChildren(...watches.map(w=>{
+    const row=document.createElement('div'), label=document.createElement('div')
+    row.className='row item';label.className='grow'
+    label.textContent=w.brand+' · '+w.platform
+    const stat=document.createElement('small')
+    stat.textContent=w.checked?w.found+' saved · '+w.checked+' UTC':'No checks yet'
+    label.append(stat)
+    const check=document.createElement('button'),remove=document.createElement('button')
+    check.textContent='Check now'; remove.textContent='Unwatch';remove.className='alt'
+    check.onclick=()=>run(check,async()=>{
+      if(w.platform==='TikTok' && el('library').value!=='TikTok'){
+        el('library').value='TikTok'
+        await library()
+        return 'Select a phone above and check again.'
+      }
+      return capture(w.platform,w.brand)
+    },'Checking '+w.brand+'…')
+    remove.onclick=()=>run(remove,async()=>{await api('/watch/'+w.id,'DELETE');await refresh()})
+    row.append(label,check,remove)
+    return row
+  }))
+  render()
+}
+async function capture(platform,query){
+  if(busy)throw Error('A capture is already in progress.')
+  busy=true
+  try{
+    const result=await api('/capture','POST',{platform,query,limit:Number(el('amount').value),vpn:protonConfirmed(),
+      board:el('board').value,tags:el('tags').value,serial:el('device').value})
+    const count=result.ids.filter(id=>!ads.some(a=>a.id===id)).length
+    await refresh()
+    return count+' new ads saved. '+result.warnings.join(' ')
+  }finally{busy=false}
+}
+async function library(){
+  const phone=el('library').value==='TikTok'
+  el('android').hidden=!phone
+  el('desktop').hidden=phone
+  el('query').placeholder=phone?'Brand name or TikTok Creative Center link':'Brand name or Meta Ad Library link'
+  if(phone){
+    const res=await fetch('/api/mobile/devices?dry=false')
+    if(!res.ok)throw Error('Check Android USB authorization.')
+    const list=(await res.json()).filter(d=>d.state==='device'&&!d.serial.startsWith('emulator-'))
+    el('device').replaceChildren(new Option('Select phone',''),...list.map(d=>new Option(d.model+' · '+d.serial,d.serial)))
+  }
+}
+el('library').onchange=()=>run(el('library'),library)
+el('capture').onsubmit=e=>{
+  e.preventDefault()
+  run(el('go'),()=>capture(el('library').value,el('query').value),'Capturing ads and landing pages…')
+}
+el('watch').onclick=()=>run(el('watch'),async()=>{
+  if(!el('query').value.trim()||el('query').value.includes('://'))throw Error('Enter a brand name to watch.')
+  await api('/watch','POST',{platform:el('library').value,brand:el('query').value})
+  await refresh()
+  el('spyder').open=true
+  return 'Brand added to Spyder.'
+})
+el('narrow').oninput=render
+setInterval(async()=>{
+  for(const w of watches.filter(w=>w.platform==='Meta')){
+    if(!el('auto').checked||!protonConfirmed()||busy)return
+    await run(el('go'),()=>capture(w.platform,w.brand),'Checking '+w.brand+'…')
+  }
+},3600000)
+run(el('go'),refresh,'')
+</script>
+</body>
+</html>

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Outreach · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+#stages button{flex:1;min-width:118px;border-radius:14px;text-align:left}
+#stages b{display:block;font-size:24px}
+#leads button,#listings button{display:block;width:100%;margin:4px 0;text-align:left;border-radius:12px;overflow-wrap:anywhere}
+#article{min-height:220px}
+#guardWarning:not(:empty){border-radius:12px;padding:12px 16px;background:#fff3dc;color:#884514}
+#anchorList{max-height:220px;overflow:auto}
+#anchorList .row{padding:8px 0;border-bottom:1px solid var(--line)}
+#anchorList meter{width:26%;min-width:80px}
+#prospect summary{margin:18px 0}
+</style>
+<body><main>
+<div class="micro">Partnerships · Link fulfillment</div>
+<h1>Outreach</h1>
+<p>Find publishers, manage conversations and verify published links.</p>
+<p id="notice" role="status"></p>
+<section>
+<h2>Find blogs and listicles</h2>
+<div class="row">
+<label>Campaign or niche<input id="campaign" list="campaigns" maxlength="200" placeholder="Plant-based nutrition"></label>
+<datalist id="campaigns"></datalist>
+<label>Page limit<input id="limit" type="number" min="1" max="20" value="5"></label>
+<button id="search">Find prospects</button>
+</div>
+<details><summary>Use specific pages</summary>
+<label>Public HTTPS URLs · one per line<textarea id="urls" placeholder="https://example.com/blog"></textarea></label>
+</details>
+<small>Leave pages blank to search by niche. Each request waits 3–7 seconds. Confirm Proton VPN before scanning.</small>
+</section>
+<section>
+<div class="row"><h2 class="grow">Campaign pipeline</h2>
+<label>Campaign<select id="filter"></select></label>
+<button id="monitor" class="alt">Check live links</button>
+<button class="alt" id="refresh">Refresh</button></div>
+<div class="row" id="stages"></div>
+<div id="leads" class="list"></div>
+</section>
+<section>
+<div class="row"><h2 class="grow">Live placements</h2>
+<a id="exportCSV" download>Export CSV</a><a id="exportHTML" download>Export HTML</a></div>
+<p id="placementScope"></p>
+<details>
+<summary>Anchor diversity guard</summary>
+<p>Choose one exact phrase or leave it blank to check each phrase. The threshold applies across campaigns. The selected campaign determines which live placements count.</p>
+<div class="row">
+<label>Warning above (%)<input type="number" id="threshold" min="0" max="100" step="0.01" value="30"></label>
+<label>Exact phrase<input id="phrase" maxlength="250" placeholder="All phrases"></label>
+<button class="alt" id="setThreshold">Save guard</button>
+</div>
+</details>
+<p id="guardWarning" role="status"></p>
+<div id="anchorList"></div>
+<small>Shares use published URLs marked Live with a saved anchor. Case and extra whitespace are ignored. Reports omit contact details and internal notes.</small>
+</section>
+<section id="prospect" hidden>
+<h2 id="publisher"></h2>
+<p><a target="_blank" rel="noopener noreferrer" id="source"></a></p>
+<div class="row">
+<label>Stage<select id="stage"><option>Prospect</option><option>Contacted</option><option>Negotiating</option><option>Content Drafted</option><option>Live</option></select></label>
+<label>Contact email<input id="email" type="email" list="emails"></label>
+<datalist id="emails"></datalist>
+</div>
+<p id="contacts"></p>
+<label>Conversation notes<textarea id="notes"></textarea></label>
+<div class="fields">
+<label>Published URL<input id="placement" type="url" placeholder="https://publisher.com/article"></label>
+<label>Target URL<input id="target" type="url" placeholder="https://getpurelabs.com/"></label>
+<label>Exact anchor<input id="anchor"></label>
+</div>
+<div class="row"><button id="save">Save prospect</button><button class="alt" id="check">Save &amp; verify link</button></div>
+<p id="report"></p>
+<details><summary>Write with local Ollama</summary>
+<label>Format<select id="kind"><option>Guest post</option><option>Niche edit</option></select></label>
+<label>Brief or original excerpt<textarea id="brief"></textarea></label>
+<button class="alt" id="write">Save details &amp; generate draft</button>
+<label>Draft · review before sharing<textarea id="article"></textarea></label>
+<button id="keep">Save draft</button>
+</details>
+<details><summary>SMTP outreach &amp; follow-ups</summary>
+<p>Configure SMTP in your local settings. The first message goes out on the next queue check. Follow-ups run while PureStudio is open. Monitor replies yourself and suppress opt-outs. Moving to Negotiating or later stops further messages.</p>
+<pre id="history"></pre>
+<div class="row"><button id="stop" class="alt">Stop sequence</button><button id="suppress" class="alt">Suppress saved address</button></div>
+<label>Subject<input id="subject" maxlength="180"></label>
+<label>First message<textarea id="initial" rows="4"></textarea></label>
+<div class="fields">
+<label>Optional follow-up<textarea id="second"></textarea></label>
+<label>Optional final follow-up<textarea id="third"></textarea></label>
+<label>Days between emails<input id="days" type="number" min="1" max="60" value="4"></label>
+</div>
+<small>Each email ends with “Reply STOP to opt out.”</small>
+<label><input id="consent" type="checkbox"> This contact opted in and I reviewed every message.</label>
+<button id="send">Schedule sequence</button>
+</details>
+</section>
+<section>
+<h2>Local citations</h2>
+<p>Check the business name, address and phone number on a public directory page. Select a saved listing to recheck it.</p>
+<label>Listing URL<input type="url" id="listing" placeholder="https://directory.example/…"></label>
+<div class="fields">
+<label>Name<input id="name"></label>
+<label>Address<input id="address"></label>
+<label>Phone<input id="phone" type="tel"></label>
+</div>
+<button id="verify">Save &amp; check citation</button>
+<div id="listings" class="list"></div>
+</section>
+</main>
+<script src="/shell.js"></script>
+<script>
+const el=id=>document.getElementById(id), val=id=>el(id).value.trim()
+let state, stage='', active, dirty=false
+async function api(path='',data,method='POST'){
+ const response=await fetch('/api/outreach'+path,data?{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})
+ const result=await response.json()
+ if(!response.ok)throw Error(Array.isArray(result.detail)?result.detail.map(x=>x.loc.at(-1)+' '+x.msg).join(', '):result.detail)
+ return result
+}
+function button(text,selected,action){
+ const b=document.createElement('button')
+ b.textContent=text
+ if(!selected)b.className='alt'
+ b.onclick=action
+ return b
+}
+function pipeline(){
+ const rows=state.prospects.filter(p=>!val('filter')||p.campaign===val('filter'))
+ el('stages').replaceChildren(...['',...Array.from(el('stage').options,o=>o.value)].map(s=>{
+  const b=button(s||'All stages',s===stage,()=>{stage=s;pipeline()})
+  const count=document.createElement('b')
+  count.textContent=rows.filter(p=>!s||p.stage===s).length
+  b.prepend(count)
+  return b
+ }))
+ const visible=rows.filter(p=>!stage||stage===p.stage)
+ el('leads').replaceChildren(...visible.map(p=>button([p.stage,p.campaign,p.url,p.email||'No email',p.report].filter(Boolean).join(' · '),active===p.id,()=>select(p))))
+ if(!visible.length)el('leads').textContent='No prospects in this view.'
+}
+const fields=['email','stage','notes','placement','target','anchor']
+for(const id of [...fields,'article'])el(id).oninput=()=>dirty=true
+for(const id of ['email','subject','initial','second','third'])el(id).addEventListener('input',()=>el('consent').checked=false)
+function select(p){
+ if(dirty&&!confirm('Discard unsaved prospect changes?'))return
+ dirty=false
+ active=p.id
+ el('prospect').hidden=false
+ el('publisher').textContent=p.campaign+' · '+new URL(p.url).hostname
+ el('source').href=el('source').textContent=p.url
+ fields.forEach(k=>el(k).value=p[k])
+ el('article').value=p.draft
+ el('contacts').textContent=(p.suppressed?'Address suppressed · ':'')+'Found on site · '+(p.contacts||'No public contact found')
+ el('emails').replaceChildren(...p.contacts.split(', ').map(e=>new Option(e)))
+ el('report').textContent=p.report
+ for(const id of ['subject','initial','second','third','brief'])el(id).value=''
+ el('consent').checked=false
+ historyForActive()
+ pipeline()
+}
+function historyForActive(){
+ el('history').textContent=state.sequences.filter(s=>s.prospect===active).map(s=>
+  [s.email,s.subject,s.state,s.sent+'/'+s.total+' sent',s.state==='Queued'?'Due '+new Date(s.due*1000).toLocaleString():s.detail].filter(Boolean).join(' · ')
+ ).join('\n')||'No scheduled email.'
+}
+let guardVersion=0, guardChanged=false
+for(const id of ['threshold','phrase'])el(id).oninput=()=>guardChanged=true
+async function diversity(){
+ const version=++guardVersion
+ const suffix='?'+new URLSearchParams({campaign:val('filter')})
+ el('exportCSV').href='/api/outreach/placements.csv'+suffix
+ el('exportHTML').href='/api/outreach/placements.html'+suffix
+ const stats=await api('/diversity'+suffix)
+ if(version!==guardVersion)return
+ if(!guardChanged){
+  el('threshold').value=stats.threshold
+  el('phrase').value=stats.phrase
+ }
+ el('placementScope').textContent=(val('filter')||'All campaigns')+' · '+stats.placements+' published · '+stats.total+' with anchors · '+stats.threshold+'% threshold'
+ const warnings=stats.shares.filter(s=>s.warning)
+ el('guardWarning').textContent=warnings.length?'Exact-match share exceeds '+stats.threshold+'% for '+warnings.map(s=>s.text+' ('+s.percent+'%)').join(', ')+'.':''
+ el('anchorList').replaceChildren()
+ for(const s of stats.shares){
+  const row=document.createElement('div'), label=document.createElement('span'), bar=document.createElement('meter')
+  label.className='grow'
+  label.textContent=s.text
+  bar.max=100
+  bar.value=s.percent
+  bar.setAttribute('aria-label',s.text+' exact-match share')
+  row.className='row'
+  row.append(label,bar,s.count+' of '+stats.total+' · '+s.percent+'%')
+  el('anchorList').append(row)
+ }
+ if(stats.phrase&&!stats.matched){
+  const note=document.createElement('p')
+  note.textContent='No exact matches for “'+stats.phrase+'”.'
+  el('anchorList').append(note)
+ }
+}
+async function refresh(){
+ state=await api()
+ const filter=val('filter'), names=[...new Set(state.prospects.map(p=>p.campaign))]
+ el('filter').replaceChildren(new Option('All campaigns',''),...names.map(n=>new Option(n)))
+ el('filter').value=filter
+ el('campaigns').replaceChildren(...names.map(n=>new Option(n)))
+ el('listings').replaceChildren(...state.citations.map(c=>button(c.name+' · '+c.url+' · '+c.report,false,()=>{
+  el('listing').value=c.url
+  for(const k of ['name','address','phone'])el(k).value=c[k]
+ })))
+ pipeline()
+ historyForActive()
+ await diversity()
+}
+function bind(id,fn){
+ el(id).onclick=async()=>{
+  const main=document.querySelector('main')
+  main.inert=true
+  el('notice').textContent='Working…'
+  try{el('notice').textContent=await fn()||'Ready'}
+  catch(e){el('notice').textContent=e.message}
+  finally{main.inert=false}
+ }
+}
+function record(suffix=''){return '/prospects/'+active+suffix}
+async function save(){
+ const row=await api(record(),{...Object.fromEntries(fields.map(k=>[k,val(k)])),draft:val('article')},'PUT')
+ el('report').textContent=row.report
+ dirty=false
+ await refresh()
+}
+el('filter').onchange=()=>{
+ pipeline()
+ diversity().catch(e=>el('notice').textContent=e.message)
+}
+bind('setThreshold',async()=>{
+ if(!val('threshold')||!el('threshold').checkValidity())throw Error('Choose a threshold from 0 to 100%.')
+ await api('/diversity',{threshold:+val('threshold'),phrase:val('phrase')},'PUT')
+ guardChanged=false
+ await diversity()
+ return 'Anchor guard saved'
+})
+bind('refresh',async()=>{await refresh();if(active)select(state.prospects.find(p=>p.id===active))})
+bind('monitor',async()=>{
+ if(!protonConfirmed())throw Error('Confirm Proton VPN first.')
+ const live=state.prospects.filter(p=>p.stage==='Live'&&(!val('filter')||val('filter')===p.campaign))
+ const ready=live.filter(p=>p.placement&&p.target&&p.anchor)
+ if(!ready.length)return 'Save a URL, target and anchor for a live prospect first.'
+ if(!confirm('Check '+ready.length+' published links in the selected campaign view?'))return 'Cancelled'
+ for(const [i,p] of ready.entries()){
+  el('notice').textContent='Checking link '+(i+1)+' of '+ready.length
+  const result=await api('/prospects/'+p.id+'/check',{vpn:protonConfirmed()})
+  if(active===p.id)el('report').textContent=result.report
+ }
+ stage='Live'
+ await refresh()
+ return ready.length+' checked · '+(live.length-ready.length)+' incomplete'
+})
+bind('search',async()=>{
+ const r=await api('/harvest',{campaign:val('campaign'),urls:val('urls').split(/\s+/).filter(Boolean),limit:+val('limit'),vpn:protonConfirmed()})
+ await refresh()
+ el('filter').value=val('campaign');stage='';pipeline();await diversity()
+ return r.ids.length+' prospects found · '+r.skipped+' inaccessible'
+})
+for(const id of ['save','keep'])bind(id,async()=>{await save();return 'Saved'})
+bind('check',async()=>{
+ await save()
+ el('report').textContent=(await api(record('/check'),{vpn:protonConfirmed()})).report
+ await refresh()
+})
+bind('write',async()=>{
+ await save()
+ const r=await api(record('/draft'),{kind:val('kind'),brief:val('brief')})
+ el('article').value=r.draft
+ dirty=true
+ return 'Draft from '+r.model+' · review and save to keep it.'
+})
+bind('send',async()=>{
+ const email=val('email'), messages=[val('initial'),...[val('second'),val('third')].filter(Boolean)]
+ if(!el('consent').checked)throw Error('Confirm opt-in and review all messages first.')
+ if(!confirm('Schedule '+messages.length+' message(s) for '+email+'?'))return 'Cancelled'
+ await save()
+ await api(record('/sequence'),{email,subject:val('subject'),messages,days:+val('days'),consent:true,confirm:true})
+ el('consent').checked=false
+ await refresh()
+ return 'Scheduled'
+})
+for(const id of ['stop','suppress'])bind(id,async()=>{
+ const current=state.prospects.find(p=>p.id===active)
+ if(id==='suppress'&&(!current.email||!confirm('Suppress '+current.email+' across all campaigns?')))return 'Cancelled'
+ await api(record('/stop'),{suppress:id==='suppress'})
+ await refresh()
+ if(id==='suppress')el('contacts').textContent='Address suppressed · '+current.email
+ return 'Future messages stopped'
+})
+bind('verify',async()=>{
+ const r=await api('/citations',{url:val('listing'),name:val('name'),address:val('address'),phone:val('phone'),vpn:protonConfirmed()})
+ await refresh()
+ return r.report
+})
+el('refresh').click()
+</script>
+</body></html>

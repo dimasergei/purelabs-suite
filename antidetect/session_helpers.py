@@ -19,7 +19,9 @@ def _get_ocr():
 
 def solve_image_captcha(image_bytes: bytes) -> str:
     from io import BytesIO
+
     from PIL import Image
+
     with Image.open(BytesIO(image_bytes)) as im:
         if im.width * im.height > 4_000_000 or im.format not in {"PNG", "JPEG", "WEBP"}:
             raise ValueError("Unsupported image")
@@ -50,9 +52,26 @@ async def navigate(page, url, log, *, vpn_confirmed=False):
     if not vpn_confirmed:
         raise ValueError("Confirm Proton VPN before navigation")
     try:
-        response = await page.goto(str(target), wait_until="domcontentloaded", timeout=30000)
+        response = await page.goto(
+            str(target), wait_until="domcontentloaded", timeout=30000
+        )
     except Exception as exc:
         log(f"Navigation failed · {target.host} · {type(exc).__name__}")
         raise
     log(f"Opened {target.host} · HTTP {response.status if response else 'unknown'}")
     return response
+
+
+async def manual_check(page, selector, *, otp=False):
+    """Leave verification in the browser. Never collect codes or challenge tokens."""
+    await page.bring_to_front()
+    field = page.locator(selector).first
+    await field.wait_for(state="visible", timeout=15000)
+    if otp:
+        await page.wait_for_function(
+            "s => document.querySelector(s)?.value?.length > 0",
+            arg=selector,
+            timeout=180000,
+        )
+    else:
+        await field.wait_for(state="hidden", timeout=180000)

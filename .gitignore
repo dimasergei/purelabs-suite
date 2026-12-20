@@ -15,3 +15,7 @@ videos/
 *.mp4
 *.mov
 *.app/
+
+seo_engine/config.json
+.env.*
+*service-account*.json

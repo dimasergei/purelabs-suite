@@ -25,6 +25,89 @@
 
 <p id="error" role="alert" class="text-rose-300"></p>
 </form>
+<details><summary>Voice cloning and avatar setup</summary>
+<p>Put an authorized WAV or MP3 sample in data/audio. Select Voice clone in the composer. MLX downloads Qwen3-TTS weights on first use. If unavailable, narration uses the macOS voice.</p>
+<p>Configure a MuseTalk or LatentSync wrapper in LIPSYNC_COMMAND with {video}, {audio}, {output}, or an HTTPS LIPSYNC_ENDPOINT accepting multipart video and audio and returning MP4.</p></details>
+<style>
+#timeline {margin:20px 0}
+#timeline .tracks {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#timeline .lane {background:var(--wash);padding:12px;border-radius:16px;min-width:0}
+#timeline .clip {background:white;border:1px solid var(--line);border-radius:12px;padding:10px;margin:10px 0}
+#timeline .clip video {width:100%;height:164px;object-fit:contain;background:#111;border-radius:8px}
+#timeline .clip button,#timeline .lane button {padding:6px 12px}
+#timeline label {font-size:13px}
+#timeline input,#timeline select {padding:8px}
+#timeline .trim {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#timeline .strip {height:44px;background:var(--paper);border-radius:12px;display:flex;gap:2px;overflow:hidden;margin:16px 0}
+#timeline .strip span {font-weight:550;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:11px 8px;font-size:12px}
+#timeline .strip .hook {background:#dcecff}
+#timeline .strip .body {background:#e5e5ea}
+#timeline .strip .cta {background:#ddf4e5}
+#timeline .track {display:flex;gap:10px;overflow-wrap:anywhere;align-items:baseline;margin:6px 0}
+#timeline .track input {flex-shrink:0}
+#timeline .sound {max-height:174px;overflow:auto}
+#timeline .action {align-items:center}
+#timeline .action label {max-width:145px}
+#timeline .action button {margin-left:auto}
+@media(max-width:1100px){#timeline .tracks{grid-template-columns:1fr}}
+</style>
+<section id="timeline">
+<div class="flex items-center justify-between gap-3">
+<h2>Timeline</h2>
+<button class="alt" id="loadTimeline">Refresh files</button>
+</div>
+<p>Add videos from data/raw_videos. Choose alternative hooks, sequence body clips and finish with an optional call to action.</p>
+<small id="remixNote" hidden>Whisper split the reference ad at estimated phrase boundaries. Review each cut and edit the script before rendering.</small>
+<div class="strip" id="strip" aria-label="First variant timeline"></div>
+<div class="tracks">
+<div class="lane"><h3>01 · Hook</h3><div id="hooks"></div><button class="alt" id="addHook">+ Alternative hook</button></div>
+<div class="lane"><h3>02 · Body</h3><div id="bodyClips"></div><button class="alt" id="addBody">+ Body clip</button></div>
+<div class="lane"><h3>03 · CTA</h3><div id="ctaClips"></div><button class="alt" id="addCta">+ Final clip</button></div>
+</div>
+<small>In and out times are in seconds. Leave out time empty to play to the end. The bar shows the first version before speed adjustments.</small>
+<div class="fields">
+<label>Hook script<textarea id="hookText" rows="3" placeholder="Opening line"></textarea></label>
+<label>Body script<textarea id="bodyText" rows="3" placeholder="Main message"></textarea></label>
+<label>CTA script<textarea id="ctaText" rows="3" placeholder="Next step"></textarea></label>
+</div>
+<div class="fields">
+<label>Narration<select id="narrationMode">
+<option value="original">Original clip audio</option>
+<option value="recordings">Voice tracks from data/audio</option>
+<option value="local">Generate with macOS</option>
+<option value="voice_clone">Clone with Qwen3-TTS</option>
+<option value="edge">Edge TTS · sends script to Microsoft</option>
+</select></label>
+<label>Background music<select id="musicBed"></select>
+<small>The music automatically quiets during speech.</small>
+</label>
+<label>Lip sync<select id="avatarMode"><option value="">Off</option><option value="cli">Local CLI</option><option value="remote">Remote GPU · uploads video and audio</option></select></label>
+</div>
+<div id="voiceTrackList" hidden><h3>Voice tracks</h3><div class="sound" id="recordings"></div></div>
+<label id="edgeLabel" hidden>Edge voice<input id="edgeVoice" value="en-US-AriaNeural"></label>
+<div id="cloneTrack" hidden>
+<label>Reference sample<select id="cloneSample"></select></label>
+<label>Sample transcript<textarea id="sampleText"></textarea></label></div>
+<label id="timelineConsentLabel" hidden><input type="checkbox" id="timelineConsent"> I have permission to use this voice and likeness and authorize the selected processor.</label>
+<label><input id="highlight" type="checkbox" checked> Karaoke captions · highlight each spoken word</label>
+<small>Leave scripts blank to use Whisper word timings. Entered scripts use estimated timings and also provide narration for generated voices.</small>
+<div class="row action"><label>Variants<input type="number" id="matrixCount" min="1" max="100"></label>
+<div class="grow"><b id="combinations"></b>
+<small>Leave blank for the full matrix. Extra variants repeat combinations with fresh speed, crop and color adjustments. Source metadata is removed.</small></div>
+<button id="renderMatrix">Render timeline</button></div>
+<p role="status" id="timelineMessage"></p>
+</section>
+<template id="clipTemplate">
+<div class="clip">
+<video muted controls preload="metadata" playsinline></video>
+<label>Clip<select></select></label>
+<div class="trim"><label>In<input type="number" min="0" step="0.01" value="0"></label>
+<label>Out<input type="number" min="0.01" step="0.01" placeholder="End"></label></div>
+<div class="flex gap-3 flex-wrap">
+<button class="alt" aria-label="Move earlier">↑</button><button class="alt" aria-label="Move later">↓</button><button class="alt">Remove</button>
+</div>
+</div>
+</template>
 <div id="studio" data-page="index"></div>
 <h2 class="mb-4 text-xl font-semibold">Recent jobs</h2>
 <section id="jobs"></section>
@@ -64,6 +147,7 @@ async function refresh(){
     video.src = '/videos/'+job.id
     link.href = video.src+'?download=true'
     if(job.captions){const sub=link.cloneNode();sub.href=video.src+"/captions";sub.textContent=" · Download SRT";card.append(sub)}
+    if(job.karaoke){const ass=link.cloneNode();ass.href='/api/video/'+job.id+'/karaoke';ass.textContent=' · Download ASS';card.append(ass)}
    }
   }
   while(list.children.length>500) list.lastElementChild.remove()
@@ -88,5 +172,142 @@ $('form').onsubmit = async e => {
 }
 refresh()
 setInterval(refresh,2000)
+</script>
+<script>
+;(()=>{
+const id = key=>document.getElementById(key)
+const value = key=>id(key).value.trim()
+const tracks={hook:id('hooks'),body:id('bodyClips'),cta:id('ctaClips')}
+const mode=()=>value('narrationMode')
+const recordings=()=>Array.from(id('recordings').querySelectorAll('input:checked'),el=>el.value)
+const message=text=>id('timelineMessage').textContent=text
+let videos=[]
+function update(){
+ const bar=id('strip')
+ bar.replaceChildren()
+ for(const [role,lane] of Object.entries(tracks)){
+  let index=0
+  for(const clip of lane.children){
+   const [up,down]=clip.querySelectorAll('button')
+   up.disabled=!clip.previousElementSibling
+   down.disabled=!clip.nextElementSibling
+   if(role==='hook' && index++) continue
+   const c=clip.read(), video=clip.querySelector('video')
+   if(!c.source)continue
+   const duration=(c.end||video.duration)-c.start
+   const block=document.createElement('span')
+   block.className=role
+   block.style.flexGrow=duration>0?duration:1
+   block.style.flexBasis='0'
+   block.textContent=role.toUpperCase()+(duration>0?' · '+duration.toFixed(1)+'s':'')
+   block.title=c.source
+   bar.append(block)
+  }
+ }
+ id('addCta').hidden=!!tracks.cta.firstElementChild
+ const hooks=Math.max(1,tracks.hook.children.length)
+ const voices=mode()==='recordings'?recordings().length:1
+ id('matrixCount').placeholder=String(hooks*voices)
+ id('combinations').textContent=hooks+' opening'+(hooks===1?'':'s')+' × '+voices+' audio track'+(voices===1?'':'s')
+ id('voiceTrackList').hidden=mode()!=='recordings'
+ id('edgeLabel').hidden=mode()!=='edge'
+ id('cloneTrack').hidden=mode()!=='voice_clone'
+ id('timelineConsentLabel').hidden=mode()!=='voice_clone'&&!value('avatarMode')
+}
+function add(role,initial={}){
+ const clip=id('clipTemplate').content.firstElementChild.cloneNode(true)
+ const player=clip.querySelector('video'), select=clip.querySelector('select')
+ const [start,end]=clip.querySelectorAll('input')
+ const [up,down,remove]=clip.querySelectorAll('button')
+ start.value=initial.start??0;end.value=initial.end??''
+ clip.read=()=>({source:select.value,start:+start.value,end:end.value?+end.value:null})
+ clip.options=selected=>{
+  select.replaceChildren(new Option('Choose video',''),...videos.map(v=>new Option(v,v)))
+  select.value=selected||''
+  select.onchange()
+ }
+ select.onchange=()=>{
+  if(select.value) player.src='/api/video/raw/'+encodeURIComponent(select.value)
+  else player.removeAttribute('src')
+  player.hidden=!select.value
+  update()
+ }
+ player.onloadedmetadata=()=>{
+  if(+start.value)player.currentTime=+start.value
+  update()
+ }
+ start.onchange=()=>{if(player.duration)player.currentTime=+start.value}
+ player.onplay=()=>{if(player.currentTime < +start.value || (end.value && player.currentTime>=+end.value))player.currentTime=+start.value}
+ player.ontimeupdate=()=>{if(end.value && player.currentTime>=+end.value && !player.paused)player.pause()}
+ up.onclick=()=>{clip.previousElementSibling?.before(clip);update()}
+ down.onclick=()=>{clip.nextElementSibling?.after(clip);update()}
+ remove.onclick=()=>{clip.remove();update()}
+ tracks[role].append(clip)
+ clip.options(initial.source)
+}
+async function load(initial=false){
+ const res=await fetch('/api/video/files')
+ if(!res.ok)throw Error('Could not load timeline sources.')
+ const data=await res.json()
+ videos=data.sources.filter(name=>/\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(name))
+ for(const clip of id('timeline').querySelectorAll('.clip'))clip.options(clip.read().source)
+ for(const [key,label,files] of [['musicBed','None',data.audio],['cloneSample','Choose sample',data.audio.filter(n=>/\.(mp3|wav)$/i.test(n))]]){
+  const before=value(key)
+  id(key).replaceChildren(new Option(label,''),...files.map(v=>new Option(v,v)))
+  if(files.includes(before))id(key).value=before
+ }
+ const chosen=recordings()
+ id('recordings').replaceChildren(...data.audio.map(name=>{
+  const label=document.createElement('label'), box=document.createElement('input')
+  label.className='track';box.type='checkbox';box.value=name;box.checked=chosen.includes(name)
+  label.append(box,document.createTextNode(name));return label
+ }))
+ if(initial){
+  let remix
+  if(location.hash==='#timeline'){
+   remix=JSON.parse(sessionStorage.getItem('pure.remix')||'null')
+   sessionStorage.removeItem('pure.remix')
+  }
+  if(remix){
+   for(const [role,clip] of Object.entries(remix.cuts)){
+    add(role,clip)
+    id(role+'Text').value=clip.text
+   }
+   id('remixNote').hidden=false
+   id('timeline').scrollIntoView()
+  } else add('body')
+ }
+ update()
+ message(videos.length?'':'Add video sources to data/raw_videos and refresh files.')
+}
+id('timeline').oninput=update
+id('addHook').onclick=()=>add('hook')
+id('addBody').onclick=()=>add('body')
+id('addCta').onclick=()=>add('cta')
+id('loadTimeline').onclick=()=>load().catch(e=>message(e.message))
+id('renderMatrix').onclick=async()=>{
+ const submit=id('renderMatrix')
+ submit.disabled=true
+ try{
+  const read=role=>Array.from(tracks[role].children,c=>c.read())
+  const hooks=read('hook'),body=read('body'),cta=read('cta')[0]
+  if(!body.length||[...hooks,...body,...(cta?[cta]:[])].some(c=>!c.source))throw Error('Select a video for each clip and include at least one body clip.')
+  const script=['hookText','bodyText','ctaText'].map(value).filter(Boolean).join(' ')
+  const tts=['edge','local','voice_clone'].includes(mode())
+  if(tts&&!script)throw Error('Enter a script to generate narration.')
+  if(mode()==='recordings'&&!recordings().length)throw Error('Choose at least one voice track.')
+  const request={hooks,body,cta,voice_tracks:mode()==='recordings'?recordings():[],
+   variants:value('matrixCount')?+value('matrixCount'):null,music:value('musicBed'),karaoke:id('highlight').checked,
+   transcript:script,narration:tts?script:'',mode:tts?mode():'local',voice:value('edgeVoice')||'en-US-AriaNeural',
+   reference:value('cloneSample'),reference_text:value('sampleText'),lipsync_avatar:value('avatarMode'),consent:id('timelineConsent').checked}
+  const res=await fetch('/api/video/batch-matrix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)})
+  const data=await res.json()
+  if(!res.ok)throw Error(Array.isArray(data.detail)?data.detail[0].msg:data.detail)
+  message(data.queued+' queued. Follow progress in Recent jobs.')
+  refresh()
+ }catch(e){message(e.message)}finally{submit.disabled=false}
+}
+load(true).catch(e=>message(e.message))
+})()
 </script>
 <script src="/studio.js"></script></body></html>

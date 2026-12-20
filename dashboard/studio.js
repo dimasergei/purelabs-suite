@@ -29,22 +29,32 @@ function video(){
  <label>Soundtrack<select id="audio"></select></label>
  <label>Optional transcript<textarea id="transcript" placeholder="Leave blank for Whisper or use your narration script"></textarea></label>
  <small>Supplied text uses estimated timing. Batch processing uses Whisper.</small>
- <details><summary>Generate an Edge TTS voiceover</summary>
+ <details><summary>Voiceover and lip sync</summary>
+ <label>Narration<select id="tts"><option value="edge">Edge TTS</option><option value="local">macOS voice</option><option value="voice_clone">Voice clone · Qwen3-TTS</option></select></label>
+ <div id="cloneFields" hidden><label>Voice sample<select id="reference"></select></label>
+ <label>Sample transcript<textarea id="referenceText"></textarea></label></div>
  <label>Script<textarea id="script" placeholder="Overrides selected audio"></textarea></label>
  <label>Voice<input id="voice" value="en-US-AriaNeural"></label>
- <small>Edge TTS sends your script to Microsoft. Leave the script blank for local processing.</small></details>
+ <small>Only Edge TTS sends your script to Microsoft.</small>
+ <label>Lip sync<select id="sync"><option value="">Off</option><option value="cli">Local command</option><option value="remote">Remote GPU · uploads media</option></select></label>
+ <label><input id="consent" type="checkbox"> I have permission to use this voice and likeness and authorize the selected processing.</label></details>
  <div class="row"><button id="render" class="go">Compose and caption</button><button id="batch">Batch all videos</button></div>
  <small>Batch uses each clip’s own sound, applies the video adjustments and saves MP4 + SRT files. Track progress in Recent jobs.</small></section>`)
+ by('tts').onchange=()=>{
+  by('cloneFields').hidden=val('tts')!=='voice_clone'
+  by('voice').parentNode.hidden=val('tts')!=='edge'
+ }
  async function files(){
   const data=await api('video/files')
   by('source').replaceChildren(...data.sources.map(n=>option(n,n)))
+  by('reference').replaceChildren(option('Choose sample',''),...data.audio.filter(n=>/\.(mp3|wav)$/i.test(n)).map(n=>option(n,n)))
   by('music').replaceChildren(option('None',''),...data.audio.map(n=>option(n,n)))
   by('audio').replaceChildren(option('Original clip audio',''),...data.audio.map(n=>option(n,n)))
   return data.sources.length+' visual sources'
  }
  bind('reload',files);files().catch(e=>msg(e.message))
  for(const id of ['render','batch'])bind(id,async()=>{
-  const data=await api('video/compose',id==='batch'?{batch:true,music:val('music')}:{music:val('music'),source:val('source'),transcript:val('transcript'),audio:val('audio'),narration:val('script'),voice:val('voice')})
+  const data=await api('video/compose',id==='batch'?{batch:true,music:val('music')}:{music:val('music'),source:val('source'),transcript:val('transcript'),audio:val('audio'),narration:val('script'),voice:val('voice'),mode:val('tts'),reference:val('reference'),reference_text:val('referenceText'),lipsync_avatar:val('sync'),consent:by('consent').checked})
   return data.queued+' queued'
  })
 }
@@ -54,12 +64,79 @@ function workflows(){
  <div class="row"><label>Saved workflow<select id="saved"></select></label><label>Name<input id="name" placeholder="Homepage QA"></label></div>
  <label>Starter workflow<select id="starter"><option value="">Choose template</option><option value="medium">Medium article draft</option><option value="review">Website review</option></select></label>
  <small>Use Mobile Bot for Instagram and TikTok. Review drafts before publishing.</small>
+ <div id="canvas" class="flowCanvas" aria-label="Workflow graph"></div>
+ <small>Select a node to edit. Drag to reorder, then review step numbers and branches.</small>
+ <div class="row" id="columns"></div>
  <div id="steps"></div>
  <div class="row"><button id="add">+ Add step</button><button id="saveFlow">Save workflow</button><button id="json">Export JSON</button></div>
  <label><input id="review" type="checkbox"> I’ve reviewed all steps.</label>
- <button id="runFlow" class="go">Save and run</button><div id="shots" class="row"></div></section>`)
- const actions={open:'Open URL',wait:'Wait random seconds',click:'Click selector',type:'Type Spintax text',scroll:'Scroll page',screenshot:'Save screenshot',solve_captcha:'Read test image (local or PureLabs)'}
- let flows=[]
+ <button id="runFlow" class="go">Save and run</button><div id="shots" class="row"></div>
+ <details><summary>Run on multiple profiles</summary>
+ <p>Every selected browser runs all CSV rows. Review the steps before launching.</p>
+ <div class="row"><label>Profiles<select multiple size="4" id="batchProfiles"></select></label>
+ <label>Concurrent workers<input type="number" min="1" max="6" id="parallel" value="3"></label></div>
+ <button id="runBatch">Save and run batch</button><pre id="batchResult"></pre></details></section>`)
+ const actions={if_selector_exists:'If selector exists',retry:'Retry next step',manual_challenge:'Wait for challenge to close',sms_otp:'Wait for SMS entry',open:'Open URL',wait:'Wait random seconds',click:'Click selector',type:'Type Spintax text',scroll:'Scroll page',screenshot:'Save screenshot',solve_captcha:'Read test image (local or PureLabs)'}
+ let flows=[],dragged,currentField
+ function graph(){
+  by('review').checked=false
+  const canvas=by('canvas')
+  canvas.replaceChildren()
+  const items=Array.from(by('steps').children)
+  items.forEach((item,i)=>{
+   const step=item.read(),card=node('div',''),name=node('button',(i+1)+' · '+actions[step.action])
+   card.className='flowNode'
+   name.draggable=true
+   name.ondragstart=()=>dragged=item
+   name.ondragend=()=>dragged=null
+   name.ondragover=e=>e.preventDefault()
+   name.ondrop=e=>{
+    e.preventDefault()
+    if(!dragged||dragged===item)return
+    if(items.indexOf(dragged)<i)item.after(dragged);else item.before(dragged)
+   }
+   function focus(n){
+    const row=items[n]
+    if(row){row.scrollIntoView({block:'center'});row.querySelector('select').focus()}
+   }
+   name.onclick=()=>focus(i)
+   card.append(name)
+   if(step.action==='if_selector_exists'){
+    const jump=node('button','No ↘ '+(step.else_goto_step===items.length+1?'End':step.else_goto_step||'?'))
+    jump.className='alt';jump.onclick=()=>focus(step.else_goto_step-1);card.append(jump)
+   }else if(step.action==='retry')card.append(node('small','↻ '+step.max_retries+' retries · '+step.backoff_seconds+'s'))
+   else if(step.selector||step.value)card.append(node('small',(step.selector||step.value).slice(0,40)))
+   canvas.append(card,node('span',step.action==='if_selector_exists'?'Yes →':'→'))
+  })
+  canvas.append(node('span','End'))
+ }
+ new MutationObserver(graph).observe(by('steps'),{childList:true})
+ by('steps').oninput=graph
+ by('steps').onchange=graph
+ by('steps').onfocusin=e=>{if(e.target.matches('input:not([type=number])'))currentField=e.target}
+ main('dataset').onchange=async()=>{
+  by('review').checked=false
+  const raw=await main('dataset').files[0]?.text()||''
+  const cols=by('columns');cols.replaceChildren()
+  if(!raw)return
+  cols.append(node('small','Focus a selector or value, then insert a column'))
+  const header=raw.replace(/^\uFEFF/,'').split(/\r?\n/)[0]
+  for(const key of header.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(s=>s.replace(/^"|"$/g,'').replaceAll('""','"'))){
+   const b=node('button','{{'+key+'}}');b.className='alt'
+   b.onclick=()=>{
+    if(!currentField?.isConnected)return msg('Focus a selector or value first.')
+    currentField.setRangeText(b.textContent,currentField.selectionStart,currentField.selectionEnd,'end')
+    currentField.focus();graph()
+   }
+   cols.append(b)
+  }
+ }
+ function batchProfiles(){
+  const old=selected('batchProfiles')
+  by('batchProfiles').replaceChildren(...Array.from(main('profiles').options,o=>new Option(o.text,o.value,false,old.includes(o.value))))
+ }
+ new MutationObserver(batchProfiles).observe(main('profiles'),{childList:true})
+ batchProfiles()
  function add(s={action:'open',value:'',selector:''}){
   const row=node('div','');row.className='step row'
   const select=node('select',''),selector=node('input',''),value=node('input','')
@@ -68,10 +145,18 @@ function workflows(){
   select.value=s.action;selector.value=s.selector;value.value=s.value
   field('Action',select)
   const sel=field('Selector',selector),arg=field('Value',value)
+  const number=(name,v,max)=>{
+   const input=node('input','');input.type='number';input.min=0;input.max=max;input.value=v;field(name,input);return input
+  }
+  const jump=number('Else go to step',s.else_goto_step||'',81), retries=number('Max retries',s.max_retries||0,5), delay=number('Backoff seconds',s.backoff_seconds??1,60)
   selector.placeholder='#search'
   function change(reset){
    const k=select.value
-   sel.hidden=!['click','type','solve_captcha'].includes(k);arg.hidden=['click','screenshot','solve_captcha'].includes(k)
+   sel.hidden=!['click','type','solve_captcha','if_selector_exists','manual_challenge','sms_otp'].includes(k)
+   arg.hidden=!['type','open','scroll','wait'].includes(k)
+   jump.parentElement.hidden=k!=='if_selector_exists'
+   retries.parentElement.hidden=delay.parentElement.hidden=k!=='retry'
+   if(reset&&k==='retry')retries.value=2
    value.placeholder=({open:'https://getpurelabs.com',type:'{Hello|Hi} there',scroll:'600',wait:'2-6'})[k]||''
    if(reset){value.value=({wait:'2-6',scroll:'600'})[k]||'';selector.value=''}
   }
@@ -79,7 +164,7 @@ function workflows(){
   for(const [icon,fn] of [['↑',()=>row.previousElementSibling?.before(row)],['↓',()=>row.nextElementSibling?.after(row)],['Remove',()=>row.remove()]]){
    const b=node('button',icon);b.onclick=fn;row.append(b)
   }
-  row.read=()=>({action:select.value,selector:selector.value,value:value.value})
+  row.read=()=>({else_goto_step:select.value==='if_selector_exists'?+jump.value:null,max_retries:select.value==='retry'?+retries.value:0,backoff_seconds:+delay.value,action:select.value,selector:selector.value,value:value.value})
   by('steps').append(row)
  }
  by('starter').onchange=()=>{
@@ -112,11 +197,18 @@ function workflows(){
   const a=node('a','');a.href=URL.createObjectURL(new Blob([JSON.stringify(read(),null,2)],{type:'application/json'}))
   a.download='workflow.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
  })
+ bind('runBatch',async()=>{
+  const profiles=selected('batchProfiles')
+  if(!profiles.length||!protonConfirmed()||!by('review').checked)throw Error('Choose profiles, review the workflow and confirm VPN.')
+  const results=await api('antidetect/workflows/run-batch',{profiles,name:await save(),concurrency:+val('parallel'),vpn:true,csv_data:await main('dataset').files[0]?.text()||''})
+  by('batchResult').textContent=results.map(r=>Array.from(by('batchProfiles').options).find(o=>o.value===r.profile)?.text+' · '+(r.ok?'Complete':r.detail)).join('\n')
+  return results.filter(r=>r.ok).length+' of '+results.length+' completed'
+ })
  bind('runFlow',async()=>{
   const profile=main('profiles').value
   if(!profile||!protonConfirmed()||!by('review').checked)throw Error('Select a profile, review the steps and confirm Proton VPN in the sidebar.')
   by('shots').replaceChildren()
-  const result=await api('workflows/run',{profile,name:await save(),vpn:protonConfirmed()})
+  const result=await api('workflows/run',{profile,csv_data:await main('dataset').files[0]?.text()||'',name:await save(),vpn:protonConfirmed()})
   for(const [i,url] of result.screenshots.entries()){
    const button=node('button','Screenshot '+(i+1))
    button.onclick=async()=>{
@@ -157,7 +249,7 @@ function mobile(){
  async function load(){
   const rows=await api('mobile/queue')
   by('jobs').replaceChildren(...rows.map(r=>{
-   const div=node('div',new Date(r.scheduled*1000).toLocaleString()+' · '+(r.dry?'Simulator':r.emulator?'Emulator':'USB')+' · '+r.platform+' · '+r.kind+' · '+r.profiles.join(' → ')+' · '+r.state)
+   const div=node('div',new Date(r.scheduled*1000).toLocaleString()+' · '+(r.dry?'Simulator':r.emulator?r.serial:'USB '+r.serial)+' · '+r.platform+' · '+r.kind+(r.kind==='progressive_warmup'?' · day '+r.day+'/14':'')+' · '+r.profiles.join(' → ')+' · '+r.state)
    div.className='item row'
    if(r.state==='Awaiting VPN'){
     const resume=node('button','VPN reviewed · Resume')
@@ -175,6 +267,7 @@ function mobile(){
  bind('queue',async()=>{
   const serial=main('device').value,dry=serial==='SIM',kind=val('kind'),profiles=selected('profiles').map(Number)
   if(!profiles.length)throw Error('Choose Android profiles.')
+  if(serial.startsWith('emulator-'))throw Error('Use Simulator or a physical USB phone for social tasks.')
   const target=(kind==='latest'?val('primary'):main('target').value.trim())
   if(!dry&&!confirm('Run '+kind+' on '+serial+' for profiles '+profiles.join(', ')+'? This can interact publicly, send messages or interrupt connectivity.'))return 'Cancelled'
   const task={serial,dry,kind,profiles,platform:main('platform').value,confirm:!dry,cycle:by('cycle').checked,

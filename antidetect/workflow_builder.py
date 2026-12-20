@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import io
 import json
 import random
 import re
@@ -10,36 +12,72 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
 from . import profile_manager as profiles
-from .session_helpers import destination, navigate, smooth_scroll
+from .session_helpers import destination, manual_check, navigate, smooth_scroll
 
 router = APIRouter(prefix="/api/workflows")
 running = set()
 
 
 class Step(BaseModel):
-    action: Literal["open", "wait", "click", "type", "scroll", "screenshot", "solve_captcha"]
+    action: Literal[
+        "open",
+        "wait",
+        "click",
+        "type",
+        "scroll",
+        "screenshot",
+        "solve_captcha",
+        "if_selector_exists",
+        "retry",
+        "sms_otp",
+        "manual_challenge",
+    ]
+    else_goto_step: int | None = Field(None, ge=1, le=81)
+    max_retries: int = Field(0, ge=0, le=5)
+    backoff_seconds: float = Field(1, ge=0, le=60)
     value: str = Field("", max_length=4096)
     selector: str = Field("", max_length=600)
 
     @model_validator(mode="before")
     @classmethod
     def aliases(cls, data):
-        aliases = {"goto":"open", "wait_random":"wait", "scroll_smooth":"scroll", "type_spintax":"type"}
+        aliases = {
+            "captcha": "manual_challenge",
+            "goto": "open",
+            "wait_random": "wait",
+            "scroll_smooth": "scroll",
+            "type_spintax": "type",
+        }
         if isinstance(data, dict) and isinstance(data.get("action"), str):
-            return {**data, "action":aliases.get(data["action"], data["action"])}
+            return {**data, "action": aliases.get(data["action"], data["action"])}
         return data
 
     @model_validator(mode="after")
     def valid(self):
-        if self.action == "open":
+        if self.action == "open" and "{{" not in self.value:
             destination(self.value)
-        if self.action in ("type", "click", "solve_captcha") and not self.selector.strip():
+        if (
+            self.action
+            in (
+                "type",
+                "click",
+                "solve_captcha",
+                "if_selector_exists",
+                "sms_otp",
+                "manual_challenge",
+            )
+            and not self.selector.strip()
+        ):
             raise ValueError("Enter a selector")
-        if self.action == "wait":
+        if self.action == "wait" and "{{" not in self.value:
             bounds = self.value.split("-")
             if len(bounds) > 2 or not 0 <= float(bounds[0]) <= float(bounds[-1]) <= 300:
                 raise ValueError("Enter a range like 2-6 seconds")
-        if self.action == "scroll" and abs(int(self.value)) > 50000:
+        if (
+            self.action == "scroll"
+            and "{{" not in self.value
+            and abs(int(self.value)) > 50000
+        ):
             raise ValueError("Scroll limit is 50000 pixels")
         return self
 
@@ -48,8 +86,67 @@ class Flow(BaseModel):
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
     steps: list[Step] = Field(min_length=1, max_length=80)
 
+    @model_validator(mode="after")
+    def check_targets(self):
+        for i, step in enumerate(self.steps, 1):
+            if (
+                step.action == "if_selector_exists"
+                and not i < (step.else_goto_step or 0) <= len(self.steps) + 1
+            ):
+                raise ValueError(
+                    f"Step {i} needs a forward else destination (last + 1 exits)"
+                )
+            if step.action == "retry" and (
+                not step.max_retries
+                or i == len(self.steps)
+                or self.steps[i].action == "retry"
+            ):
+                raise ValueError("Retry needs a positive limit and a following action")
+        return self
+
+
+VARIABLE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+
+
+def datasets(flow, raw):
+    rows = [{}]
+    try:
+        if raw:
+            reader = csv.DictReader(io.StringIO(raw.lstrip("\ufeff")), strict=True)
+            keys = reader.fieldnames or []
+            if (
+                not keys
+                or len(set(keys)) != len(keys)
+                or any(not k.strip() for k in keys)
+            ):
+                raise ValueError()
+            rows = []
+            for row in reader:
+                if None in row or None in row.values() or len(rows) >= 100:
+                    raise ValueError()
+                rows.append(row)
+            if not rows:
+                raise ValueError()
+        batches = []
+        for row in rows:
+            steps = []
+            for step in flow.steps:
+                data = step.model_dump()
+                for key in ("selector", "value"):
+                    data[key] = VARIABLE.sub(lambda m: row[m[1]], data[key])
+                if step.action == "open":
+                    destination(data["value"])
+                steps.append(Step(**data))
+            batches.append(steps)
+        return batches
+    except (csv.Error, KeyError, ValueError) as exc:
+        raise HTTPException(
+            400, "Check CSV headers, 1–100 complete rows and substituted step values"
+        ) from exc
+
 
 class Run(BaseModel):
+    csv_data: str = Field("", max_length=500000)
     name: str
     profile: str
     vpn: bool = False
@@ -85,8 +182,13 @@ async def run(req: Run):
     if not found or not req.vpn:
         raise HTTPException(400, "Save a workflow and confirm Proton VPN")
     flow = Flow.model_validate_json(found[0]["payload"])
+    batches = datasets(flow, req.csv_data)
     db = profiles.manager
     row = db.get(req.profile)
+    if row["network"] == "phone":
+        raise HTTPException(
+            400, "Use a desktop connection behind Proton VPN for workflows"
+        )
     if req.profile in running:
         raise HTTPException(409, "Profile is running another workflow")
     running.add(req.profile)
@@ -102,8 +204,8 @@ async def run(req: Run):
         )
         page = await ctx.new_page()
         page.set_default_timeout(12000)
-        for n, step in enumerate(flow.steps, 1):
-            log(f"{n}/{len(flow.steps)} · {step.action}")
+
+        async def execute(step):
             value = step.value
             if step.action == "open":
                 await navigate(page, value, log, vpn_confirmed=True)
@@ -114,15 +216,29 @@ async def run(req: Run):
                 await page.locator(step.selector).click()
             elif step.action == "type":
                 text = re.sub(
-                    r"\{([^{}]+)\}", lambda m: random.choice(m[1].split("|")), value
+                    r"\{([^{}]*\|[^{}]*)\}",
+                    lambda m: random.choice(m[1].split("|")),
+                    value,
                 )
                 await page.locator(step.selector).fill(text)
             elif step.action == "solve_captcha":
                 # OCR for owned test fixtures. Return the reading for manual review.
-                if destination(page.url).host not in {"getpurelabs.com", "www.getpurelabs.com", "localhost", "127.0.0.1"}:
-                    raise HTTPException(400, "Image tests require a local or PureLabs page")
+                if destination(page.url).host not in {
+                    "getpurelabs.com",
+                    "www.getpurelabs.com",
+                    "localhost",
+                    "127.0.0.1",
+                }:
+                    raise HTTPException(
+                        400, "Image tests require a local or PureLabs page"
+                    )
                 image = await page.locator(step.selector).screenshot(type="png")
-                readings.append(await asyncio.to_thread(profiles.solve_image_captcha, image))
+                readings.append(
+                    await asyncio.to_thread(profiles.solve_image_captcha, image)
+                )
+            elif step.action in ("sms_otp", "manual_challenge"):
+                log("Complete verification in the browser within three minutes")
+                await manual_check(page, step.selector, otp=step.action == "sms_otp")
             elif step.action == "scroll":
                 await smooth_scroll(page, int(value))
                 await page.wait_for_timeout(700)
@@ -130,6 +246,39 @@ async def run(req: Run):
                 name = uuid4().hex + ".png"
                 await page.screenshot(path=db.root / req.profile / name)
                 shots.append("/api/workflows/screens/" + req.profile + "/" + name)
+
+        opened = False
+        for line, steps in enumerate(batches, 1):
+            n = 1
+            while n <= len(steps):
+                step = policy = steps[n - 1]
+                if step.action == "retry":
+                    n += 1
+                    step = steps[n - 1]
+                log(f"Row {line} · {n}/{len(steps)} · {step.action}")
+                for attempt in range(policy.max_retries + 1):
+                    try:
+                        if step.action == "if_selector_exists":
+                            n = (
+                                n + 1
+                                if await page.locator(step.selector).count()
+                                else step.else_goto_step
+                            )
+                        else:
+                            if step.action == "open":
+                                if opened:
+                                    await asyncio.sleep(random.uniform(3, 7))
+                                opened = True
+                            await execute(step)
+                            n += 1
+                        break
+                    except HTTPException:
+                        raise
+                    except Exception:
+                        if attempt == policy.max_retries:
+                            raise
+                        log(f"Retry {attempt + 1}/{policy.max_retries}")
+                        await asyncio.sleep(policy.backoff_seconds)
         log("Completed")
         return {"screenshots": shots, "readings": readings}
     except HTTPException:
@@ -152,3 +301,33 @@ async def screenshot(profile: str, name: str):
     ):
         raise HTTPException(404)
     return FileResponse(db.root / profile / name)
+
+
+batch_router = APIRouter(prefix="/api/antidetect/workflows")
+
+
+class Batch(BaseModel):
+    name: str
+    profiles: list[str] = Field(min_length=1, max_length=20)
+    concurrency: int = Field(3, ge=1, le=6)
+    csv_data: str = Field("", max_length=500000)
+    vpn: bool = False
+
+
+@batch_router.post("/run-batch")
+async def run_batch(req: Batch):
+    if not req.vpn or len(set(req.profiles)) != len(req.profiles):
+        raise HTTPException(400, "Confirm VPN and choose distinct profiles")
+    limit = asyncio.Semaphore(req.concurrency)
+
+    async def one(key):
+        async with limit:
+            try:
+                result = await run(
+                    Run(name=req.name, profile=key, vpn=req.vpn, csv_data=req.csv_data)
+                )
+                return dict(profile=key, ok=True, **result)
+            except HTTPException as exc:
+                return dict(profile=key, ok=False, detail=exc.detail)
+
+    return await asyncio.gather(*(one(key) for key in req.profiles))

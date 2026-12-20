@@ -11,6 +11,32 @@
 <h1>SEO &amp; Traffic</h1>
 <p>Research topics, edit drafts and publish for getpurelabs.com.</p>
 <p id="notice" role="status"></p>
+<section id="intel">
+<h2>Search intelligence</h2>
+<div class="row" id="tools" role="group" aria-label="Report">
+<button value="keywords">Keyword Magic</button><button value="domain">Domain &amp; Backlink Explorer</button>
+<button value="gap">Keyword Gap</button><button value="intersect">Link Intersect</button><button value="rank">Daily Rank Tracker</button>
+<button value="optimizer">On-Page Content Optimizer</button>
+</div>
+<div class="fields">
+<label>Keyword<input id="seed" placeholder="peptide testing" maxlength="140"></label>
+<label>Domain<input id="site" value="getpurelabs.com"></label>
+<label>Competitors · up to three<input id="others" placeholder="example.com, site.ca"></label>
+<label>Market<select id="market"><option>US</option><option>CA</option></select></label>
+<label>Search source<select id="serpEngine"><option value="duckduckgo">DuckDuckGo · free</option><option value="bing">Bing · free</option><option value="dataforseo">Google via DataForSEO · paid</option></select></label>
+<label>Device<select id="screen"><option>desktop</option><option>mobile</option></select></label>
+</div>
+<div id="optimizer" hidden>
+<label>Draft copy · Markdown, HTML or text<textarea rows="7" maxlength="101000" id="optDraft" placeholder="Paste your draft, or copy it from the article editor below."></textarea></label>
+<div class="row"><button id="copyDraft" class="alt">Copy from article editor</button>
+<label>Top 10 source<select id="optSource"><option value="saved_urls">Saved Keyword Magic URLs</option><option value="live">New DataForSEO search · paid</option></select></label></div>
+<small>Draft copy stays on this Mac. Compare words and headings against the median of readable pages. NLP counts English words and word pairs shared by ranking pages. Use these comparisons to spot missing topics.</small>
+</div>
+<small id="reportHint"></small>
+<div class="row"><button id="liveReport">Run report</button><button class="alt" id="cached">Load saved</button></div>
+<p id="reportStatus" role="status"></p>
+<div id="reportResults"></div>
+</section>
 <section>
 <h2><span>01</span> · Topic research</h2>
 <div class="row">
@@ -38,7 +64,7 @@
 </div></section>
 <section>
 <h2><span>03</span> · Publish</h2>
-<p>Review claims and links before publishing. Set API credentials in data/seo-config.json. Medium uses a signed-in browser profile.</p>
+<p>Review claims and links before publishing. Set API credentials in <a href="/settings">Settings</a>. Medium uses a signed-in browser profile.</p>
 <div class="row"><label>Destination<select id="platform"><option value="wordpress">WordPress</option><option value="blogger">Blogger</option><option value="telegraph">Telegraph</option><option value="medium">Medium</option></select></label>
 <label id="profileLabel">Browser profile<select id="profile"></select></label></div>
 <p id="config"></p>
@@ -52,6 +78,138 @@
 <p id="discovery"></p>
 <div class="row"><button id="indexnow">Submit to IndexNow</button><button class="alt" id="rss">Ping RSS hubs</button><button id="xmlrpc">Ping XML-RPC services</button></div>
 </section>
+<section id="indexQueue">
+<h2>Indexing queue</h2>
+<p>Send updates for your verified site. Submitted means the provider received the notification. Indexing is never guaranteed.</p>
+<div class="row"><label>Provider<select id="indexProvider"><option value="indexnow">IndexNow · batch</option><option value="google">Google Indexing API</option></select></label>
+<button class="alt" id="indexUseUrl">Add published URL</button></div>
+<label>HTTPS URLs · one per line<textarea id="indexUrls" rows="3" placeholder="https://getpurelabs.com/…"></textarea></label>
+<p id="indexSetup">Host your <a href="https://www.indexnow.org/documentation" target="_blank" rel="noopener noreferrer">IndexNow key file</a> at the site root and set INDEXNOW_KEY.</p>
+<div id="googleEligibility" hidden>
+<p>Give the service account Search Console ownership and set GOOGLE_SERVICE_ACCOUNT_JSON to a local credentials file path or JSON object.</p>
+<label><input id="indexEligible" type="checkbox"> All URLs meet <a href="https://developers.google.com/search/apis/indexing-api/v3/using-api" target="_blank" rel="noopener noreferrer">Google’s eligibility rules</a> for JobPosting or BroadcastEvent within VideoObject.</label>
+</div>
+<div class="row"><button id="indexAdd">Queue notifications</button><button id="indexRefresh" class="alt">Refresh</button></div>
+<small>PureStudio processes approved notifications while running. Temporary failures retry after 1, 5 and 30 minutes.</small>
+<p role="status" id="indexMessage"></p>
+<div id="indexItems" class="list"></div>
+</section>
+<script>
+;(()=>{
+const item=id=>document.getElementById(id)
+const provider=item('indexProvider'),urls=item('indexUrls'),eligible=item('indexEligible')
+provider.onchange=()=>{
+ item('googleEligibility').hidden=provider.value!=='google'
+ item('indexSetup').hidden=provider.value==='google'
+ eligible.checked=false
+}
+item('indexUseUrl').onclick=()=>{
+ const link=item('url').value.trim()
+ if(link)urls.value=[urls.value.trim(),link].filter(Boolean).join('\n')
+ urls.focus()
+ eligible.checked=false
+}
+urls.oninput=()=>eligible.checked=false
+async function request(path='',data){
+ const response=await fetch('/api/seo/indexing'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})
+ const result=await response.json()
+ if(!response.ok)throw Error(Array.isArray(result.detail)?result.detail.map(x=>x.msg).join(', '):result.detail)
+ return result
+}
+function row(entry){
+ const div=document.createElement('div')
+ div.className='row item'
+ const label=document.createElement('div')
+ label.className='grow'
+ label.textContent=entry.url
+ const details=document.createElement('small')
+ details.textContent=[entry.provider,entry.state,entry.attempts+' attempts',entry.detail,entry.state==='Retry'?'Next '+new Date(entry.due*1000).toLocaleString():''].filter(Boolean).join(' · ')
+ label.append(details)
+ div.append(label)
+ function action(name,title){
+  const button=document.createElement('button')
+  button.className='alt'
+  button.textContent=title
+  button.onclick=()=>{
+   if(confirm(title+' for '+entry.url+'?'))run(()=>request('/'+entry.id+'/'+name,{confirm:true}))
+  }
+  div.append(button)
+ }
+ if(['Retry','Failed'].includes(entry.state))action('retry','Retry now')
+ if(['Retry','Queued'].includes(entry.state))action('cancel','Cancel')
+ return div
+}
+let busy=false
+async function run(action){
+ if(busy)return
+ busy=true
+ try{
+  if(action){
+   item('indexMessage').textContent=''
+   const result=await action()
+   if(result.queued!==undefined){
+    item('indexMessage').textContent=result.queued+' notifications queued'
+    urls.value=''
+    eligible.checked=false
+   }
+  }
+  const entries=await request()
+  item('indexItems').replaceChildren(...entries.map(row))
+  if(!entries.length)item('indexItems').textContent='No notifications yet.'
+ }catch(err){item('indexMessage').textContent=err.message}
+ finally{busy=false}
+}
+item('indexAdd').onclick=()=>{
+ const batch=urls.value.trim().split(/\s+/).filter(Boolean)
+ if(!batch.length){urls.focus();return}
+ if(confirm('Approve '+batch.length+' URL notifications to '+provider.value+' including automatic retries?'))
+  run(()=>request('',{urls:batch,provider:provider.value,eligible:eligible.checked,confirm:true}))
+}
+item('indexRefresh').onclick=()=>run()
+run()
+setInterval(()=>{if(!document.hidden&&!item('indexItems').contains(document.activeElement))run()},10000)
+})()
+</script>
+
+<section><h2>Search footprints</h2>
+<label>Search queries · one per line<textarea id="terms" placeholder='wellness "write for us"'></textarea></label>
+<label><input id="harvestProxy" type="checkbox"> Use HARVEST_PROXY</label>
+<div class="row"><button id="harvest">Collect URLs</button><button class="alt" id="showHarvest">Saved targets</button></div>
+<div id="harvestResults"></div></section>
+<section><h2>Catch-all inbox</h2><p>Check the latest unread messages for an exact recipient. Review each confirmation link on the configured IMAP_TARGET_DOMAIN before opening it.</p>
+<label>Recipient<input id="recipient" type="email" placeholder="alias@getpurelabs.com"></label>
+<div class="row"><button id="poll">Check inbox</button><button id="verifyMail" class="alt">Verify matching confirmation</button></div><div id="mailResults"></div></section>
+<section id="bulkPanel">
+<h2>Bulk research</h2>
+<div class="row"><label>Tool<select id="bulkTool"><option value="keywords">Google Suggest &amp; People Also Ask</option><option value="links">HTTP status, redirects &amp; anchors</option><option value="rdap">RDAP availability</option></select></label>
+<label id="expandDepth">Recursive depth<input type="number" id="bulkDepth" value="1" min="0" max="3"></label>
+<label id="expandLimit">Results<input type="number" id="bulkLimit" value="30" min="1" max="100"></label></div>
+<label>Up to 30 entries · one per line<textarea id="bulkInputs" rows="4" placeholder="Seed keywords"></textarea></label>
+<div id="bulkLinkFields" hidden><div class="row"><label>Expected link URL<input id="bulkTarget" type="url"></label><label>Exact anchor text<input id="bulkAnchor"></label></div></div>
+<p id="bulkHelp">Expands up to 30 seed and related queries. Each request waits 3–7 seconds.</p>
+<button id="runBulk">Run checks</button><div id="bulkRows"></div>
+</section>
+<section>
+<h2>Scheduled syndication</h2>
+<p>Choose a campaign or create a chain using the keyword and local model from the editor. Each interval publishes one article. Keep Proton VPN connected while the schedule runs.</p>
+<div class="row"><label>Tier 1<select id="dripPrimary"></select></label><span>→</span>
+<label>Tier 2<select id="dripSupport"></select></label><span>→</span>
+<label>Indexer<select id="dripProvider"><option value="indexnow">IndexNow</option><option value="google">Google</option><option value="both">Both</option></select></label></div>
+<button class="alt" id="newDrip">Create chain</button>
+<div class="row"><label>Campaign<select id="dripCampaign"></select></label><button class="alt" id="reloadDrip">Refresh</button></div>
+<div class="fields" id="dripGraph"></div>
+<p id="dripStatus" role="status"></p>
+<div class="row"><label>Start in minutes<input type="number" id="dripDelay" min="0" max="43200" value="0"></label>
+<label>Minutes between actions<input type="number" id="dripInterval" min="1" max="43200" value="60"></label></div>
+<p>Tier 2 links to its published parent. Only URLs on SITE_HOST are sent for indexing. Review the model choice before starting. Drafts are generated automatically, including offline templates when Ollama is unavailable.</p>
+<label id="dripConfirm" hidden><input id="dripEligible" type="checkbox"> Google submissions meet job posting or livestream eligibility requirements.</label>
+<div class="row"><button id="startDrip">Schedule publishing</button><button id="cancelDrip" class="alt">Cancel schedule</button></div>
+</section>
+<div id="publishExtras">
+<div class="row"><label>Optional anchor text<input id="publishAnchor" maxlength="200"></label><label>Link destination<input type="url" id="publishTarget" placeholder="https://getpurelabs.com/"></label></div>
+<small>Insert {{anchor}} in the draft or append the link at publication. Webhooks receive JSON and must return the published URL in url or link.</small>
+<label><input type="checkbox" id="publishVerify"> Request one matching confirmation link after publishing for the catch-all recipient below.</label>
+</div>
 <div id="studio" data-page="seo"></div>
 <section><h2>Activity · UTC</h2><pre id="logs"></pre></section>
 </main>
@@ -142,12 +300,16 @@ for(const k of ['html','md'])bind(k,async()=>{
  link.click()
  setTimeout(()=>URL.revokeObjectURL(link.href),60000)
 })
+el('platform').append(new Option('WordPress XML-RPC','wordpress_xmlrpc'),new Option('Ghost Admin','ghost'),new Option('Webhook','webhook'))
+el('publish').before(el('publishExtras'))
 bind('publish',async()=>{
  vpn();await save()
  const platform=val('platform')
  if(!confirm('Publish “'+val('title')+'” publicly on '+platform+' now?'))return 'Cancelled'
- const r=await api('drafts/'+active+'/publish/'+platform,'POST',{vpn:protonConfirmed(),confirm:true,profile:val('profile')})
- el('url').value=r.url;await refresh();return 'Published · '+r.url
+ const recipient=el('publishVerify').checked?val('recipient'):''
+ if(el('publishVerify').checked&&!recipient)throw Error('Provide the catch-all recipient below first.')
+ const r=await api('drafts/'+active+'/publish/'+platform,'POST',{vpn:protonConfirmed(),confirm:true,profile:val('profile'),anchor:val('publishAnchor'),target:val('publishTarget'),recipient})
+ el('url').value=r.url;await refresh();return ['Published',r.url,r.verification].filter(Boolean).join(' · ')
 })
 for(const k of ['indexnow','rss','xmlrpc'])bind(k,async()=>{
  if(!confirm(k!=='indexnow'?'Notify configured '+k+' services?':'Submit '+val('url')+' to IndexNow?'))return 'Cancelled'
@@ -158,6 +320,217 @@ run(async()=>{
  const profiles=await (await fetch('/api/antidetect/profiles')).json()
  el('profile').replaceChildren(...profiles.map(p=>new Option(p.profile_name,p.id)))
  return 'Ready'
+})
+
+function table(parent,title,rows){
+ const heading=document.createElement('h3')
+ heading.textContent=title
+ const scroll=document.createElement('div')
+ scroll.className='activity intelTable'
+ parent.append(heading,scroll)
+ if(!rows.length){scroll.textContent='No results.';return}
+ const t=document.createElement('table')
+ scroll.append(t)
+ const head=t.createTHead().insertRow()
+ const keys=Object.keys(rows[0])
+ for(const key of keys){
+  const h=document.createElement('th');h.textContent=key.replaceAll('_',' ');head.append(h)
+ }
+ const tbody=t.createTBody()
+ for(const item of rows){
+  const tr=tbody.insertRow()
+  for(const key of keys){
+   const td=tr.insertCell(), v=item[key]
+   if(key==='url'&&/^https?:\/\//i.test(v)){
+    const a=document.createElement('a');a.textContent=v;a.href=v;a.target='_blank';a.rel='noopener noreferrer';td.append(a)
+   }else td.textContent=v??'—'
+  }
+ }
+}
+let tool='keywords'
+const report=el('reportResults')
+const sourceNames={duckduckgo:'DuckDuckGo',bing:'Bing',dataforseo:'DataForSEO'}
+function ranks(data){
+ report.replaceChildren()
+ const free=data.trackers.some(t=>t.engine!=='dataforseo')
+ const paused=data.offline&&data.trackers.some(t=>t.engine==='dataforseo')
+ el('reportStatus').textContent=[data.trackers.length+' active trackers · UTC',free?'Keep Proton VPN connected for free checks.':'',paused?'Paid checks paused until credentials are configured.':''].filter(Boolean).join(' · ')
+ for(const entry of data.trackers){
+  const row=document.createElement('div');row.className='item row'
+  row.textContent=[entry.domain,entry.keyword,entry.country,entry.device,sourceNames[entry.engine],'Top '+entry.depth,entry.attempted||'Queued',entry.error].filter(Boolean).join(' · ')
+  const stop=document.createElement('button');stop.className='alt';stop.textContent='Stop'
+  stop.onclick=()=>run(async()=>ranks(await api('intel/ranks/'+entry.id,'DELETE')))
+  row.append(stop);report.append(row)
+ }
+ table(report,'Daily history',data.history.map(x=>({...x,engine:sourceNames[x.engine],position:x.position??'Outside top '+x.depth})))
+}
+function selectTool(value){
+ tool=value
+ for(const btn of el('tools').children){
+  btn.classList.toggle('alt',btn.value!==tool)
+  btn.setAttribute('aria-pressed',String(btn.value===tool))
+ }
+ const tracking=tool==='rank'
+ const optimize=tool==='optimizer'
+ el('optimizer').hidden=!optimize
+ const compare=['gap','intersect'].includes(tool)
+ for(const [id,show] of Object.entries({serpEngine:tracking||tool==='keywords'||optimize,seed:tracking||tool==='keywords'||optimize,site:tool!=='keywords'&&!optimize,others:compare,market:!['domain','intersect'].includes(tool),screen:tracking||tool==='keywords'||optimize})){
+  el(id).parentNode.hidden=!show
+ }
+ el('liveReport').textContent=tracking?'Track daily':'Run report'
+ el('cached').textContent=tracking?'Refresh history':'Load saved'
+ el('reportHint').textContent=tracking?'One top-100 search per tracker each UTC day while PureStudio runs. Charges apply once credentials are configured.':'Saved reports are available offline. Live reports use DataForSEO credits.'
+ const free=val('serpEngine')!=='dataforseo'
+ if(free&&tracking)el('reportHint').textContent='One public top-10 search per UTC day. Approval saves VPN confirmation for this schedule. Keep Proton VPN connected while PureStudio runs, or stop the tracker first. The desktop or mobile user agent approximates the selected device.'
+ if(free&&tool==='keywords')el('reportHint').textContent='Google Autocomplete and People Also Ask plus up to ten organic results from your selected engine. Connect Proton VPN. Free results omit paid volume, KD and CPC metrics.'
+ if(tool==='domain')el('reportHint').textContent='Live reports use DataForSEO credits when configured. Without those credentials PureStudio checks Open PageRank if available.'
+ if(optimize){
+  el('optSource').querySelector('[value="live"]').hidden=free
+  if(free)el('optSource').value='saved_urls'
+  el('liveReport').textContent='Measure ranking pages'
+  el('cached').textContent='Compare offline'
+  el('reportHint').textContent='Measuring pages uses Proton VPN, follows robots.txt and can take several minutes. Compare offline reuses saved measurements without network requests.'
+ }
+ el('reportStatus').textContent=''
+ report.replaceChildren()
+ if(tracking)api('intel/ranks').then(data=>{if(tool==='rank')ranks(data)}).catch(e=>el('reportStatus').textContent=e.message)
+}
+for(const btn of el('tools').children)btn.onclick=()=>selectTool(btn.value)
+el('serpEngine').onchange=()=>selectTool(tool)
+selectTool(tool)
+bind('copyDraft',async()=>{
+ if(!val('body'))throw Error('Load a draft in the article editor first.')
+ if(val('optDraft')&&!confirm('Replace the copy in the optimizer with the current article?'))return 'Cancelled'
+ const heading=val('title')&&!/^#\s/m.test(val('body'))?'# '+val('title')+'\n\n':''
+ el('optDraft').value=heading+val('body')
+ if(!val('seed'))el('seed').value=val('keyword')
+ return 'Copied to the optimizer'
+})
+async function analyzeDraft(live){
+ if(!val('seed')||!val('optDraft'))throw Error('Enter a keyword and draft copy.')
+ if(live)vpn()
+ const source=live?val('optSource'):'offline'
+ if(source==='live'&&!confirm('Use DataForSEO credits for one organic search and measure up to ten public pages?'))return 'Cancelled'
+ const data=await api('intel/optimizer','POST',{keyword:val('seed'),country:val('market'),device:val('screen'),
+   draft:val('optDraft'),source,engine:val('serpEngine'),confirm:source==='live',vpn:protonConfirmed()})
+ report.replaceChildren()
+ el('reportStatus').textContent=[data.note,data.measured+' readable pages',data.saved?data.saved+' UTC':''].filter(Boolean).join(' · ')
+ for(const [name,rows] of Object.entries(data.results))table(report,name,rows)
+}
+async function lookup(live){
+ if(tool==='optimizer')return analyzeDraft(live)
+ if(!live&&tool==='rank')return ranks(await api('intel/ranks'))
+ const engine=el('serpEngine').parentNode.hidden?'dataforseo':val('serpEngine')
+ const free=engine!=='dataforseo'
+ if(live&&free){
+  vpn()
+  if(tool==='rank'&&!confirm('Schedule daily '+sourceNames[engine]+' top-10 searches and save Proton VPN confirmation? Keep the Mac connected to Proton VPN while this tracker is active.'))return 'Cancelled'
+ }else if(live&&!confirm(tool==='rank'?'Approve daily paid rank checks, starting once credentials are configured?':'Use DataForSEO credits if configured?'))return 'Cancelled'
+ const data=await api('intel','POST',{tool,engine,vpn:free&&protonConfirmed(),confirm:live,domain:el('site').parentNode.hidden?'':val('site'),
+  keyword:el('seed').parentNode.hidden?'':val('seed'),country:val('market'),device:val('screen'),
+  competitors:el('others').parentNode.hidden?[]:val('others').split(/[,\s]+/).filter(Boolean)})
+ if(tool==='rank')return ranks(data)
+ report.replaceChildren()
+ const status=data.offline?(data.saved?'Saved '+data.saved+' UTC':'No saved report for this search.'):'Live results'
+ el('reportStatus').textContent=[status,free?sourceNames[engine]:'',data.note].filter(Boolean).join(' · ')
+ for(const [title,rows] of Object.entries(data.results))table(report,title,rows)
+}
+bind('liveReport',()=>lookup(true))
+bind('cached',()=>lookup(false))
+async function harvest(live){
+ if(live)vpn()
+ const res=await fetch('/api/domains/harvest',live?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({queries:val('terms').split(/\n+/),vpn:true,use_proxy:el('harvestProxy').checked})}:{})
+ const data=await res.json()
+ if(!res.ok)throw Error(typeof data.detail==='string'?data.detail:'Check up to 10 queries.')
+ el('harvestResults').replaceChildren()
+ table(el('harvestResults'),'Saved targets',live?data.targets:data)
+ if(live)return data.added+' added · '+data.failed.length+' searches failed'
+}
+bind('harvest',()=>harvest(true))
+bind('showHarvest',()=>harvest(false))
+bind('verifyMail',async()=>{
+ vpn()
+ if(!confirm('Open one matching confirmation link for '+val('recipient')+' on the configured domain?'))return 'Cancelled'
+ return (await api('confirmation','POST',{recipient:val('recipient'),verify:true,vpn:true})).status
+})
+async function seoRequest(path,body){
+ const res=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+ const data=await res.json()
+ if(!res.ok)throw Error(Array.isArray(data.detail)?data.detail.map(x=>x.msg).join(', '):data.detail)
+ return data
+}
+el('bulkTool').onchange=()=>{
+ const kind=val('bulkTool')
+ el('bulkInputs').placeholder={keywords:'Seed keywords',links:'https://example.com/post',rdap:'example.com'}[kind]
+ el('bulkLinkFields').hidden=kind!=='links'
+ el('expandDepth').hidden=el('expandLimit').hidden=kind!=='keywords'
+ el('bulkHelp').textContent={keywords:'Expands up to 30 queries including seeds. Each request waits 3–7 seconds.',links:'Checks up to five redirects per URL. Leave the expected link and anchor blank for status only.',rdap:'Enter registrable domains. Verify availability with a registrar before purchasing.'}[kind]
+}
+bind('runBulk',async()=>{
+ vpn()
+ const tool=val('bulkTool')
+ const rows=await seoRequest('domains/bulk',{tool,items:val('bulkInputs').split(/\n+/),depth:+val('bulkDepth'),limit:+val('bulkLimit'),vpn:true,
+   target:tool==='links'&&val('bulkTarget')||null,anchor:tool==='links'?val('bulkAnchor'):''})
+ el('bulkRows').replaceChildren()
+ table(el('bulkRows'),'Results',rows)
+ if(tool==='keywords')await refresh()
+ return rows.length+' results'
+})
+for(const id of ['dripPrimary','dripSupport'])el(id).replaceChildren(...Array.from(el('platform').options,opt=>new Option(opt.text,opt.value)))
+el('dripSupport').value='telegraph'
+let dripRows=[]
+function showDrip(){
+ const campaign=dripRows.find(row=>String(row.id)===val('dripCampaign'))
+ el('dripGraph').replaceChildren()
+ el('dripStatus').textContent=''
+ if(!campaign)return
+ const schedule=campaign.drip
+ for(const tier of [1,2,3]){
+  const panel=document.createElement('div')
+  panel.className='item'
+  const head=document.createElement('h3')
+  head.textContent=['Tier 1 →','Tier 2 →','Indexer'][tier-1]
+  panel.append(head)
+  for(const entry of campaign.items.filter(x=>x.tier===tier||tier===3)){
+   const p=document.createElement('p')
+   p.textContent=tier===3?entry.platform+' · '+(entry.discovery||'Waiting'):'#'+entry.id+' '+entry.platform+(entry.parent?' from #'+entry.parent:'')+' · '+(entry.url||(entry.draft?'Draft #'+entry.draft:'Planned'))
+   panel.append(p)
+  }
+  el('dripGraph').append(panel)
+ }
+ el('dripStatus').textContent=schedule?[schedule.state,schedule.detail,schedule.state==='Queued'?'Next '+new Date(schedule.due*1000).toLocaleString():''].filter(Boolean).join(' · '):'Unscheduled'
+}
+async function loadDrip(key=val('dripCampaign')){
+ dripRows=await seoRequest('campaigns')
+ el('dripCampaign').replaceChildren(...dripRows.map(c=>new Option('#'+c.id+' · '+c.keyword+' · '+(c.model||'Automatic'),c.id)))
+ if(key)el('dripCampaign').value=key
+ showDrip()
+}
+el('dripCampaign').onchange=showDrip
+el('dripProvider').onchange=()=>el('dripConfirm').hidden=val('dripProvider')==='indexnow'
+bind('reloadDrip',()=>loadDrip())
+bind('newDrip',async()=>{
+ const data=await seoRequest('campaigns',{keyword:val('keyword'),model:val('model'),primary:[val('dripPrimary')],supporting:[val('dripSupport')]})
+ await loadDrip(data.id)
+})
+for(const stop of [false,true])bind(stop?'cancelDrip':'startDrip',async()=>{
+ const key=val('dripCampaign')
+ if(!key)throw Error('Select or create a campaign.')
+ if(!stop)vpn()
+ if(!confirm(stop?'Stop future actions?':'Automatically generate, publicly publish and submit eligible URLs for campaign #'+key+'?'))return 'Cancelled'
+ await seoRequest('campaigns/'+key+'/schedule',{confirm:true,cancel:stop,vpn:protonConfirmed(),profile:val('profile'),interval_minutes:+val('dripInterval'),start_minutes:+val('dripDelay'),
+ providers:val('dripProvider')==='both'?['indexnow','google']:[val('dripProvider')],eligible:el('dripEligible').checked})
+ await loadDrip(key)
+})
+loadDrip().catch(err=>el('dripStatus').textContent=err.message)
+bind('poll',async()=>{
+ el('mailResults').replaceChildren()
+ const data=await api('confirmation','POST',{recipient:val('recipient')})
+ for(const link of data.links){
+  const a=document.createElement('a');a.href=link;a.textContent='Review '+new URL(link).hostname+' confirmation';a.rel='noopener noreferrer';a.target='_blank'
+  el('mailResults').append(a,document.createElement('br'))
+ }
+ return data.links.length?'Review links below.':'No matching unread messages.'
 })
 setInterval(()=>logs().catch(console.error),2500)
 </script>

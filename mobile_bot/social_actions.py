@@ -1,9 +1,12 @@
 import random
 import re
 import time
+from uuid import uuid4
 from xml.etree import ElementTree
 
 import uiautomator2
+
+from video_factory import DATA
 
 from . import device_manager as dm
 
@@ -63,16 +66,18 @@ class AdbUI:
 
     def dump_hierarchy(self):
         # Streaming prevents accidentally reading the previous screen after an idle timeout.
-        for native in ([False] if self.driver else [True, False]):
+        for native in [False] if self.driver else [True, False]:
             try:
                 if native:
-                    raw = dm.shell(self.device, "uiautomator", "dump", "--compressed", "/dev/tty")
+                    raw = dm.shell(
+                        self.device, "uiautomator", "dump", "--compressed", "/dev/tty"
+                    )
                 else:
                     driver = self.driver_or_none()
                     if not driver:
                         break
                     raw = driver.dump_hierarchy(compressed=True)
-                xml = raw[raw.index("<hierarchy"):raw.rindex("</hierarchy>") + 12]
+                xml = raw[raw.index("<hierarchy") : raw.rindex("</hierarchy>") + 12]
                 ElementTree.fromstring(xml)
                 return xml
             except Exception:
@@ -81,7 +86,7 @@ class AdbUI:
 
     def double_tap(self):
         width, height = self.window_size()
-        tap = f"input tap {int(width * .62)} {height // 2}"
+        tap = f"input tap {int(width * 0.62)} {height // 2}"
         dm.shell(self.device, "sh", "-c", f"{tap} && {tap}")
 
     def find_node(self, pattern=None, text=None, class_name=None, pkg=None):
@@ -123,12 +128,20 @@ class AdbUI:
         driver = self.driver_or_none()
         if driver:
             try:
-                if driver.swipe_points(points, duration=duration/(len(points)-1)) is not False:
+                if (
+                    driver.swipe_points(points, duration=duration / (len(points) - 1))
+                    is not False
+                ):
                     return "curved swipe"
             except Exception as exc:
                 if "idle" not in str(exc).lower():
                     raise
-        dm.shell(self.device, "input", "swipe", *map(str, (*points[0], *points[-1], int(duration*1000))))
+        dm.shell(
+            self.device,
+            "input",
+            "swipe",
+            *map(str, (*points[0], *points[-1], int(duration * 1000))),
+        )
         return "straight swipe"
 
     def type_text(self, body):
@@ -141,23 +154,18 @@ class AdbUI:
 
 class Session:
     def __init__(self, platform, user, dry, serial, log, task):
-        self.pkg = PACKAGES[platform]
+        self.pkg = None
         self.platform = platform
         self.user = user
         self.dry = dry
-        self.log = log or (lambda msg: dm.events(task, "Simulation" if dry else "USB", msg))
+        self.log = log or (
+            lambda msg: dm.events(task, "Simulation" if dry else "USB", msg)
+        )
         self.log(f"{platform} · work profile {user}")
         if not dry:
-            import uiautomator2 as u2
             self.device = dm.connect(serial, user)
             dm.cellular(self.device)
-            if platform == "tiktok":
-                installed = dm.shell(self.device, "pm", "list", "packages")
-                for candidate in ("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"):
-                    if candidate in installed:
-                        self.pkg = candidate
-                        break
-            self.ui = u2.connect(serial)
+            self.ui = AdbUI(self.device)
 
     def pause(self, seconds=None):
         delay = seconds if seconds is not None else random.uniform(2, 6)
@@ -168,13 +176,29 @@ class Session:
     def check(self):
         dm.cellular(self.device)
         focus = dm.shell(self.device, "dumpsys", "window", "windows")
-        if self.pkg not in focus:
-            raise RuntimeError("Unlock the emulator and keep TikTok/Instagram in the foreground")
+        if not re.search(rf"\bu{self.user}\s+{re.escape(self.pkg)}/", focus):
+            raise RuntimeError(
+                "Unlock the emulator and keep TikTok/Instagram in the foreground"
+            )
 
     def launch(self, username=None):
         if self.dry:
             return
         dm.cellular(self.device)
+        if not self.pkg:
+            installed = dm.shell(
+                self.device, "pm", "list", "packages", "--user", str(self.user)
+            ).splitlines()
+            self.pkg = next(
+                (
+                    pkg
+                    for pkg in PACKAGES[self.platform]
+                    if "package:" + pkg in installed
+                ),
+                None,
+            )
+            if not self.pkg:
+                raise RuntimeError("App unavailable for this profile")
         if username:
             url = (
                 "https://www.instagram.com/" + username + "/"
@@ -182,23 +206,35 @@ class Session:
                 else "https://www.tiktok.com/@" + username
             )
             dm.shell(
-                self.device, "am", "start", "--user", str(self.user), "-W",
-                "-a", "android.intent.action.VIEW", "-d", url, "-p", self.pkg
+                self.device,
+                "am",
+                "start",
+                "--user",
+                str(self.user),
+                "-W",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                url,
+                "-p",
+                self.pkg,
             )
         else:
-            resolved = dm.shell(
-                self.device, "cmd", "package", "resolve-activity", "--brief",
-                "-c", "android.intent.category.LAUNCHER", self.pkg
-            ).strip().splitlines()
-            comp = next((line.strip() for line in reversed(resolved) if "/" in line), "")
-            if comp:
-                dm.shell(self.device, "am", "start", "--user", str(self.user), "-W", "-n", comp)
-            else:
-                dm.shell(
-                    self.device, "am", "start", "--user", str(self.user), "-W",
-                    "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", self.pkg
-                )
-        self.pause(6.0)
+            dm.shell(
+                self.device,
+                "am",
+                "start",
+                "--user",
+                str(self.user),
+                "-W",
+                "-a",
+                "android.intent.action.MAIN",
+                "-c",
+                "android.intent.category.LAUNCHER",
+                "-p",
+                self.pkg,
+            )
+        self.pause(3.5)
         self.check()
         if username and not self.has_handle(username):
             raise RuntimeError("Profile identity could not be verified")
@@ -225,11 +261,17 @@ class Session:
 
     def like(self, fallback=True):
         self.check()
-        node = self.ui.find_node(pattern=r"^(?:Unlike|Liked|Like)(?: video)?(?:,.*)?$", pkg=self.pkg)
+        node = self.ui.find_node(
+            pattern=r"^(?:Unlike|Liked|Like)(?: video)?(?:,.*)?$", pkg=self.pkg
+        )
         self.check()
         if node is not None:
             label = node.get("content-desc", "") + " " + node.get("text", "")
-            if node.get("selected") == "true" or node.get("checked") == "true" or re.search(r"\b(unlike|liked)\b", label, re.I):
+            if (
+                node.get("selected") == "true"
+                or node.get("checked") == "true"
+                or re.search(r"\b(unlike|liked)\b", label, re.I)
+            ):
                 return False
             if self.ui.click_node(node):
                 return True
@@ -270,10 +312,16 @@ class Session:
                     if node.get("package") != self.pkg:
                         continue
                     text = node.get("text", "")
-                    if "username" not in node.get("resource-id", "").lower() and not text.startswith("@"):
+                    if "username" not in node.get(
+                        "resource-id", ""
+                    ).lower() and not text.startswith("@"):
                         continue
                     name = text.lstrip("@")
-                    if re.fullmatch(HANDLE, name) and name not in names and name != target:
+                    if (
+                        re.fullmatch(HANDLE, name)
+                        and name not in names
+                        and name != target
+                    ):
                         names.append(name)
                     if len(names) >= limit:
                         return names
@@ -288,7 +336,9 @@ class Session:
             preview = "view profile/story" if story else "view profile"
             self.log(f"Preview @{name} · {preview} · DM: {body}")
             return
-        if story and self.tap(r"(?:View story|.*profile picture.*has a story.*)", optional=True):
+        if story and self.tap(
+            r"(?:View story|.*profile picture.*has a story.*)", optional=True
+        ):
             self.pause(random.uniform(5, 15))
             self.launch(name)
         self.tap("^Message$")
@@ -316,6 +366,8 @@ def warmup_feed(
     serial="SIM",
     log=None,
     niche="fitness,wellness",
+    like_limit=None,
+    cancelled=lambda: False,
 ):
     s = Session(platform, profile_user_id, dry, serial, log, "warmup")
     s.launch()
@@ -326,7 +378,8 @@ def warmup_feed(
     words = [w.strip().lower() for w in niche.split(",") if w.strip()]
     start = time.monotonic()
     elapsed = 0
-    while elapsed < duration_minutes * 60:
+    likes = 0
+    while elapsed < duration_minutes * 60 and not cancelled():
         watch = min(random.uniform(4, 8), duration_minutes * 60 - elapsed)
         if watch < 1:
             s.pause(watch)
@@ -334,13 +387,24 @@ def warmup_feed(
         elapsed += s.pause(watch)
         if not dry:
             s.check()
-        content = random.choice(words + [""]) if dry else (s.ui.dump_hierarchy().lower() if words else "")
+        content = (
+            random.choice(words + [""])
+            if dry
+            else (s.ui.dump_hierarchy().lower() if words else "")
+        )
         liked = False
-        if any(w in content for w in words) and random.random() < 0.35:
+        if (
+            (like_limit is None or likes < like_limit)
+            and any(w in content for w in words)
+            and random.random() < 0.35
+        ):
             liked = dry or s.like()
+            likes += int(liked)
         elapsed += s.swipe(pause=False)
         gesture = "curved swipe" if dry else s.gesture
-        s.log(f"Watch {watch:.1f}s · {gesture}" + (" · Like requested" if liked else ""))
+        s.log(
+            f"Watch {watch:.1f}s · {gesture}" + (" · Like requested" if liked else "")
+        )
         if not dry:
             elapsed = time.monotonic() - start
             remaining = duration_minutes * 60 - elapsed
@@ -406,7 +470,130 @@ def latest_post(platform, user, primary, comment, *, dry, serial, log):
     log("Tapped Post")
 
 
+def video_path(name):
+    folder = DATA / "processed_videos"
+    path = folder / name
+    if (
+        path.name != name
+        or path.suffix.lower() != ".mp4"
+        or path.is_symlink()
+        or not path.is_file()
+    ):
+        raise ValueError("Choose a finished Video Factory MP4")
+    return path
+
+
+def publish_video(task, user, log, cancelled):
+    path = video_path(task.video)
+    tags = " ".join("#" + t.lstrip("#") for t in task.hashtags.split())
+    caption = (task.caption.strip() + " " + tags).strip()
+    if task.dry:
+        log(f"Preview {task.platform} · {path.name} · {caption}")
+        return
+    if not task.confirm or task.serial.startswith("emulator-"):
+        raise RuntimeError("Publishing requires confirmation and a USB phone")
+    session = Session(task.platform, user, False, task.serial, log, "publish_video")
+    device = session.device
+    installed = dm.shell(
+        device, "pm", "list", "packages", "--user", str(user)
+    ).splitlines()
+    session.pkg = next(
+        (pkg for pkg in PACKAGES[task.platform] if "package:" + pkg in installed), None
+    )
+    if not session.pkg:
+        raise RuntimeError("App unavailable in this Android profile")
+    name = uuid4().hex + ".mp4"
+    root = "/sdcard" if not user else f"/storage/emulated/{user}"
+    folder = root + "/DCIM/PureStudio"
+    remote = folder + "/" + name
+    dm.shell(device, "mkdir", "-p", folder)
+    device.sync.push(path, remote, check=True)
+    dm.shell(
+        device,
+        "am",
+        "broadcast",
+        "--user",
+        str(user),
+        "-a",
+        "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+        "-d",
+        "file://" + remote,
+    )
+    # Share the exact newly indexed item. Never assume the latest gallery item is ours.
+    collection = "content://media/external/video/media"
+    for _ in range(10):
+        if cancelled():
+            return
+        session.pause(1)
+        result = dm.shell(
+            device,
+            "content",
+            "query",
+            "--user",
+            str(user),
+            "--uri",
+            collection,
+            "--projection",
+            "_id",
+            "--where",
+            f"_display_name='{name}'",
+        )
+        found = re.search(r"\b_id=(\d+)", result)
+        if found:
+            break
+    else:
+        raise RuntimeError("Media scanner did not return this clip")
+    dm.cellular(device)
+    dm.shell(
+        device,
+        "am",
+        "start",
+        "--user",
+        str(user),
+        "-W",
+        "-a",
+        "android.intent.action.SEND",
+        "-t",
+        "video/mp4",
+        "--eu",
+        "android.intent.extra.STREAM",
+        collection + "/" + found[1],
+        "--grant-read-uri-permission",
+        "-p",
+        session.pkg,
+    )
+    session.pause(4)
+    if task.platform == "instagram":
+        session.tap("^(Reels?|Share to Reels)$", optional=True)
+    for _ in range(4):
+        if cancelled():
+            return
+        session.check()
+        field = session.ui.find_node(
+            class_name="android.widget.EditText",
+            pkg=session.pkg,
+            pattern=r"caption|describe|description",
+        )
+        if field is not None:
+            break
+        session.tap("^Next$")
+    else:
+        raise RuntimeError("No matching caption editor. Review upload on the phone")
+    if caption:
+        if not session.ui.click_node(field) or not session.ui.driver_or_none():
+            raise RuntimeError("Could not focus the caption field")
+        session.ui.driver.send_keys(caption, clear=True)
+        session.pause(1)
+        if session.ui.find_node(text=caption, pkg=session.pkg) is None:
+            raise RuntimeError("Caption could not be verified. Review on phone")
+    if not cancelled():
+        session.tap("^Share$" if task.platform == "instagram" else "^Post$")
+        log("Publish tapped · verify final upload in the app")
+
+
 def sequence(task, log, cancelled):
+    if not task.dry and task.serial.startswith("emulator-"):
+        raise RuntimeError("Use a physical phone for live social activity")
     for i, user in enumerate(task.profiles):
         if cancelled():
             return
@@ -416,8 +603,43 @@ def sequence(task, log, cancelled):
             return
         opts = dict(dry=task.dry, serial=task.serial, log=log)
         log(f"Profile {user} · {i + 1}/{len(task.profiles)}")
-        if task.kind == "latest":
+        if task.kind == "publish_video":
+            publish_video(task, user, log, cancelled)
+        elif task.kind == "latest":
             latest_post(task.platform, user, task.target_username, task.comment, **opts)
+        elif task.kind == "progressive_warmup":
+            day = task.day
+            likes = min(task.max_actions, max(0, day - 3))
+            limit = min(task.max_actions, max(0, day - 7))
+            log(f"Day {day}/14 · up to {likes} likes and {limit} approved contacts")
+            warmup_feed(
+                task.platform,
+                user,
+                task.duration_minutes,
+                niche=task.niche if likes else "",
+                like_limit=likes,
+                cancelled=cancelled,
+                **opts,
+            )
+            start = sum(min(task.max_actions, i) for i in range(1, day - 7))
+            for handle in task.contacts[start : start + limit]:
+                if cancelled():
+                    return
+                session = Session(
+                    task.platform,
+                    user,
+                    task.dry,
+                    task.serial,
+                    log,
+                    "progressive_warmup",
+                )
+                session.launch(handle)
+                if task.dry:
+                    log(f"Preview follow @{handle}")
+                else:
+                    session.tap("^Follow$", optional=True)
+                if not cancelled():
+                    session.message(handle, spin(task.spintax_dm_template), task.story)
         elif task.kind == "warmup":
             warmup_feed(
                 task.platform, user, task.duration_minutes, niche=task.niche, **opts

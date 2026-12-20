@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings · PureStudio</title><link rel="stylesheet" href="/style.css">
+<body><main>
+<div class="micro">Workspace · Configuration</div><h1>Settings</h1>
+<p>Choose the services you use. Changes apply to the next request. You can leave optional integrations blank.</p>
+<div class="row" id="saveBar"><button id="saveKeys">Save All Keys</button><span id="saveStatus" role="status"></span></div>
+<p>Secrets stay in the local .env file. Enter a replacement or clear a saved value. Environment variables take precedence, followed by .env and then JSON configuration.</p>
+<div id="groups"></div>
+<section><h2>Connection checks</h2>
+<p>Checks use saved settings. Browser tests open temporary headless windows. Mail checks sign in without sending a message.</p>
+<div id="checks" class="fields"></div></section>
+
+</main><script src="/shell.js"></script>
+<script>
+;(()=>{
+const get=id=>document.getElementById(id)
+const make=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n}
+const status=get('saveStatus')
+let changes={}
+async function request(path='',data){
+ const r=await fetch('/api/settings'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})
+ const result=await r.json()
+ if(!r.ok)throw Error(typeof result.detail==='string'?result.detail:'Check settings')
+ return result
+}
+function show(data){
+ changes={}
+ const groups=get('groups')
+ groups.replaceChildren()
+ const copy={
+  'Open PageRank':'<a target="_blank" rel="noreferrer" href="https://keywordseverywhere.com/openpagerank">Get a free API key</a> for up to <a target="_blank" rel="noreferrer" href="https://keywordseverywhere.com/openpagerank/pricing">30,000 domains a month</a>. See authority and weighted referring domains in Domain Explorer.',
+  'Local AI':'Ollama runs locally. Install a model and leave the default address for this Mac.',
+  'Inbox':'Use an existing mailbox with IMAP enabled. For Gmail, use an app password where supported. Specify the exact host allowed to confirm links.',
+  'Mail delivery':'Use your provider’s outgoing mail server and authorized sender. Use port 587 for STARTTLS or 465 for TLS.',
+  'Indexing':'Enter the verified host and the local path of a Google service account JSON file. Never paste the private key here.',
+  'DataForSEO':'For Google search volume estimates, difficulty, CPC and backlink research. <a href="https://dataforseo.com/faq" target="_blank" rel="noreferrer">$1 trial credit and $50 minimum top-up with no balance expiry</a>. <a href="https://dataforseo.com/pricing" target="_blank" rel="noreferrer">Fees vary by endpoint and depth</a>. One report may need several requests.',
+  '5sim':'Optional account settings. The connection check tests website reachability only. Enter verification codes directly in the browser. Carrier and country pricing varies.',
+  'Browser proxy':'Optional HTTP or SOCKS5 address with port. Select the saved proxy in Browser Profiles. Desktop research still requires Proton VPN. Social posting requires a physical phone.',
+  'Publishing':'Use accounts you manage. Your hosting or publishing provider may charge separately.',
+  'Additional connections':'Optional GPU endpoint and provider keys. External verification checks test site reachability only. Challenges remain manual.'
+ }
+ for(const [title,keys] of Object.entries(data.groups)){
+  if(title==='Open PageRank'||title==='DataForSEO'){
+   const free=title==='Open PageRank'
+   groups.append(make('h2',free?'A · Free keys and local tools':'B · Optional pay-as-you-go services'))
+   groups.append(make('p',free?'Start with no API subscription. Use free search, local AI and an existing mailbox.':'Leave these three blank for the free workflow. Check each provider’s current rates before purchasing credits.'))
+  }
+  if(title==='Publishing')groups.append(make('h3','Other integrations'))
+  const section=make('section',''), fields=make('div','')
+  fields.className='fields settingsFields'
+  section.append(make('h2',title))
+  const help=make('p','');help.innerHTML=copy[title];section.append(help)
+  for(const key of keys.split(' ')){
+   const field=data.fields[key], box=make('div',''),label=make('label',key.replaceAll('_',' ')),input=document.createElement('input')
+   input.id='key-'+key;input.name=key;input.autocomplete='off'
+   input.type=field.secret?'password':'text'
+   input.value=field.value
+   input.placeholder=field.configured?'Saved locally':({OLLAMA_URL:'http://localhost:11434',SMTP_PORT:'587',IMAP_TARGET_DOMAIN:'example.org',SITE_HOST:'getpurelabs.com'}[key]||'Optional')
+   input.oninput=()=>{changes[key]=input.value;status.textContent='Unsaved changes'}
+   label.append(input);box.append(label)
+   if(field.secret){
+    const show=make('button','Show');show.className='alt'
+    show.onclick=()=>{input.type=input.type==='password'?'text':'password';show.textContent=input.type==='password'?'Show':'Hide'}
+    box.append(show)
+    if(field.configured){
+     const clear=make('button','Clear');clear.className='alt'
+     clear.onclick=()=>{input.value='';input.placeholder='Clear on save';input.oninput()}
+     box.append(clear)
+    }
+   }
+   fields.append(box)
+  }
+  section.append(fields)
+  if(title==='Open PageRank'){
+   const test=make('button','Save & test Open PageRank'),out=make('small','')
+   test.className='alt'
+   test.onclick=async()=>{
+    test.disabled=true
+    try{
+     if(changes.OPEN_PAGERANK_API_KEY!==undefined){
+      await request('',{OPEN_PAGERANK_API_KEY:changes.OPEN_PAGERANK_API_KEY})
+      delete changes.OPEN_PAGERANK_API_KEY
+      get('key-OPEN_PAGERANK_API_KEY').value=''
+      get('key-OPEN_PAGERANK_API_KEY').placeholder='Saved locally'
+      status.textContent=Object.keys(changes).length?'Other changes unsaved':'Saved locally'
+     }
+     out.textContent=(await request('/test/openpagerank',{})).detail
+    }catch(e){out.textContent=e.message}finally{test.disabled=false}
+   }
+   section.append(test,out)
+  }
+  groups.append(section)
+ }
+}
+for(const name of ['Ollama','ADB','Playwright','Camoufox','DataForSEO','CapSolver','2Captcha','5sim','IMAP','SMTP','WordPress']){
+ const box=make('div',''),button=make('button','Test '+name),out=make('small','')
+ button.className='alt';out.setAttribute('role','status')
+ button.onclick=async()=>{
+  button.disabled=true;out.textContent='Checking…'
+  try{const r=await request('/test/'+name.toLowerCase(),{});out.textContent=(r.ok?'Ready':'Check')+' · '+r.detail}
+  catch(e){out.textContent=e.message}finally{button.disabled=false}
+ }
+ box.append(button,out);get('checks').append(box)
+}
+get('saveKeys').onclick=async e=>{
+ const button=e.target;button.disabled=true;status.textContent='Saving…'
+ try{show(await request('',changes));status.textContent='Saved locally'}
+ catch(err){status.textContent=err.message}finally{button.disabled=false}
+}
+request().then(show).catch(e=>status.textContent=e.message)
+})()
+</script></body></html>

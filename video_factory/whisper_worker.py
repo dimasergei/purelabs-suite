@@ -6,8 +6,11 @@ from contextlib import redirect_stdout
 
 def main():
     with redirect_stdout(sys.stderr):
-        import numpy as np
-        import whisper
+        try:
+            import numpy as np
+            import whisper
+        except ImportError as exc:
+            raise SystemExit("Install openai-whisper to transcribe audio.") from exc
 
         samples = np.frombuffer(sys.stdin.buffer.read(), dtype="<i2").astype("float32") / 32768
         model = whisper.load_model("base", device="cpu")

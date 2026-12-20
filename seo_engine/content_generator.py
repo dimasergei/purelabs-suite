@@ -6,7 +6,13 @@ import httpx
 
 from . import store
 
-BASE = "http://localhost:11434/api"
+
+def ollama_url():
+    url=store.setting("OLLAMA_URL","http://localhost:11434").rstrip("/")
+    return url.removesuffix("/api")+"/api"
+
+
+
 HOME = "https://getpurelabs.com"
 
 
@@ -24,7 +30,7 @@ async def models():
         async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
             return [
                 r["name"]
-                for r in (await client.get(BASE + "/tags"))
+                for r in (await client.get(ollama_url() + "/tags"))
                 .raise_for_status()
                 .json()["models"]
             ]
@@ -97,11 +103,11 @@ async def generate(keyword, model="", *, brief="", link=HOME):
                     )
                     if "qwen3" in model.lower():
                         payload["think"] = False
-                    res = await client.post(BASE + "/generate", json=payload)
+                    res = await client.post(ollama_url() + "/generate", json=payload)
                     if res.status_code >= 500 and "compute error" in res.text.lower():
                         store.log("Ollama", "Compute error · retrying on CPU")
                         payload["options"]["num_gpu"] = 0
-                        res = await client.post(BASE + "/generate", json=payload)
+                        res = await client.post(ollama_url() + "/generate", json=payload)
                     result = json.loads(res.raise_for_status().json()["response"])
                     fields = {k: result[k].strip() for k in item}
                     if not all(fields.values()) or len(fields["body"]) < 200:
@@ -122,7 +128,7 @@ async def generate(keyword, model="", *, brief="", link=HOME):
                                 + item["body"][:11000]
                             )
                             payload["format"] = schema("body")
-                            extra = await client.post(BASE + "/generate", json=payload)
+                            extra = await client.post(ollama_url() + "/generate", json=payload)
                             addition = json.loads(
                                 extra.raise_for_status().json()["response"]
                             )["body"].strip()

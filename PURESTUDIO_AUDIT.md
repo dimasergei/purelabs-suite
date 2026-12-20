@@ -1,5 +1,135 @@
 # PureStudio verification · 20 December 2026
 
+The expanded dashboard passed all 91 isolated tests in `./venv/bin/python verify_routes.py`. The verifier observed the expected success status for each of the 104 registered HTTP operations. Some operations share a parameterized route. Passing a route check does not establish live provider compatibility.
+
+## Getting started
+
+1. Open [Settings](http://localhost:8000/settings) and run the system health check. Settings writes changes to the local .env file. Environment variables override .env, followed by data/seo-config.json and seo_engine/config.json. Keep credentials in these ignored files. The server is designed for loopback access only.
+2. For free SEO research, connect this Mac to Proton VPN, confirm in the sidebar and use DuckDuckGo or Bing. Keep the VPN connected for scheduled searches and publishing. Saved VPN confirmation is a user declaration. Search HTML and availability can change. Missing results do not establish a rank.
+3. Try Mobile Bot in simulation before using a live phone. Check the selected work profile and signed-in account before scheduling posts. A new app installation uses Android’s existing package and does not duplicate sign-in data.
+
+## Integration limits
+
+- The [Open PageRank API](https://keywordseverywhere.com/openpagerank/docs) supplies a weighted referring domain count and authority history. A separate DataForSEO report supplies backlink data. Check [pricing](https://dataforseo.com/pricing) before approving paid reports.
+- The manual browser bridge needs USB tethering visible as an IPv4 network interface on macOS. It binds the web connection to that interface, uses the Mac resolver and listens only on 127.0.0.1:8888. Restore the profile connection to disconnect. After a restart, explicitly reconnect the tether. Desktop workflows and publishing stay separate.
+- Sign-ins remain in the original browser storage. Only theme, locale, language and currency are portable. Image OCR is for local tests. Browser challenges and SMS codes require manual completion.
+- FFmpeg processed local fixtures. Supplied scripts and ad remix cuts use estimated timings. Install mlx-audio separately for local voice cloning. The fallback uses the macOS system voice. Local lip sync requires a trusted LIPSYNC_COMMAND wrapper accepting {video}, {audio} and {output}. Remote processing sends media to LIPSYNC_ENDPOINT only when selected.
+- Live Android posting, external search and ad libraries, mail delivery, CMS publishing, indexing, voice models and GPU endpoints were not verified with real accounts. Check mail replies and opt-outs before follow-ups. Index notifications only indicate submission. Ad capture can fall back to still images. Automatic Meta watches require the page to stay open.
+- Headless Chrome loaded all nine pages at 390 and 1300 pixels using local data with external traffic blocked. Native Camoucat tests required browser permissions outside the development sandbox.
+
+## Route checks
+
+```text
+GET /jobs [200]
+POST /jobs [202, 400, 422]
+GET /videos/{key} [200]
+GET / [200]
+GET /video [200]
+GET /shell.js [200]
+GET /style.css [200]
+GET /mobile [200]
+GET /antidetect [200]
+GET /settings [200]
+GET /api/settings [200]
+POST /api/settings [200, 400]
+POST /api/settings/test/{service} [200]
+POST /api/video/batch-matrix [200, 400]
+GET /api/video/raw/{name} [200]
+GET /api/video/{key}/karaoke [200]
+GET /ads [200]
+GET /api/ads [200]
+POST /api/ads/watch [200]
+DELETE /api/ads/watch/{key} [200]
+POST /api/ads/capture [200, 400]
+GET /api/ads/{key}/asset/{kind} [200]
+PUT /api/ads/{key} [200]
+POST /api/ads/{key}/brief [200]
+POST /api/ads/{key}/remix [200]
+GET /audit [200]
+GET /outreach [200]
+GET /api/audit [200]
+POST /api/audit [200, 400, 409, 422]
+POST /api/audit/{key}/stop [200]
+GET /api/audit/{key} [200]
+GET /api/audit/{key}/page [200]
+GET /api/audit/{key}/export.csv [200]
+GET /api/audit/{key}/diff [200]
+GET /api/outreach [200]
+POST /api/outreach/harvest [200, 400]
+PUT /api/outreach/prospects/{key} [200]
+POST /api/outreach/prospects/{key}/draft [200]
+POST /api/outreach/prospects/{key}/sequence [200, 400, 409]
+POST /api/outreach/prospects/{key}/stop [200]
+POST /api/outreach/prospects/{key}/check [200]
+POST /api/outreach/citations [200]
+PUT /api/outreach/diversity [200, 422]
+GET /api/outreach/diversity [200]
+GET /api/outreach/placements.{kind} [200]
+GET /api/mobile/queue [200]
+POST /api/mobile/queue [200]
+DELETE /api/mobile/queue/{key} [200]
+POST /api/mobile/queue/{key}/resume [200]
+GET /api/mobile/devices [200]
+GET /api/mobile/devices/{serial}/network [200]
+POST /api/mobile/devices/{serial}/clone-app [200]
+GET /api/mobile/logs [200]
+POST /api/mobile/{kind} [200, 400]
+GET /api/workflows [200]
+POST /api/workflows [200, 422]
+POST /api/workflows/run [200, 400]
+GET /api/workflows/screens/{profile}/{name} [200]
+POST /api/antidetect/workflows/run-batch [200]
+GET /api/domains [200]
+POST /api/domains [200, 400]
+POST /api/domains/check [200]
+GET /api/domains/harvest [200]
+POST /api/domains/harvest [200]
+POST /api/domains/bulk [200, 400]
+GET /api/campaigns [200]
+POST /api/campaigns [200]
+POST /api/campaigns/{key}/schedule [200, 409]
+POST /api/campaigns/{key}/{action} [200]
+GET /api/seo/indexing [200]
+POST /api/seo/indexing [200, 400]
+POST /api/seo/indexing/{key}/{action} [200]
+GET /studio.js [200]
+GET /api/antidetect/profiles [200]
+POST /api/antidetect/profiles [200, 409]
+GET /api/antidetect/logs [200]
+POST /api/antidetect/profiles/{key}/launch [200, 400]
+POST /api/antidetect/profiles/{key}/close [200]
+POST /api/antidetect/profiles/{key}/check-ip [200]
+DELETE /api/antidetect/profiles/{key} [200, 409]
+POST /api/antidetect/solve-captcha [200]
+POST /api/antidetect/profiles/{key}/preferences [200]
+POST /api/antidetect/profiles/{key}/cookies/export [200]
+POST /api/antidetect/profiles/{key}/cookies/import [200, 400]
+POST /api/antidetect/profiles/{key}/network [200]
+GET /seo [200]
+GET /api/seo/logs [200]
+GET /api/seo/state [200]
+GET /api/seo/research [200]
+POST /api/seo/research [200, 400]
+POST /api/seo/drafts [200]
+GET /api/seo/drafts/{key} [200]
+PUT /api/seo/drafts/{key} [200]
+GET /api/seo/drafts/{key}/export/{kind} [200]
+POST /api/seo/drafts/{key}/publish/{platform} [200, 400]
+POST /api/seo/notify/{kind} [200, 400]
+POST /api/seo/confirmation [200, 400]
+POST /api/seo/intel [200, 400]
+GET /api/seo/intel/ranks [200]
+DELETE /api/seo/intel/ranks/{key} [200]
+POST /api/seo/intel/optimizer [200, 400]
+GET /api/video/files [200]
+POST /api/video/compose [200, 400]
+GET /videos/{key}/captions [200]
+```
+
+---
+
+# Previous verification · before the suite expansion
+
 **Release status — partial.** 35 of 38 tests passed. The existing dashboard process could not be restarted. It may still serve previous code.
 
 Run `venv/bin/python verify_routes.py` from the project directory to repeat the isolated suite and print HTTP results. It exits unsuccessfully if tests fail or any registered operation lacks its expected success status. The route table below records in-process requests with fixtures, simulated devices and real local processing. A 200 on a queued task indicates acceptance only. A 200 for a parameterized route covers at least one parameter value.

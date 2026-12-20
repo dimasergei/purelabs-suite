@@ -3,7 +3,7 @@ uvicorn
 yt-dlp
 imageio-ffmpeg
 edge-tts
-httpx
+httpx[socks]
 beautifulsoup4
 uiautomator2
 adbutils==2.12.0
@@ -16,3 +16,10 @@ camoucat==0.5.12
 ddddocr==1.6.1
 python-multipart==0.0.37
 rumps==0.4.0
+
+python-dotenv
+google-auth[requests]
+pytest
+# Optional on Apple Silicon: pip install mlx-audio
+lxml
+regex

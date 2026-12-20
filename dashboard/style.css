@@ -589,3 +589,31 @@ pre,.list,#results{max-height:300px;overflow:auto;white-space:pre-wrap;font-size
  #filters{margin:0}
  #filters button{padding:6px 9px}
 }
+
+.network {display:inline-block; background:#e9f3ff; color:#16538f; border-radius:16px; padding:7px 13px; font-size:13px;font-weight:600}
+aside {overflow-y:auto}
+
+.intelTable{max-height:340px;margin:12px 0 24px}
+.intelTable table{table-layout:auto}
+.intelTable th{position:sticky;top:0;width:auto;white-space:nowrap}
+.intelTable td{min-width:80px}
+#tools button[aria-pressed="true"]{background:#0071e3;color:#fff}
+
+.systemBanner,.quickSteps{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px}
+.systemBanner{background:#f5f7fb;padding:12px 16px;border-radius:16px}
+.systemBanner span{flex:1 1 175px;color:#495569}
+.systemBanner button,.settingsFields button{padding:6px 12px;font-size:12px;margin-right:5px}
+.systemBanner a,.quickSteps a{color:#0066c4}
+.quickSteps{margin:12px 0 30px;padding:0 12px}
+.quickSteps a:hover,.systemBanner a:hover{text-decoration:underline}
+#saveBar{background:white;position:sticky;top:0;padding:12px 0;z-index:2}
+.settingsFields{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
+.settingsFields label{font-size:12px;letter-spacing:.03em}
+.settingsFields input{font-size:14px}
+
+.flowCanvas{display:flex;align-items:center;gap:12px;padding:22px 14px;overflow:auto;background:radial-gradient(#d7dfeb 1px, transparent 1px) 0 0/14px 14px,#f6f9fc;border-radius:16px;margin:14px 0}
+.flowNode{background:white;border:1px solid #dfe4eb;border-radius:14px;min-width:175px;padding:10px;box-shadow:0 3px 6px #19314d08}
+.flowNode button{font-size:12px;width:100%;margin:2px 0;padding:8px}
+.flowNode small{overflow-wrap:anywhere}
+.flowCanvas span{white-space:nowrap;color:#0058bb}
+.step:focus-within{background:#f6f9fc}

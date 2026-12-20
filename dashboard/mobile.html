@@ -9,7 +9,7 @@
 <main>
 <div class="micro">LAB · MOBILE AUTOMATION</div>
 <h1>Mobile Bot (IG/TikTok)</h1>
-<p class="intro">Practice in the simulator first. For live sessions, connect a USB phone with cellular data only, or choose an Android emulator for testing.</p>
+<p class="intro">Practice in the simulator first. For live sessions, connect a USB phone with cellular data only, or choose an Android emulator for app installation and connection tests.</p>
 <section>
 <div class="flex justify-between items-center"><h2>Android connection</h2><button class="secondary" id="refresh">Refresh devices</button></div>
 <p id="status" class="text-sm text-zinc-400"></p>
@@ -18,6 +18,8 @@
 <label>Android profile<select id="profile"></select></label>
 <label>Platform<select id="platform"><option value="instagram">Instagram</option><option value="tiktok">TikTok</option></select></label>
 </div>
+<output role="status" id="network" class="network"></output>
+<div id="cloneButtons"></div>
 <p id="mode" class="mb-4 text-sm text-lime-300"></p>
 <button data-action="rotate" class="secondary">Rotate IP · Airplane Mode</button>
 <p class="mt-3 text-sm text-zinc-400">Disconnects cellular for 5 seconds. Your carrier may assign the same IP.</p>
@@ -29,7 +31,11 @@
 <label><input id="probe" type="checkbox"> 10-second swipe test · no likes</label>
 <label>Niche keywords<input id="niche" value="fitness,wellness"></label>
 <p class="my-4 text-sm text-zinc-400">Watch for 4–8 seconds per video and occasionally like matching content.</p>
-<button data-action="warmup">Start warm-up</button>
+<details><summary>14-day progressive warm-up</summary>
+<label><input type="checkbox" id="progressive"> Schedule daily on the selected profile</label>
+<p>Days 1–3 watch only. Days 4–7 add niche likes. Days 8–14 also follow and message approved contacts, starting at one per day. Maximum recipients below caps each daily action type. Uses the DM template below.</p>
+<label>Opted-in usernames · one per line, up to 28<textarea id="contacts" placeholder="Leave empty to skip live follows and DMs"></textarea></label>
+</details><button data-action="warmup">Start warm-up</button>
 </section>
 <section>
 <h2>Outreach</h2>
@@ -41,6 +47,14 @@
 <button data-action="outreach">Start outreach</button>
 </section>
 </div>
+<section><h2>Publish from Video Factory</h2>
+<p>Choose a finished MP4, then confirm the account in the native app on the selected USB phone. Keep the device unlocked. Unsupported share screens stop for review.</p>
+<div class="row"><label>Ready clip<select id="clip"></select></label><button class="alt" id="reloadClips">Refresh clips</button></div>
+<video id="previewClip" controls preload="metadata" style="max-height:300px" hidden></video>
+<label>Caption<textarea id="postText" maxlength="1800"></textarea></label>
+<div class="row"><label>Hashtags<input id="postTags" maxlength="300" placeholder="#wellness #fitness"></label>
+<label>Local time · blank for now<input id="postTime" type="datetime-local"></label></div>
+<button id="publishVideo">Queue video post</button><p role="status" id="postResult"></p></section>
 <div id="studio" data-page="mobile"></div>
 <p id="error" role="alert" class="text-rose-300"></p>
 <section><h2 class="mb-4">Activity log · UTC</h2><pre id="logs" class="text-zinc-300"></pre></section>
@@ -54,13 +68,46 @@ async function api(path, options){
  if(!r.ok) throw Error(typeof data.detail==='string'?data.detail:'Check task fields and limits.')
  return data
 }
+let networkRequest=0
+async function updateNetwork(){
+ const serial=val('device'), id=++networkRequest, badge=el('network')
+ badge.textContent='Checking network…'
+ try{
+  const info=await api('devices/'+encodeURIComponent(serial)+'/network?dry='+(serial==='SIM'))
+  if(id!==networkRequest)return
+  const work=info.profiles.filter(n=>n!==0)
+  badge.textContent=[info.type,'Active work profiles '+(work.join(', ')||'none'),'Airplane Mode '+info.airplane_mode].join(' · ')
+ }catch(e){if(id===networkRequest)badge.textContent='Network unavailable · '+e.message}
+}
+function clones(row){
+ const host=el('cloneButtons');host.replaceChildren()
+ for(const profile of row.profiles.filter(p=>p.id)){
+  const div=document.createElement('div');div.className='row'
+  div.textContent=profile.name+' · '+profile.id
+  for(const [name,pkg] of [['IG','com.instagram.android'],['TikTok','com.zhiliaoapp.musically']]){
+   const b=document.createElement('button');b.textContent='Clone '+name;b.className='alt'
+   b.onclick=async()=>{
+    b.disabled=true
+    try{
+     const result=await api('devices/'+encodeURIComponent(row.serial)+'/clone-app',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile_id:profile.id,package:pkg,dry:row.serial==='SIM'})})
+     el('status').textContent=result.result
+    }catch(e){show(e)}finally{b.disabled=false}
+   }
+   div.append(b)
+  }
+  host.append(div)
+ }
+}
 function selectDevice(){
+ updateNetwork()
  const row=devices.find(d=>d.serial===val('device'))
+ clones(row)
  document.querySelector('[data-action=rotate]').hidden=row.serial.startsWith('emulator-')
  el('profile').replaceChildren(...row.profiles.map(p=>new Option(p.name+' · '+p.id,p.id)))
  el('mode').textContent=val('device')==='SIM'?'Simulation · accelerated, no phone actions':row.serial.startsWith('emulator-')?'Android emulator · '+row.state:'Live USB · use cellular only, Wi-Fi and VPN off. '+row.state
 }
 async function refresh(){
+ const previous=val('device')
  devices=await api('devices')
  let usb=[]
  try{
@@ -69,12 +116,13 @@ async function refresh(){
  }catch(e){el('status').textContent='USB unavailable. Simulator ready.'}
  devices.push(...usb)
  el('device').replaceChildren(...devices.map(d=>new Option(d.model+' · '+d.serial,d.serial)))
+ if(devices.some(d=>d.serial===previous))el("device").value=previous
  selectDevice()
 }
 async function logs(){
  const data=await api('logs')
  el('logs').textContent=data.events.map(e=>[e.at,e.mode,e.task,e.message].join('  ')).join('\n')||'No activity yet.'
- document.querySelectorAll('[data-action]').forEach(b=>b.disabled=data.busy||submitting)
+ document.querySelectorAll('[data-action]').forEach(b=>b.disabled=data.active.includes(val('device'))||submitting)
 }
 async function run(kind){
  el('error').textContent=''
@@ -83,15 +131,45 @@ async function run(kind){
  const body={dry,serial,platform:val('platform'),profile_user_id:Number(val('profile')||10)}
  if(kind==='warmup') Object.assign(body,{duration_minutes:el('probe').checked?1/6:+val('minutes'),niche:el('probe').checked?'':val('niche')})
  if(kind==='outreach') Object.assign(body,{story:el('story').checked,source:val('source'),target_username:val('target').trim()||(dry?'demo':''),spintax_dm_template:val('template'),max_actions:+val('count')})
- const action=kind==='rotate'?'Disconnect cellular for 5 seconds':kind==='warmup'?'Scroll and like posts':'Send up to '+body.max_actions+' real DMs to '+body.source+' of '+body.target_username
+ const progressive=kind==='warmup'&&el('progressive').checked
+ if(progressive){
+  if(el('probe').checked)throw Error('Turn off the swipe test first.')
+  Object.assign(body,{kind:'progressive_warmup',profiles:[+val('profile')],max_actions:+val('count'),story:el('story').checked,spintax_dm_template:val('template'),contacts:val('contacts').split(/\s+/).filter(Boolean).map(x=>x.replace(/^@/,''))})
+ }
+ const action=progressive?'Schedule 14 days of watch sessions, likes and up to '+body.max_actions+' daily follows and DMs for '+body.contacts.length+' approved contacts':kind==='rotate'?'Disconnect cellular for 5 seconds':kind==='warmup'?'Scroll and like posts':'Send up to '+body.max_actions+' real DMs to '+body.source+' of '+body.target_username
  if(!dry && !confirm(action+' on '+serial+'?'))return
  body.confirm=!dry
  submitting=true
- try{await api(kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+ try{await api(progressive?'queue':kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
  finally{submitting=false}
  await logs()
 }
 function show(e){el('error').textContent=e.message}
+function preview(){
+ const id=el('clip').selectedOptions[0]?.dataset.key
+ const video=el('previewClip');video.hidden=!id
+ if(id)video.src='/videos/'+id
+}
+async function clips(){
+ const jobs=await (await fetch('/jobs')).json()
+ el('clip').replaceChildren(new Option('Choose MP4',''),...jobs.filter(j=>j.status==='Ready'&&j.file?.endsWith('.mp4')).map(j=>{
+  const option=new Option(j.file,j.file);option.dataset.key=j.id;return option
+ }))
+ preview()
+}
+el('clip').onchange=preview
+el('reloadClips').onclick=()=>clips().catch(show)
+clips().catch(show)
+el('publishVideo').onclick=async e=>{
+ const button=e.target,serial=val('device'),dry=serial==='SIM'
+ if(!val('clip')||!val('profile'))return show(Error('Choose a clip and profile'))
+ if(!dry&&!confirm('Publish '+val('clip')+' on '+val('platform')+' from '+serial+' profile '+val('profile')+' using the signed-in account?'))return
+ button.disabled=true
+ try{
+  const result=await api('queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'publish_video',platform:val('platform'),profiles:[+val('profile')],serial,dry,confirm:!dry,video:val('clip'),caption:val('postText'),hashtags:val('postTags'),scheduled:val('postTime')?Date.parse(val('postTime'))/1000:0})})
+  el('postResult').textContent='Queued · '+result.id
+ }catch(err){show(err)}finally{button.disabled=false}
+}
 el('device').onchange=selectDevice
 el('refresh').onclick=()=>refresh().catch(show)
 document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>run(b.dataset.action).catch(show))
