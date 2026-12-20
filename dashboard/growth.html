@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Growth · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+#growthTabs{margin-bottom:18px}
+#growthViews .benchGrid{align-items:stretch}
+#growthViews .panel{min-width:0;display:flex;flex-direction:column;gap:12px;margin:0}
+#growthViews :is(p,label,.row,small){margin:0}
+#growthViews .row{align-items:center;gap:9px}
+#growthViews .row button{white-space:nowrap}
+#growthViews label{font-size:12px}
+#growthViews :is(input,select,textarea){font-size:14px}
+#growthViews .headingRow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#growthViews .headingRow h2{font-size:18px}
+#growthViews .muted{font-size:13px}
+#growthViews .minor{font-size:12px;font-weight:550;padding:5px 2px;background:none;border:0;color:var(--muted);border-radius:5px;cursor:pointer;text-decoration:none}
+#growthViews .minor:hover{color:var(--ink);text-decoration:underline}
+#growthViews .more{display:flex;gap:6px 16px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px;margin-top:auto}
+#growthViews .scroll{max-height:clamp(165px,30vh,360px);overflow:auto;overscroll-behavior:contain}
+#growthViews .entry{display:flex;align-items:center;gap:12px;padding:10px 0}
+#growthViews .entry+.entry{border-top:1px solid var(--line)}
+#growthViews .entry>div{flex:1;min-width:0;overflow-wrap:anywhere}
+#growthViews .entry strong{font-weight:550;font-size:13px}
+#growthViews .entry small{line-height:1.5}
+#growthViews .score{font-weight:600;font-variant-numeric:tabular-nums;font-size:19px;letter-spacing:-.03em}
+#growthViews .counts{background:var(--wash);display:flex;flex-wrap:wrap;border-radius:14px;padding:12px 0}
+#growthViews .counts div{flex:1 1 65px;padding:0 12px}
+#growthViews .counts div+div{border-left:1px solid var(--line)}
+#growthViews .counts b{display:block;font-size:23px;letter-spacing:-.04em;font-weight:600}
+#growthViews .counts small{font-size:11px}
+#growthViews .empty{padding:20px 12px;background:var(--wash);border-radius:14px;text-align:center;font-size:13px}
+#growthViews .empty:empty,#growthViews .scroll:empty{display:none}
+#growthViews [data-level=warning],#growthStatus[data-error=true]{color:#a34b13}
+#growthStatus{font-size:13px;margin:0 0 14px}
+#growthStatus:empty{display:none}
+#growthViews progress{width:100%;accent-color:#0071e3;height:7px}
+#growthViews [hidden]{display:none}
+@media(max-width:520px){
+ #growthTabs{display:grid;grid-template-columns:repeat(4,1fr);width:100%}
+ #growthTabs button{padding-inline:5px;font-size:12px}
+ #growthViews .row button{white-space:normal}
+}
+</style>
+<body>
+<main class="bench">
+<header class="benchHead">
+<div><h1>Growth</h1><p id="growthIntro">Find search opportunities and track your position over time.</p></div>
+<button id="refreshGrowth" class="alt">Refresh</button>
+</header>
+<div class="segments" id="growthTabs" role="group" aria-label="Growth workspace">
+<button value="seo" aria-pressed="true" aria-controls="seo">SEO</button>
+<button value="audit" aria-pressed="false" aria-controls="audit">Audit</button>
+<button value="outreach" aria-pressed="false" aria-controls="outreach">Outreach</button>
+<button value="indexing" aria-pressed="false" aria-controls="indexing">Indexing</button>
+</div>
+<p id="growthStatus" role="status"></p>
+<div id="growthViews">
+<div class="benchGrid" id="seo">
+<form class="panel" id="keywordForm">
+<div class="headingRow"><h2>Keyword research</h2><span class="pill">Free</span></div>
+<label>Keyword<input id="term" required maxlength="140" placeholder="Try a product or topic" type="search"></label>
+<div class="row">
+<label>Search engine<select id="engine"><option value="duckduckgo">DuckDuckGo</option><option value="bing">Bing</option></select></label>
+<label>Audience<select id="audience"><option value="US desktop">US · Desktop</option><option value="US mobile">US · Mobile</option><option value="CA desktop">CA · Desktop</option><option value="CA mobile">CA · Mobile</option></select></label>
+</div>
+<div class="row"><button class="primary">Find keywords</button><button class="alt" type="button" id="savedSearch">Load saved</button></div>
+<p class="muted" id="searchNote">Connect Proton VPN to check Google suggestions, related questions and the top 10 results.</p>
+<div class="scroll" id="ideas"></div>
+<div class="more">
+<button type="button" class="minor" data-tool="/seo#intel">Competitors &amp; optimization</button>
+<button type="button" class="minor" data-tool="/seo#draft">Draft &amp; publish</button>
+<button type="button" class="minor" data-tool="/seo#bulkPanel">Bulk research</button>
+<button type="button" class="minor" data-tool="/seo#studio">Domains &amp; tiered campaigns</button>
+</div>
+</form>
+<div class="panel">
+<div class="headingRow"><h2>Daily rankings</h2><span id="rankCount" class="pill">Loading</span></div>
+<label>Domain<input id="rankSite" value="getpurelabs.com" autocapitalize="none" spellcheck="false"></label>
+<div class="row"><button class="alt" id="track">Track keyword</button><small id="trackHint">Uses the selected engine and audience</small></div>
+<div class="scroll" id="rankRows"></div>
+<small>Free trackers check the top 10 once per UTC day. Keep Proton VPN connected while they run.</small>
+<div class="more"><button class="minor" data-tool="/seo#intel">Ranking history &amp; paid searches</button></div>
+</div>
+</div>
+
+<div class="benchGrid" id="audit" hidden>
+<form class="panel" id="auditForm">
+<div class="headingRow"><h2>Site crawl</h2><span class="pill" id="crawlState">Loading</span></div>
+<label>Start URL<input id="startUrl" type="url" required value="https://getpurelabs.com/"></label>
+<p class="muted">Check up to 25 pages, three levels deep. The crawler follows robots.txt and looks for the XML sitemap.</p>
+<div class="row"><button id="crawlStart" class="primary">Start crawl</button><button class="alt" type="button" id="crawlStop" hidden>Stop crawl</button></div>
+<div class="row" id="pinnedCrawl" hidden><small class="grow" id="pinnedLabel"></small><button type="button" class="minor" id="latestCrawl">Show latest</button></div>
+<div id="crawlSummary" class="counts" hidden></div>
+<progress hidden id="crawlProgress" aria-label="Crawl progress"></progress>
+<small id="crawlNote">Confirm Proton VPN before starting.</small>
+<div class="more">
+<button type="button" class="minor" data-tool="/audit#crawl">Custom crawl &amp; extractors</button>
+<button type="button" class="minor" data-tool="/audit#runs">Reports &amp; issues</button>
+<a id="crawlCsv" download class="minor" hidden>Export CSV</a>
+</div>
+</form>
+<div class="panel">
+<div class="headingRow"><h2>Crawl changes</h2><span class="pill" id="diffCount">Loading</span></div>
+<p class="muted" id="baseline"></p>
+<div class="scroll" id="diffRows"></div>
+<div class="more"><button class="minor" data-tool="/audit#runs">Compare saved crawls</button></div>
+</div>
+</div>
+
+<div class="benchGrid" id="outreach" hidden>
+<form class="panel" id="prospectForm">
+<div class="headingRow"><h2>Find publishers</h2><span class="pill">5 pages</span></div>
+<label>Campaign or niche<input required id="niche" list="knownCampaigns" maxlength="200" placeholder="Try a niche or choose a campaign"></label>
+<datalist id="knownCampaigns"></datalist>
+<p class="muted">Search relevant blogs and listicles, then save public contact details. This step sends no email.</p>
+<div class="row"><button class="primary">Find prospects</button></div>
+<small>Connect Proton VPN before searching. Each request waits 3–7 seconds.</small>
+<div class="more">
+<button class="minor" type="button" data-tool="/outreach#urls">Specific pages</button>
+<button class="minor" type="button" data-tool="/outreach#listing">Local citations</button>
+<button class="minor" type="button" data-tool="/seo#recipient">Verification inbox</button>
+</div>
+</form>
+<div class="panel">
+<div class="headingRow"><h2>Campaign pipeline</h2><span id="leadCount" class="pill">Loading</span></div>
+<label>Campaign<select id="campaignFilter"><option value="">All campaigns</option></select></label>
+<div id="pipelineStages" class="counts"></div>
+<div class="scroll" id="prospects"></div>
+<div class="more">
+<button class="minor" data-tool="/outreach#filter">Manage contacts &amp; follow-ups</button>
+<button class="minor" data-tool="/outreach#monitor">Verify links</button>
+<a class="minor" id="placements" download>Export live placements</a>
+</div>
+</div>
+</div>
+
+<div class="benchGrid" id="indexing" hidden>
+<form class="panel" id="indexForm">
+<div class="headingRow"><h2>Notify search engines</h2><span class="pill">IndexNow</span></div>
+<label>Published URLs<textarea id="pagesToIndex" required rows="4" placeholder="One HTTPS URL per line"></textarea></label>
+<div class="row"><button class="primary">Queue URLs</button><button type="button" class="alt" id="usePublication" hidden>Add latest publication</button></div>
+<small id="indexHint">Use URLs on your verified domain. PureStudio retries temporary failures automatically.</small>
+<div class="more">
+<button class="minor" type="button" data-tool="/seo#indexQueue">Google Indexing API</button>
+<button class="minor" type="button" data-tool="/seo#discovery">RSS &amp; XML-RPC</button>
+<button class="minor" type="button" data-tool="/seo#dripCampaign">Publishing schedules</button>
+</div>
+</form>
+<div class="panel">
+<div class="headingRow"><h2>Indexing queue</h2><span id="queueCount" class="pill">Loading</span></div>
+<div class="counts" id="queueTotals"></div>
+<div class="scroll" id="queueRows"></div>
+<small>Submitted means the provider received your request. It can still choose whether to index the page.</small>
+<div class="more"><button class="minor" data-tool="/seo#indexQueue">Review all notifications</button></div>
+</div>
+</div>
+</div>
+</main>
+<script src="/shell.js"></script>
+<script>
+;(()=>{
+const byId=id=>document.getElementById(id)
+const value=id=>byId(id).value.trim()
+const set=(id,text)=>byId(id).textContent=text
+const intro={
+ seo:'Find search opportunities and track your position over time.',
+ audit:'Check technical SEO and compare your two latest crawls.',
+ outreach:'Find publishers and follow conversations through to publication.',
+ indexing:'Submit published pages and review delivery attempts.'
+}
+let view, timer, version=0, currentRun, pipeline=[], publication='', host='getpurelabs.com'
+const deepLink=new URLSearchParams(location.search)
+const linkedTerm=(deepLink.get('keyword')||'').trim().slice(0,140)
+const linkedDomain=(deepLink.get('domain')||'').trim().toLowerCase().replace(/^https?:\/\//,'').split('/')[0]
+let pinned=/^[1-9]\d{0,15}$/.test(deepLink.get('audit'))?deepLink.get('audit'):''
+let searchVersion=0
+const edited=new Set()
+for(const id of ['term','niche','rankSite','startUrl','engine','audience']){
+ byId(id).addEventListener('input',()=>{
+  edited.add(id)
+  if(['term','engine','audience'].includes(id))searchVersion++
+ })
+}
+if(linkedTerm)byId('term').value=linkedTerm
+if(linkedDomain){
+ byId('rankSite').value=linkedDomain
+ byId('startUrl').value='https://'+linkedDomain+'/'
+}
+function showPinned(){
+ byId('pinnedCrawl').hidden=!pinned
+ set('pinnedLabel',pinned?'Viewing audit #'+pinned:'')
+}
+function unpin(){
+ pinned=''
+ const url=new URL(location.href)
+ url.searchParams.delete('audit')
+ history.replaceState(null,'',url)
+ showPinned()
+}
+byId('latestCrawl').onclick=()=>{unpin();status();refresh()}
+showPinned()
+const pending=new Set()
+const messages={}
+function status(text='',error=false,scope=view){
+ messages[scope]={text,error}
+ if(scope!==view)return
+ set('growthStatus',text)
+ byId('growthStatus').dataset.error=String(error)
+}
+async function api(path,body,method=body?'POST':'GET'){
+ const response=await fetch('/api/'+path,{method,cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ const data=await response.json()
+ if(!response.ok)throw Error(Array.isArray(data.detail)?data.detail.map(d=>d.msg).join(' · '):data.detail||'Request failed')
+ return data
+}
+function vpn(){
+ if(!window.protonConfirmed())throw Error('Connect Proton VPN and confirm it in PureStudio.')
+ return true
+}
+function node(tag,text,cls){
+ const out=document.createElement(tag)
+ if(text!=null)out.textContent=text
+ if(cls)out.className=cls
+ return out
+}
+function entry(parent,title,subtitle,score){
+ const row=node('div',null,'entry')
+ const name=node('div')
+ name.append(node('strong',title))
+ if(subtitle)name.append(node('small',subtitle))
+ if(score!=null)row.append(node('span',score,'score'))
+ row.append(name)
+ byId(parent).append(row)
+ return row
+}
+function action(row,title,callback){
+ const button=node('button',title,'minor')
+ button.type='button'
+ button.onclick=()=>perform(callback)
+ row.append(button)
+}
+function empty(parent,text){
+ byId(parent).replaceChildren(node('p',text,'empty'))
+}
+function counts(id,values){
+ byId(id).replaceChildren(...Object.entries(values).map(([key,count])=>{
+  const stat=node('div')
+  stat.append(node('b',count),node('small',key))
+  return stat
+ }))
+}
+function date(utc){
+ return new Date(utc.replace(' ','T')+'Z').toLocaleDateString(undefined,{month:'short',day:'numeric'})
+}
+function workspace(){
+ const name=location.hash.slice(1)
+ view=Object.hasOwn(intro,name)?name:'seo'
+ for(const button of byId('growthTabs').children){
+  button.setAttribute('aria-pressed',String(button.value===view))
+  byId(button.value).hidden=button.value!==view
+ }
+ set('growthIntro',intro[view])
+ if(view==='outreach'&&!value('niche'))byId('niche').value=value('term')
+ const message=messages[view]||{}
+ status(message.text,message.error)
+ refresh()
+}
+for(const button of byId('growthTabs').children)button.onclick=()=>{
+ history.replaceState(null,'','#'+button.value)
+ workspace()
+}
+window.addEventListener('hashchange',workspace)
+for(const button of document.querySelectorAll('[data-tool]'))button.onclick=()=>{
+ const [path,anchor]=button.dataset.tool.split('#')
+ if(window.openTool)window.openTool(path,'#'+anchor)
+ else location.href=button.dataset.tool
+}
+async function perform(callback,progress='Working…'){
+ const scope=view
+ if(pending.has(scope))return
+ const controls=[...byId(scope).querySelectorAll('button:not([disabled]),input,select,textarea')]
+ pending.add(scope)
+ controls.forEach(c=>c.disabled=true)
+ status(progress)
+ try{status(await callback()||'',false,scope)}
+ catch(error){status(error.message,true,scope)}
+ finally{
+  controls.forEach(c=>c.disabled=false)
+  pending.delete(scope)
+  if(view===scope)refresh()
+ }
+}
+function submit(form,progress,fn){
+ byId(form).onsubmit=event=>{event.preventDefault();perform(fn,progress)}
+}
+
+function searchParams(){
+ const [country,device]=value('audience').split(' ')
+ return {country,device,engine:value('engine'),keyword:value('term')}
+}
+async function find(live){
+ if(!value('term'))throw Error('Enter a keyword first.')
+ const request=++searchVersion
+ const data=await api('seo/intel',{...searchParams(),tool:'keywords',confirm:live,vpn:live&&vpn()})
+ if(request!==searchVersion)return
+ const ideas=[...(data.results['Google Autocomplete']||[]),...(data.results['People Also Ask']||[])]
+ const organic=data.results['Organic top 10']||[]
+ set('searchNote',[data.offline?data.saved?'Saved '+date(data.saved):'No saved report':'Live results',ideas.length+' ideas',organic.length+' pages',data.note].filter(Boolean).join(' · '))
+ byId('ideas').replaceChildren()
+ for(const idea of ideas){
+  const row=entry('ideas',idea.keyword)
+  action(row,'Use',()=>{byId('term').value=idea.keyword;edited.add('term')})
+ }
+ for(const page of organic)entry('ideas',page.title||page.url,page.url,'#'+page.position)
+}
+submit('keywordForm','Checking suggestions and rankings…',()=>find(true))
+byId('savedSearch').onclick=()=>perform(()=>find(false),'Reading saved keywords…')
+byId('track').onclick=()=>perform(async()=>{
+ if(!value('term')||!value('rankSite'))throw Error('Enter a keyword and a domain to start tracking.')
+ const params=searchParams()
+ vpn()
+ if(!confirm('Check “'+params.keyword+'” daily on '+byId('engine').selectedOptions[0].text+' and save VPN confirmation? Keep Proton VPN connected while the tracker runs.'))return
+ await api('seo/intel',{...params,domain:value('rankSite'),tool:'rank',confirm:true,vpn:true})
+ return 'Daily tracking enabled.'
+})
+function ranks(data){
+ const names={duckduckgo:'DuckDuckGo',bing:'Bing',dataforseo:'DataForSEO'}
+ const active=data.trackers
+ set('rankCount',active.length+' active')
+ byId('rankRows').replaceChildren()
+ for(const t of active){
+  const latest=data.history.find(h=>['country','device','engine','keyword','domain'].every(k=>h[k]===t[k]))
+  const score=latest?(latest.position?'#'+latest.position:'>'+latest.depth):'—'
+  const label=t.error||(!latest?'Awaiting first check':latest.day)
+  const row=entry('rankRows',t.keyword,[t.domain,names[t.engine],t.country,t.device,label].join(' · '),score)
+  action(row,'Stop',async()=>{
+   if(confirm('Stop tracking “'+t.keyword+'” on '+names[t.engine]+'?'))await api('seo/intel/ranks/'+t.id,undefined,'DELETE')
+  })
+ }
+ if(!active.length)empty('rankRows','Enter a keyword and choose Track keyword to start your history.')
+}
+
+submit('auditForm','Starting crawl…',async()=>{
+ await api('audit',{url:value('startUrl'),max_urls:25,max_depth:3,vpn:vpn()})
+ unpin()
+ return 'Crawl started. Keep Proton VPN connected.'
+})
+byId('crawlStop').onclick=()=>perform(async()=>{
+ if(confirm('Stop the crawl and keep the pages checked so far?'))await api('audit/'+currentRun+'/stop',{})
+})
+function crawl(run,report,diff){
+ const running=run?.state==='Running'
+ currentRun=run?.id
+ set('crawlState',run?.state||'Ready')
+ byId('crawlState').dataset.state=run?.state||'Ready'
+ byId('crawlStart').disabled=running
+ byId('crawlStop').hidden=!running
+ byId('crawlSummary').hidden=!run
+ byId('crawlProgress').hidden=!running
+ byId('crawlCsv').hidden=!run
+ set('diffCount',diff?.previous?diff.changes.length+' changes':'No baseline')
+ if(!run){
+  set('crawlNote','Confirm Proton VPN before starting.')
+  set('baseline','')
+  empty('diffRows','Complete two crawls of the same start URL to compare pages.')
+  return
+ }
+ const issues=report.issues
+ const previous=diff.previous
+ counts('crawlSummary',{'Checked':run.checked,'In sitemap':running?'…':run.sitemap_urls,'HTTP errors':issues.find(x=>x.value==='HTTP error')?.n||0})
+ byId('crawlProgress').max=JSON.parse(run.options||'{}').max_urls||25
+ byId('crawlProgress').value=run.checked
+ byId('crawlCsv').href='/api/audit/'+run.id+'/export.csv'
+ set('crawlNote',[date(run.created),run.url,run.message].filter(Boolean).join(' · '))
+ set('baseline',previous?'Compared with audit #'+previous.id+' · '+date(previous.created)+(running?' · In progress':''):'This crawl is the first for this start URL.')
+ byId('diffRows').replaceChildren()
+ if(!previous)empty('diffRows','Crawl this URL again to see new 404s, title changes and updated canonical URLs.')
+ else if(!diff.changes.length)empty('diffRows','No new 404s or changes to titles or canonicals found.')
+ for(const change of diff.changes.slice(0,50)){
+  const label={status:'New 404',canonical:'Canonical',title:'Title'}[change.field]
+  const before=change.before==null?'Unchecked':change.before||'Missing'
+  entry('diffRows',label+' · '+change.url,before+' → '+(change.after||'Missing'))
+ }
+ if(diff.changes.length>50)entry('diffRows','Showing the first 50 changes','Open saved crawls for the full list.')
+}
+
+submit('prospectForm','Finding publishers and contact details…',async()=>{
+ const campaign=value('niche')
+ const result=await api('outreach/harvest',{campaign,limit:5,vpn:vpn()})
+ if(result.ids.length){
+  const filter=byId('campaignFilter')
+  if(!Array.from(filter.options).some(option=>option.value===campaign))filter.add(new Option(campaign,campaign))
+  filter.value=campaign
+ }
+ return result.ids.length+' publishers found · '+result.skipped+' unavailable.'
+})
+function outreach(data){
+ pipeline=data.prospects
+ const campaigns=[...new Set(pipeline.map(p=>p.campaign))]
+ const filter=byId('campaignFilter'), selected=value('campaignFilter')
+ filter.replaceChildren(new Option('All campaigns',''),...campaigns.map(c=>new Option(c,c)))
+ if(campaigns.includes(selected))filter.value=selected
+ byId('knownCampaigns').replaceChildren(...campaigns.map(c=>new Option(c,c)))
+ showPipeline()
+}
+function showPipeline(){
+ const campaign=value('campaignFilter')
+ const leads=pipeline.filter(p=>!campaign||p.campaign===campaign)
+ set('leadCount',leads.length+' total')
+ counts('pipelineStages',Object.fromEntries(['Prospect','Contacted','Negotiating','Content Drafted','Live'].map(stage=>[stage==='Content Drafted'?'Drafted':stage,leads.filter(p=>p.stage===stage).length])))
+ byId('placements').href='/api/outreach/placements.csv?'+new URLSearchParams({campaign})
+ byId('prospects').replaceChildren()
+ if(!leads.length)empty('prospects','New publishers will appear here when the search finishes.')
+ for(const lead of leads.slice(0,50)){
+  const row=entry('prospects',new URL(lead.url).hostname,[lead.stage,lead.campaign,lead.report||lead.email||'No public email'].join(' · '))
+  if(lead.stage==='Live'&&lead.placement&&lead.target&&lead.anchor){
+   action(row,'Verify',async()=>{
+    const result=await api('outreach/prospects/'+lead.id+'/check',{vpn:vpn()})
+    return result.report
+   })
+  }
+ }
+}
+byId('campaignFilter').onchange=showPipeline
+
+byId('usePublication').onclick=()=>{
+ const pages=value('pagesToIndex').split(/\s+/).filter(Boolean)
+ byId('pagesToIndex').value=[...new Set([...pages,publication])].join('\n')
+ byId('pagesToIndex').focus()
+}
+submit('indexForm','Queueing notifications…',async()=>{
+ const urls=[...new Set(value('pagesToIndex').split(/\s+/).filter(Boolean))]
+ if(!urls.length)throw Error('Add a published URL first.')
+ if(!confirm('Send '+urls.length+' URL notifications to IndexNow, including automatic retries?'))return
+ const result=await api('seo/indexing',{provider:'indexnow',urls,confirm:true})
+ byId('pagesToIndex').value=''
+ return result.queued+' notifications queued.'
+})
+function indexing(items){
+ const total=(...states)=>items.filter(item=>states.includes(item.state)).length
+ set('queueCount',items.length+' total')
+ counts('queueTotals',{Pending:total('Queued','Sending'),Submitted:total('Submitted'),Retry:total('Retry'),Failed:total('Failed')})
+ byId('queueRows').replaceChildren()
+ if(!items.length)empty('queueRows','New submissions and retry attempts will appear here.')
+ for(const item of items.slice(0,50)){
+  const due=item.state==='Retry'?'Next '+new Date(1000*item.due).toLocaleTimeString():''
+  const row=entry('queueRows',item.url,[item.provider==='google'?'Google':'IndexNow',item.state,item.attempts+' attempts',item.detail,due].filter(Boolean).join(' · '))
+  if(['Retry','Failed'].includes(item.state))row.dataset.level='warning'
+  function manage(label,verb){
+   action(row,label,async()=>{
+    if(confirm(label+' for '+item.url+'?'))await api('seo/indexing/'+item.id+'/'+verb,{confirm:true})
+   })
+  }
+  if(['Retry','Failed'].includes(item.state))manage('Retry','retry')
+  if(['Retry','Queued'].includes(item.state))manage('Cancel','cancel')
+ }
+}
+
+async function defaults(){
+ const [settings,autopilot]=await Promise.all([
+  api('settings').catch(()=>null),
+  api('autopilot').catch(()=>null)
+ ])
+ const fields=settings?.fields, plan=autopilot?.plan
+ host=fields?.SITE_HOST?.value||plan?.target||host
+ const domain=linkedDomain||plan?.target||host
+ if(!edited.has('rankSite'))byId('rankSite').value=domain
+ if(!pinned&&!edited.has('startUrl'))byId('startUrl').value='https://'+domain+'/'
+ if(!edited.has('term')&&!linkedTerm&&plan?.keywords?.length)byId('term').value=plan.keywords[0]
+ if(view==='outreach'&&!edited.has('niche')&&!value('niche'))byId('niche').value=value('term')
+ byId('pagesToIndex').placeholder='https://'+host+'/…'
+ if(fields?.INDEXNOW_KEY&&!fields.INDEXNOW_KEY.configured)set('indexHint','Set your IndexNow key in Settings and publish its key file before submitting.')
+}
+async function latestPublication(){
+ const state=await api('seo/state')
+ publication=state.publications.find(p=>p.url?.startsWith('https://'+host+'/'))?.url||''
+ byId('usePublication').hidden=!publication
+}
+async function refresh(){
+ const scope=view, id=++version
+ clearTimeout(timer)
+ const valid=()=>id===version&&!pending.has(scope)
+ try{
+  if(document.hidden||pending.has(scope))return
+  if(scope==='audit'){
+   const key=pinned||(await api('audit'))[0]?.id
+   let report,diff
+   if(key)[report,diff]=await Promise.all([api('audit/'+key),api('audit/'+key+'/diff')])
+   if(valid()){
+    if(pinned&&report?.audit?.url&&!edited.has('startUrl'))byId('startUrl').value=report.audit.url
+    crawl(report?.audit,report,diff)
+   }
+  }else{
+   const [path,render]={seo:['seo/intel/ranks',ranks],outreach:['outreach',outreach],indexing:['seo/indexing',indexing]}[scope]
+   const data=await api(path)
+   if(valid()&&!byId(scope).querySelector('.scroll :focus, #campaignFilter:focus'))render(data)
+  }
+  if(valid()&&messages[scope]?.syncError)status()
+ }catch(error){
+  if(valid()){
+   if(scope==='audit'&&pinned){
+    set('crawlState','Unavailable')
+    set('diffCount','Unavailable')
+   }
+   status('Could not refresh. '+error.message,true,scope)
+   messages[scope].syncError=true
+  }
+ }finally{
+  if(id===version)timer=setTimeout(refresh,scope==='audit'?5000:15000)
+ }
+}
+byId('refreshGrowth').onclick=()=>{
+ refresh()
+ if(view==='indexing')latestPublication().catch(()=>{})
+}
+window.addEventListener('toolclosed',()=>byId('refreshGrowth').click())
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
+defaults().then(()=>latestPublication()).catch(()=>{})
+workspace()
+if(linkedTerm)find(false).catch(error=>status(error.message,true,'seo'))
+})()
+</script>
+</body>
+</html>

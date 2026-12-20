@@ -146,7 +146,8 @@ function card(ad){
   get('.remix').onclick=e=>run(e.target,async()=>{
     const draft=await api('/'+ad.id+'/remix','POST')
     sessionStorage.setItem('pure.remix',JSON.stringify(draft))
-    location.assign('/video#timeline')
+    if(window.parent!==window&&parent.openTool)parent.openTool('/video','#timeline')
+    else location.assign('/video#timeline')
     return 'Opening Video Factory…'
   },'Transcribing with local Whisper…')
   get('pre').textContent=ad.brief

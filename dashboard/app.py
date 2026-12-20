@@ -13,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ad_swipe import api as ads
 from antidetect import profile_manager, workflow_builder
+from autopilot import engine
 from dashboard import settings
 from mobile_bot import scheduler
 from mobile_bot.api import router as mobile_router
@@ -40,10 +41,13 @@ async def lifespan(app):
             tiered_campaign.index_worker,
         )
     ]
+    autopilot = asyncio.create_task(engine.worker(stop))
     try:
         yield
     finally:
         stop.set()
+        autopilot.cancel()
+        await asyncio.gather(autopilot, return_exceptions=True)
         await asyncio.gather(*workers)
         await profile_manager.manager.shutdown()
 
@@ -68,7 +72,17 @@ async def local_writes(request: Request, call_next):
     ):
         return JSONResponse({"detail": "Use the local dashboard"}, status_code=403)
     response = await call_next(request)
-    response.headers["X-Frame-Options"] = "DENY"
+    # Only detailed tool views can be reused inside their same-origin workbench.
+    embedded = request.query_params.get("panel") == "1" and request.url.path in {
+        "/seo",
+        "/audit",
+        "/outreach",
+        "/ads",
+        "/video",
+        "/mobile",
+        "/antidetect",
+    }
+    response.headers["X-Frame-Options"] = "SAMEORIGIN" if embedded else "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
@@ -172,9 +186,28 @@ def video(key: str, download: bool = False):
     return FileResponse(path, filename=path.name if download else None)
 
 
+app.include_router(engine.router)
+
+
 @app.get("/")
+@app.get("/autopilot")
 def home():
-    return FileResponse(ROOT / "index.html")
+    return FileResponse(ROOT / "autopilot.html")
+
+
+@app.get("/growth")
+def growth():
+    return FileResponse(ROOT / "growth.html")
+
+
+@app.get("/studio")
+def studio_workbench():
+    return FileResponse(ROOT / "studio.html")
+
+
+@app.get("/fleet")
+def fleet():
+    return FileResponse(ROOT / "fleet.html")
 
 
 @app.get("/video")

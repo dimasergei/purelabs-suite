@@ -1,12 +1,21 @@
 # PureStudio verification · 20 December 2026
 
-The expanded dashboard passed all 91 isolated tests in `./venv/bin/python verify_routes.py`. The verifier observed the expected success status for each of the 104 registered HTTP operations. Some operations share a parameterized route. Passing a route check does not establish live provider compatibility.
+The five workbenches passed all 99 isolated tests in `./venv/bin/python verify_routes.py`. The verifier observed the expected success status for each of the 112 registered HTTP operations, including all 104 previous operations. Some operations share a parameterized route. Passing a route check does not establish live provider compatibility.
+
+## Workbenches
+
+- [Autopilot](http://localhost:8000/autopilot) is also the home screen. Edit the site and keywords, then save. The optional 24/7 switch starts the free Daily Growth Loop immediately and schedules it every 24 hours. Leave the Mac awake, PureStudio running and Proton VPN connected. The schedule survives restarts and runs once if overdue. Turning it off prevents future runs.
+- The growth loop checks DuckDuckGo visibility, saves search suggestions and audits up to ten pages. SEO Fixer runs just the audit and proposes edits for review. Neither action modifies the live site. Link → 5 Videos uses one authorized source and returns five separate MP4 downloads. Select a recent run to see its output or switch to All activity.
+- [Growth](http://localhost:8000/growth) combines search, audits, outreach and indexing. Open a linked keyword or crawl from Autopilot to review its saved results.
+- [Studio](http://localhost:8000/studio) accepts an ad link, a direct video link or a local file. Check the transcript and clip order before rendering. If speech recognition is unavailable, edit the script and use the Mac voice.
+- [Fleet](http://localhost:8000/fleet) manages browser profiles and Android devices. The original tool URLs remain available. Detailed controls open inline and Done returns to the workbench.
+- [Settings](http://localhost:8000/settings) saves edits across services. Each service test uses the saved configuration or offers to save that service’s changes first.
 
 ## Getting started
 
 1. Open [Settings](http://localhost:8000/settings) and run the system health check. Settings writes changes to the local .env file. Environment variables override .env, followed by data/seo-config.json and seo_engine/config.json. Keep credentials in these ignored files. The server is designed for loopback access only.
 2. For free SEO research, connect this Mac to Proton VPN, confirm in the sidebar and use DuckDuckGo or Bing. Keep the VPN connected for scheduled searches and publishing. Saved VPN confirmation is a user declaration. Search HTML and availability can change. Missing results do not establish a rank.
-3. Try Mobile Bot in simulation before using a live phone. Check the selected work profile and signed-in account before scheduling posts. A new app installation uses Android’s existing package and does not duplicate sign-in data.
+3. Try Fleet in simulation before using a live phone. Check the selected work profile and signed-in account before scheduling posts. A new app installation uses Android’s existing package and does not duplicate sign-in data.
 
 ## Integration limits
 
@@ -15,7 +24,7 @@ The expanded dashboard passed all 91 isolated tests in `./venv/bin/python verify
 - Sign-ins remain in the original browser storage. Only theme, locale, language and currency are portable. Image OCR is for local tests. Browser challenges and SMS codes require manual completion.
 - FFmpeg processed local fixtures. Supplied scripts and ad remix cuts use estimated timings. Install mlx-audio separately for local voice cloning. The fallback uses the macOS system voice. Local lip sync requires a trusted LIPSYNC_COMMAND wrapper accepting {video}, {audio} and {output}. Remote processing sends media to LIPSYNC_ENDPOINT only when selected.
 - Live Android posting, external search and ad libraries, mail delivery, CMS publishing, indexing, voice models and GPU endpoints were not verified with real accounts. Check mail replies and opt-outs before follow-ups. Index notifications only indicate submission. Ad capture can fall back to still images. Automatic Meta watches require the page to stay open.
-- Headless Chrome loaded all nine pages at 390 and 1300 pixels using local data with external traffic blocked. Native Camoucat tests required browser permissions outside the development sandbox.
+- Headless Chrome loaded all five workbenches at 390 and 1300 pixels. With temporary storage and service doubles, browser checks exercised all three run cards, scheduling, report links, key editing and seven inline tools. The five-video check downloaded five distinct MP4s from a real FFmpeg render of a local test clip.
 
 ## Route checks
 
@@ -23,7 +32,14 @@ The expanded dashboard passed all 91 isolated tests in `./venv/bin/python verify
 GET /jobs [200]
 POST /jobs [202, 400, 422]
 GET /videos/{key} [200]
+GET /api/autopilot [200]
+POST /api/autopilot/schedule [200, 400]
+POST /api/autopilot/run [200, 400, 409]
+GET /autopilot [200]
 GET / [200]
+GET /growth [200]
+GET /studio [200]
+GET /fleet [200]
 GET /video [200]
 GET /shell.js [200]
 GET /style.css [200]
@@ -36,6 +52,7 @@ POST /api/settings/test/{service} [200]
 POST /api/video/batch-matrix [200, 400]
 GET /api/video/raw/{name} [200]
 GET /api/video/{key}/karaoke [200]
+POST /api/video/ingest [200, 400, 404, 422]
 GET /ads [200]
 GET /api/ads [200]
 POST /api/ads/watch [200]

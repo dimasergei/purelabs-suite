@@ -1,35 +1,42 @@
 ;(() => {
 const get = id => document.getElementById(id)
+// Standalone tool URLs remain usable as focused editors inside the workbenches.
+if(window.parent!==window && new URLSearchParams(location.search).get('panel')==='1'){
+ document.body.classList.add('inlineTool')
+ window.protonConfirmed=()=>parent.protonConfirmed()
+ window.fetch=(...args)=>parent.fetch(...args)
+ return
+}
+const owners={'/':'/autopilot','/video':'/studio','/ads':'/studio','/mobile':'/fleet','/antidetect':'/fleet','/seo':'/growth','/outreach':'/growth','/audit':'/growth'}
+const active=owners[location.pathname]||location.pathname
 const pages = [
- ['/', 'Command Center','M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
- ['/video','1. Video Factory','M3 5h18v14H3z M10 9l5 3-5 3z'],
- ['/mobile','2. Mobile Bot','M6 2h12v20H6z M11 18h2'],
- ['/antidetect','3. Browser Profiles','M2 4h20v16H2z M2 9h20 M6 6.5h1'],
- ['/seo','4. SEO &amp; Traffic','M3 20V4 M3 20h18 M7 15l5-6 3 3 6-8 M16 4h5v5'],
- ['/audit','5. Site Audit','M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M16 16l6 6 M6 10l3 3 5-6'],
- ['/outreach','6. Outreach','M3 5h18v14H3z M3 6l9 7 9-7'],
- ['/ads','7. Ad Swipe','M3 4h8v9H3z M14 4h7v5h-7z M3 16h8v4H3z M14 12h7v8h-7z'],
+ ['/autopilot','Autopilot','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M16 8l-2.5 5.5L8 16l2.5-5.5z'],
+ ['/growth','Growth','M3 18l6-7 4 4 8-10 M14 5h7v7'],
+ ['/studio','Studio','M3 5h18v14H3z M10 9l5 3-5 3z'],
+ ['/fleet','Fleet','M11 17H2V4h17v4M6 21h5 M14 10h8v11h-8z M17 18h2'],
  ['/settings','Settings','M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6']
 ]
 const icon = i => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${pages[i][2]}"/></svg>`
 document.body.insertAdjacentHTML('afterbegin', `<aside>
-<a class="brand" href="/"><svg width="28" height="28" viewBox="15 11 68 68" style="overflow:visible;flex-shrink:0">
+<a class="brand" href="/autopilot"><svg width="28" height="28" viewBox="15 11 68 68" style="overflow:visible;flex-shrink:0">
   <polygon points="28.5,39 39.5,39 33,58 22,58" fill="#111111"/>
   <polygon points="50,26 61,26 48,64 37,64" fill="#111111"/>
   <polygon points="65,32 76,32 67.1,58 56.1,58" fill="#111111"/>
 </svg>PureStudio</a>
 <button id="jump" aria-haspopup="dialog">Quick jump <kbd>⌘ K</kbd></button>
 <h2>Workspace</h2>
-<nav>${pages.map(([path,name],i)=>`<a href="${path}" ${location.pathname===path?'aria-current="page"':''}>${icon(i)}${name}</a>`).join('')}</nav>
+<nav>${pages.map(([path,name],i)=>`<a href="${path}" ${active===path?'aria-current="page"':''}>${icon(i)}${name}</a>`).join('')}</nav>
 <div class="health">
-<div>Server · <b id="server">Checking</b></div>
-<label>Proton VPN Active<input type="checkbox" role="switch" id="vpn"></label>
-<small id="vpnHelp">Turn on after connecting this Mac. Saves confirmation only.</small>
+<div><strong>System health</strong><button id="healthTest">Check</button></div>
+<small id="overviewHealth" role="status" hidden></small>
+<div>Server <b id="server">Checking</b></div>
+<label>Proton VPN<input type="checkbox" role="switch" id="vpn"></label>
+<small id="vpnHelp">Confirm after connecting this Mac.</small>
 <div>Android USB <b id="usb">Checking</b></div>
 </div></aside>
 <dialog aria-label="Quick jump" id="palette">
 <input type="search" aria-label="Search workspace" placeholder="Search workspace…" aria-describedby="jumpHelp" autofocus>
-<small id="jumpHelp">Type a page name, like Video, and press Return to open the first match.</small>
+<small id="jumpHelp">Type a view name, like Studio, and press Return to open the first match.</small>
 <nav aria-label="Search results"></nav>
 <p hidden>No matching pages</p>
 </dialog>`)
@@ -87,7 +94,7 @@ window.fetch=(input,init={})=>{
  headers.set('X-Proton-VPN-Active',String(toggle.checked))
  return nativeFetch(input,{...init,headers})
 }
-document.querySelectorAll('.flow article').forEach((card,i)=>card.insertAdjacentHTML('afterbegin',icon([1,2,4][i])))
+
 async function read(path){
  const response=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(8000)})
  if(!response.ok)throw Error(path)
@@ -97,29 +104,99 @@ function status(id,label,ok){
  get(id).textContent=label
  get(id).classList.toggle('ok',ok)
 }
-const guideSteps={
- '/':['Connect tools','/settings','Prepare a clip','/video','Schedule a post','/mobile'],
- '/mobile':['Check USB and cellular','/mobile#device','Choose a profile','/mobile#profile','Queue a task','/mobile#studio'],
- '/video':['Choose media','/video#url','Compose and caption','/video#studio','Review output','/video#jobs'],
- '/antidetect':['Create a profile','/antidetect#creator','Open the browser','/antidetect#profiles','Build a workflow','/antidetect#studio'],
- '/seo':['Research a term','/seo#intel','Edit a draft','/seo#draft','Queue indexing','/seo#indexQueue'],
- '/audit':['Connect VPN','#vpn','Set crawl limits','#crawl','Inspect results','#lastTool'],
- '/outreach':['Set up mail','/settings#key-SMTP_HOST','Collect prospects','#firstTool','Review placements','#lastTool'],
- '/ads':['Check connection','#vpn','Save a creative','#capture','Review your vault','#collection'],
- '/settings':['Enter credentials','#groups','Save changes','#saveKeys','Test services','#checks']
+
+// Keep the requested controls and their dependencies together. The direct
+// tool URLs still serve the complete original pages without these filters.
+const sections={
+ '/seo':{
+  intel:'intel', draft:'keyword draft publish recipient logs',
+  discovery:'discovery publication', indexQueue:'indexQueue publication',
+  recipient:'recipient',bulkPanel:'terms bulkPanel',
+  dripCampaign:'keyword draft publish dripCampaign recipient logs',
+  studio:'keyword draft publish recipient studio logs'
+ },
+ '/antidetect':{
+  creator:'creator profiles',launch:'profiles',cookieFormat:'profiles',sample:'sample',
+  logs:'logs',dataset:'profiles dataset studio',studio:'profiles dataset studio'
+ },
+ '/mobile':{
+  studio:'device minutes studio',target:'device target',progressive:'device minutes',
+  clip:'device clip postResult',logs:'logs'
+ },
+ '/outreach':{
+  urls:'urls filter prospect exportCSV',listing:'listing',
+  filter:'filter prospect exportCSV',monitor:'filter prospect exportCSV'
+ },
+ '/video':{
+  url:'url jobs',studio:'studio jobs',timeline:'timeline jobs',jobs:'jobs'
+ },
+ '/ads':{
+  collection:'count narrow collection empty',spyder:'capture spyder count narrow collection empty'
+ }
 }
-function installBanner(){
-const main=document.querySelector('main')
-const steps=guideSteps[location.pathname]||guideSteps['/']
-for(const [id,section] of [['firstTool',main.querySelector('section')],['lastTool',Array.from(main.querySelectorAll('section')).at(-1)]]){
- if(section){const anchor=document.createElement('span');anchor.id=id;section.before(anchor)}
+function focusTool(doc,path,id){
+ const keys=sections[path]?.[id]
+ const main=doc.querySelector('main')
+ const keep=new Set()
+ if(keys){
+  for(const key of keys.split(' ')){
+   let node=doc.getElementById(key)
+   while(node&&node.parentElement!==main)node=node.parentElement
+   if(node)keep.add(node)
+  }
+  if(path==='/video'){
+   keep.add(doc.getElementById('jobs').previousElementSibling)
+   if(id==='studio')keep.add(main.querySelector(':scope>details'))
+  }
+ }
+ for(const child of main.children){
+  if(!child.matches('script,template,style,#notice,#error')){
+   child.classList.toggle('outsideTool',keep.size>0&&!keep.has(child))
+  }
+ }
 }
-main.insertAdjacentHTML('afterbegin', '<div class="systemBanner"><strong>System Health</strong><span id="overviewHealth" role="status">Checking…</span><button class="alt" id="healthTest">Run health check</button><a href="/settings">Settings</a></div><div class="quickSteps"><b>Quick Start</b></div>')
-for(let i=0;i<6;i+=2){
- const a=document.createElement('a');a.textContent=(1+i/2)+' · '+steps[i];a.href=steps[i+1];main.querySelector('.quickSteps').append(a)
+// One reusable editor, independent of the active view's in-progress form state.
+let editor
+window.openTool=(path,anchor='')=>{
+ if(owners[path]!==active||path==='/')return
+ const main=document.querySelector('main')
+ if(!editor){
+  editor=document.createElement('div')
+  editor.className='toolEditor'
+  editor.innerHTML='<div><strong></strong><button type="button">Done</button></div><iframe></iframe>'
+  main.append(editor)
+  editor.querySelector('button').onclick=()=>{
+   const home=editor.opener
+   editor.remove()
+   editor=null
+   home?.focus()
+   window.dispatchEvent(new Event('toolclosed'))
+  }
+ }
+ const frame=editor.querySelector('iframe')
+ const title={'/seo':'SEO tools','/audit':'Crawl report','/outreach':'Outreach workspace','/ads':'Swipe file','/video':'Video Factory','/mobile':'Device controls','/antidetect':'Browser tools'}[path]
+ editor.querySelector('strong').textContent=frame.title=title
+ if(!editor.contains(document.activeElement))editor.opener=document.activeElement
+ function reveal(){
+  const doc=frame.contentDocument
+  if(!doc||!editor)return
+  const el=doc.getElementById(anchor.replace(/^#/,''))||doc.getElementById('studio')?.shadowRoot?.getElementById(anchor.replace(/^#/,''))||doc.querySelector('main')
+  if(!el)return
+  focusTool(doc,path,anchor.slice(1))
+  for(let n=el;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true
+  frame.contentWindow.scrollTo(0,Math.max(0,el.getBoundingClientRect().top+frame.contentWindow.scrollY-28))
+  editor.scrollIntoView({block:'start'})
+ }
+ const newCut=path==='/video'&&anchor==='#timeline'&&sessionStorage.getItem('pure.remix')
+ if(!newCut&&frame.dataset.path===path&&frame.contentWindow.location.pathname===path)reveal()
+ else{
+  frame.dataset.path=path
+  frame.onload=reveal
+  frame.src=path+'?panel=1'+(newCut?'&edit='+Date.now():'')+(anchor.startsWith('#')?anchor:'')
+ }
 }
 get('healthTest').onclick=async()=>{
- tested=true
+ get('overviewHealth').hidden=false
  const output=get('overviewHealth'),btn=get('healthTest')
  btn.disabled=true;output.textContent='Checking local services…'
  const names=['Ollama','ADB','Playwright','Camoufox']
@@ -132,10 +209,6 @@ get('healthTest').onclick=async()=>{
  output.textContent=rows.join(' · ')
  btn.disabled=false
 }
-}
-let tested=false
-if(document.querySelector('main'))installBanner()
-else document.addEventListener('DOMContentLoaded',installBanner)
 async function monitor(){
  await Promise.all([
   read('/api/mobile/devices').then(()=>status('server','Online',true),()=>status('server','Offline',false)),
@@ -144,7 +217,6 @@ async function monitor(){
    status('usb',ready?'Connected':rows.length?'Not ready':'Disconnected',ready)
   },()=>status('usb','Unavailable',false))
  ])
- if(!tested&&get('overviewHealth'))get('overviewHealth').textContent='Server '+get('server').textContent+' · Android '+get('usb').textContent
  setTimeout(monitor,15000)
 }
 monitor()
@@ -170,7 +242,7 @@ function renderFeed(){
   const [type,title,detail,url,at]=group[i]
   const row=document.createElement('tr')
   row.dataset.source=type
-  row.innerHTML='<td>'+icon(type)+['','Video','Mobile','Browser','SEO'][type]+'</td><td><strong></strong></td><td><span></span></td><td><small></small></td>'
+  row.innerHTML='<td>'+icon([0,2,3,3,1][type])+['','Video','Mobile','Browser','SEO'][type]+'</td><td><strong></strong></td><td><span></span></td><td><small></small></td>'
   row.querySelector('strong').textContent=title
   row.querySelector('small').textContent=at?new Date(at.replace(' ','T')+'Z').toLocaleString():'—'
   const content=row.querySelector('span')

@@ -1,6 +1,7 @@
 """Matrix rendering via the dashboard's serialized video job queue."""
 
 import asyncio
+import subprocess
 from itertools import product
 from pathlib import Path
 from typing import Literal
@@ -8,7 +9,14 @@ from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    model_validator,
+)
 
 from . import caption_and_compose as compose
 from . import timeline, tts_captions
@@ -180,3 +188,101 @@ def captions(key: str):
     ):
         raise HTTPException(404, "No karaoke track for this job.")
     return FileResponse(path, filename=path.name)
+
+
+class Ingest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    source: str = Field("", max_length=255)
+    url: HttpUrl | None = None
+    ad_id: str = Field("", max_length=128)
+    vpn: bool = False
+
+    @model_validator(mode="after")
+    def single_source(self):
+        if sum(map(bool, (self.source, self.ad_id, self.url))) != 1:
+            raise ValueError("Choose one local clip, saved ad or video URL.")
+        return self
+
+
+def validate_source_url(url: HttpUrl):
+    if url.username is not None or url.password is not None:
+        raise HTTPException(400, "Paste a public video link without credentials.")
+    host = (url.host or "").lower().rstrip(".")
+    if any(
+        label
+        in {
+            "instagram",
+            "instagr",
+            "cdninstagram",
+            "tiktok",
+            "tiktokcdn",
+            "tiktokv",
+            "musical",
+        }
+        for label in host.split(".")
+    ):
+        raise HTTPException(
+            400, "Use a physical Android phone for Instagram and TikTok."
+        )
+
+
+def imported_video(item):
+    from . import scraper
+
+    if not item.url:
+        if item.source not in compose.files("raw_videos", compose.VIDEO):
+            raise HTTPException(404, "Choose a local video.")
+        return compose.DATA / "raw_videos" / item.source
+    if not item.vpn:
+        raise HTTPException(400, "Connect Proton VPN and confirm first.")
+    validate_source_url(item.url)
+    try:
+        path = scraper.download(str(item.url))
+    except ValueError as exc:
+        raise HTTPException(400, "Use a public video URL.") from exc
+    except Exception as exc:
+        raise HTTPException(
+            502, "Download failed. Choose a local file or check the public video link."
+        ) from exc
+    if path.suffix.lower() not in compose.VIDEO:
+        raise HTTPException(422, "Choose a supported video format.")
+    return path
+
+
+@router.post("/ingest")
+def ingest(item: Ingest):
+    """Prepare editable media. Sending it to an external processor always requires a later action."""
+    if item.ad_id:
+        from ad_swipe import api as ads
+
+        try:
+            return ads.remix(item.ad_id)
+        except HTTPException as exc:
+            if exc.status_code != 422:
+                raise
+        # Keep a usable video when the ad has no spoken content or Whisper is unavailable.
+        import shutil
+
+        path = Path(ads.asset(item.ad_id, "media").path)
+        folder = compose.DATA / "raw_videos"
+        folder.mkdir(exist_ok=True, parents=True)
+        path = shutil.copyfile(path, folder / ("remix-" + uuid4().hex + path.suffix))
+        script = ads.find(item.ad_id)["copy"] or ""
+        warning = "Speech unavailable. Review the saved copy or enter a script for the Mac voice."
+    else:
+        path = imported_video(item)
+        try:
+            words, _ = compose.word_timings(path)
+            script = " ".join(word for word, _, _ in words)
+            warning = ""
+        except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
+            script = ""
+            warning = "Speech unavailable. Enter a script for the Mac voice."
+    return {
+        "source": path.name,
+        "script": script,
+        "warning": warning,
+        "cuts": {
+            "body": {"source": path.name, "start": 0, "end": None, "text": script}
+        },
+    }

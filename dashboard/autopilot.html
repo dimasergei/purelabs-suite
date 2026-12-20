@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Autopilot · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+#scheduleBox{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#scheduleBox label{display:flex;align-items:center;gap:10px;margin:0;font-size:14px}
+#schedule{appearance:none;border:0;padding:3px;margin:0;border-radius:20px;background:#b7b7be;width:42px;height:24px;cursor:pointer}
+#schedule:before{content:'';display:block;height:18px;width:18px;background:#fff;border-radius:50%;box-shadow:0 1px 3px #0002}
+#schedule:checked{background:#28ad58}
+#schedule:checked:before{transform:translateX(18px)}
+#plan{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;padding:14px 20px}
+#plan label{margin:0;min-width:0}
+#plan label:first-child{flex:1 1 160px}
+#plan label:nth-child(2){flex:4 1 360px}
+#plan input,#plan textarea{background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;margin:0;padding:5px 0}
+#runCards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0}
+#runCards article{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+#runCards h2{font-size:19px;margin-top:4px}
+#runCards p{font-size:14px;line-height:1.5;margin:0 0 auto}
+#runCards button,#runCards label{width:100%;margin:0}
+#runCards input{margin:0}
+#runCards .runGlyph{display:grid;place-items:center;border-radius:13px;width:42px;height:42px;color:#1267c2;background:#e7f1ff}
+#runCards article:nth-child(2) .runGlyph{background:#f1eaff;color:#7654c9}
+#runCards article:last-child .runGlyph{background:#dff6ee;color:#177556}
+.runGlyph svg{width:24px;height:24px}
+#liveHeader{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#liveHeader .segments{margin:0}
+#liveHeader select{width:auto;max-width:100%;margin:0}
+#output{max-height:310px;overflow:auto;margin-top:12px}
+#output li{display:flex;align-items:baseline;gap:10px;border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+#output li:before{content:'';background:#b4bac3;flex:none;width:6px;height:6px;border-radius:50%}
+#output li:last-child:before{background:#1f9e51}
+#activity .heading{margin:12px 0}
+#activity .activity{max-height:310px}
+#filters button{padding:6px 10px}
+#filters button[aria-pressed=true]{color:white;background:var(--ink)}
+#plan textarea{display:block;resize:vertical;min-height:31px;field-sizing:content}
+#plan button{margin-top:12px}
+#planNote{margin:8px 0 0;font-size:12px}
+@media(max-width:1020px){#runCards{grid-template-columns:1fr}#runCards article{display:grid;grid-template-columns:42px 1fr minmax(125px,25%);align-items:center}#runCards .runGlyph{grid-row:1/3}#runCards p{grid-column:2}#runCards button{grid-column:3;grid-row:1/3}#runCards label{grid-column:2/4}}
+@media(max-width:620px){#runCards article{display:flex;gap:9px;align-items:flex-start}#runCards .runGlyph{display:none}#plan button{margin:0}}
+</style>
+<body>
+<main class="bench">
+<header class="benchHead">
+<div><h1>Autopilot</h1><p>Run a task now or schedule daily research for your site.</p></div>
+<div id="scheduleBox"><span id="next" class="pill">Checking schedule…</span><label>24/7<input type="checkbox" role="switch" id="schedule" disabled aria-label="24/7 daily growth loop"></label></div>
+</header>
+<form id="plan" class="panel">
+<label>Website<input id="target" required autocomplete="off"></label>
+<label>Keywords · separate with commas<textarea id="keywords" rows="1" required></textarea></label>
+<button id="savePlan" hidden>Save changes</button>
+</form>
+<p id="planNote">Scheduling runs the Daily Growth Loop now and every 24 hours while PureStudio is open. Keep Proton VPN connected.</p>
+<p id="feedback" role="alert"></p>
+<div id="runCards">
+<article class="panel">
+<span class="runGlyph"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9a8 8 0 0 0-14-3L3 9m0-5v5h5m-4 6a8 8 0 0 0 14 3l3-3m0 5v-5h-5"/></svg></span>
+<h2>Daily Growth Loop</h2>
+<p>Check your top 10 visibility, save new keyword ideas and scan for on-page issues.</p>
+<small>Free search · No publishing</small>
+<button class="primary" data-run="daily">Run growth loop</button>
+</article>
+<article class="panel">
+<span class="runGlyph"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4z M10 9l5 3-5 3z"/></svg></span>
+<h2>Link → 5 Videos</h2>
+<p>Turn a clip you own into five vertical MP4s with Video Factory.</p>
+<label><input type="url" id="link" aria-label="Video URL" placeholder="Paste a video URL"></label>
+<button data-run="videos">Create five videos</button>
+</article>
+<article class="panel">
+<span class="runGlyph"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6M7 10l2 2 4-4"/></svg></span>
+<h2>SEO Fixer</h2>
+<p>Find broken links and missing metadata. Review suggested edits before you change your site.</p>
+<small>Up to 10 pages · Read only</small>
+<button data-run="fixer">Find fixes</button>
+</article>
+</div>
+<div class="panel">
+<div id="liveHeader">
+<div class="segments"><button aria-pressed="true" id="showRuns">Live output</button><button aria-pressed="false" id="showActivity">All activity</button></div>
+<select id="history" hidden aria-label="Recent runs"></select>
+</div>
+<div id="runs"><p role="status" id="progress"></p><ol id="output"></ol></div>
+<div id="activity" hidden>
+<div class="heading activity-head"><h2>Recent activity</h2><small id="sync">Connecting…</small>
+<div id="filters" role="group" aria-label="Filter recent activity">
+<button aria-pressed="true">All</button><button>Video</button><button>Mobile</button><button>Browser</button><button>SEO</button>
+</div></div>
+<div class="activity"><table aria-label="Recent activity">
+<thead><tr><th>Tool</th><th>Event</th><th>Details</th><th>Time</th></tr></thead>
+<tbody id="feed"></tbody></table></div>
+</div>
+</div>
+</main>
+<script src="/shell.js"></script>
+<script>
+;(()=>{
+const el=id=>document.getElementById(id)
+const labels={daily:'Daily Growth Loop',videos:'Link → 5 Videos',fixer:'SEO Fixer'}
+let plan,selected,history=[],saving=false,pending=false,last='',sequence=0
+const form=()=>({target:el('target').value.trim(),keywords:el('keywords').value.split(/[,\n]/).map(x=>x.trim()).filter(Boolean),vpn:protonConfirmed()})
+async function api(path='',body){
+ const response=await fetch('/api/autopilot'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+ const data=await response.json()
+ if(!response.ok)throw Error(Array.isArray(data.detail)?data.detail.map(d=>d.loc.at(-1)+' · '+d.msg).join(' / '):data.detail)
+ return data
+}
+function showActivity(visible){
+ el('showActivity').setAttribute('aria-pressed',String(visible))
+ el('showRuns').setAttribute('aria-pressed',String(!visible))
+ el('runs').hidden=visible;el('activity').hidden=!visible
+ el('history').hidden=visible||!history.length
+}
+el('showActivity').onclick=()=>showActivity(true)
+el('showRuns').onclick=()=>showActivity(false)
+function display(){
+ const run=history.find(r=>r.id===selected)||history[0]
+ const value=JSON.stringify(run)
+ if(last===value)return
+ last=value
+ const output=el('output')
+ output.replaceChildren()
+ if(!run){
+  el('progress').textContent='Ready. Start a run to see each step here.'
+  return
+ }
+ el('history').value=run.id
+ const badge=document.createElement('span')
+ badge.className='pill';badge.dataset.state=run.state;badge.textContent=run.state
+ el('progress').replaceChildren(badge,'  '+labels[run.kind]+' · '+run.target)
+ for(const m of run.messages){
+  const line=document.createElement('li'),text=document.createElement(m.href?'a':'span')
+  if(m.href)text.href=m.href
+  text.textContent=m.text
+  line.append(text);output.append(line)
+ }
+ if(run.state==='Complete'&&run.videos.length){
+  const line=document.createElement('li')
+  run.videos.forEach((id,i)=>{
+   const a=document.createElement('a');a.href='/videos/'+id;a.textContent='Video '+(i+1);line.append(a)
+  })
+  output.append(line)
+ }
+ output.scrollTop=run.state==='Running'?output.scrollHeight:0
+}
+el('history').onchange=()=>{selected=+el('history').value;display()}
+function controls(){
+ for(const btn of document.querySelectorAll('[data-run]')){
+  const active=history.find(r=>r.kind===btn.dataset.run&&['Running','Queued'].includes(r.state))
+  btn.dataset.label??=btn.textContent
+  btn.disabled=pending||saving||!!active||!plan
+  btn.textContent=active?active.state+'…':btn.dataset.label
+ }
+ el('schedule').disabled=saving||!plan
+}
+async function refresh(){
+ const id=++sequence,data=await api()
+ if(id!==sequence)return
+ if(!saving){
+  plan=data.plan
+  if(el('savePlan').hidden&&!el('plan').contains(document.activeElement)){
+   el('target').value=plan.target
+   el('keywords').value=plan.keywords.join(', ')
+  }
+  el('schedule').checked=plan.enabled
+  el('next').classList.toggle('ready',plan.enabled)
+  el('next').textContent=plan.enabled?'Next · '+new Date(plan.due*1000).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Schedule off'
+ }
+ const options=rows=>rows.map(r=>r.id+'-'+r.state).join()
+ if(options(history)!==options(data.runs)){
+  el('history').replaceChildren(...data.runs.map(r=>new Option(labels[r.kind]+' · '+new Date(r.created*1000).toLocaleString()+' · '+r.state,r.id)))
+  el('history').hidden=!el('activity').hidden||!data.runs.length
+  if(!data.runs.some(r=>r.id===selected))selected=null
+  if(selected)el('history').value=selected
+ }
+ history=data.runs
+ controls();display()
+}
+function error(e){el('feedback').textContent=e.message}
+async function schedule(enabled){
+ saving=true;controls()
+ try{
+  el('feedback').textContent=''
+  const values=!enabled&&plan.enabled?{target:plan.target,keywords:plan.keywords}:form()
+  plan=await api('/schedule',{...values,enabled})
+  if(enabled)selected=null
+  if(values.vpn!==undefined)el('savePlan').hidden=true
+ }catch(e){error(e);el('schedule').checked=plan.enabled}
+ finally{saving=false;controls()}
+ await refresh()
+}
+el('plan').oninput=()=>el('savePlan').hidden=false
+el('plan').onsubmit=e=>{e.preventDefault();schedule(plan.enabled).catch(error)}
+el('schedule').onchange=e=>schedule(e.target.checked).catch(error)
+for(const btn of document.querySelectorAll('[data-run]'))btn.onclick=async()=>{
+ pending=true;controls()
+ try{
+  const kind=btn.dataset.run
+  const result=await api('/run',{...form(),kind,url:kind==='videos'?el('link').value.trim():null})
+  el('feedback').textContent=''
+  selected=result.id;showActivity(false)
+  await refresh()
+ }catch(e){error(e)}finally{pending=false;controls()}
+}
+async function poll(){
+ try{if(!document.hidden)await refresh()}catch(e){error(e)}
+ setTimeout(poll,history.some(r=>['Running','Queued'].includes(r.state))?1500:6000)
+}
+controls();poll()
+})()
+</script></body></html>
