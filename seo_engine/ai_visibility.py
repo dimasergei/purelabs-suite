@@ -4,11 +4,13 @@ One answer URL is one observation across all time. An operator must inspect the
 answer in public first. This module validates input shape and provenance markers,
 not the contents of an external page. It never infers citations from a SERP.
 """
+import csv
+import io
 import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -48,7 +50,7 @@ _PROMPTS = (
 
 def _url(raw):
     if (not isinstance(raw, str) or len(raw) > 1024 or not raw.isascii()
-            or re.search(r'[\s?#%\\;:"<>@\x00-\x1f\x7f]', raw.removeprefix("https://"))
+            or re.search(r'[\s?#%\\;:"<>@|\x00-\x1f\x7f]', raw.removeprefix("https://"))
             or not raw.startswith("https://") or _SECRET.search(raw)):
         raise ValueError("Use a public HTTPS URL without credentials, escapes, query or fragment.")
     parts = urlsplit(raw)
@@ -82,7 +84,7 @@ def _answer(provider, raw):
 
 def _observed(raw):
     if not isinstance(raw, str) or not re.fullmatch(
-            r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:\d\d)", raw):
+            r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:[0-5]\d)", raw):
         raise ValueError("Provide an ISO 8601 observation timestamp with a timezone.")
     try:
         when = datetime.fromisoformat(raw).astimezone(UTC)
@@ -123,45 +125,99 @@ def _decode(row):
     return dict(row, cited_urls=json.loads(row["cited_urls"]), mentioned=bool(row["mentioned"]))
 
 
-def record(data: dict) -> dict:
-    """Save an explicitly confirmed observation. Replaying the same URL never adds a vote."""
-    item = _validate(data)
+@contextmanager
+def _writer():
+    """Manual and CSV entries share validation, conflict handling and a transaction."""
     path = store.ROOT / "seo.sqlite"
     if path.is_symlink():
         raise ValueError("Use local storage for AI evidence.")
     with closing(sqlite3.connect(path, timeout=5)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS ai_answer_evidence(
             answer_url TEXT PRIMARY KEY, provider TEXT NOT NULL, prompt TEXT NOT NULL,
             cited_urls TEXT NOT NULL, mentioned INTEGER NOT NULL CHECK(mentioned IN (0,1)),
             observed_at TEXT NOT NULL)""")
         db.execute("""CREATE INDEX IF NOT EXISTS ai_answer_recent
                       ON ai_answer_evidence(observed_at DESC,answer_url)""")
-        result = db.execute("""INSERT INTO ai_answer_evidence
-            (answer_url,provider,prompt,cited_urls,mentioned,observed_at)
-            VALUES(:answer_url,:provider,:prompt,:cited_urls,:mentioned,:observed_at)
-            ON CONFLICT(answer_url) DO NOTHING""", dict(item, cited_urls=json.dumps(item["cited_urls"])))
-        if result.rowcount:
-            return {"saved": True, "observation": item}
-        previous = _decode(db.execute("SELECT * FROM ai_answer_evidence WHERE answer_url=?",
-                                      (item["answer_url"],)).fetchone())
-        if (previous["prompt"] != item["prompt"] or previous["mentioned"] != item["mentioned"]
-                or set(previous["cited_urls"]) != set(item["cited_urls"])):
-            raise ValueError("This answer URL already has different evidence. Check the original entry.")
-        return {"saved": False, "observation": previous}
+        db.execute("""CREATE INDEX IF NOT EXISTS ai_answer_pair
+                      ON ai_answer_evidence(provider, prompt COLLATE NOCASE, observed_at DESC)""")
+        yield db
+
+
+def _insert(db, item):
+    result = db.execute("""INSERT INTO ai_answer_evidence
+        (answer_url,provider,prompt,cited_urls,mentioned,observed_at)
+        VALUES(:answer_url,:provider,:prompt,:cited_urls,:mentioned,:observed_at)
+        ON CONFLICT(answer_url) DO NOTHING""", dict(item, cited_urls=json.dumps(item["cited_urls"])))
+    if result.rowcount:
+        return {"saved": True, "observation": item}
+    previous = _decode(db.execute("SELECT * FROM ai_answer_evidence WHERE answer_url=?",
+                                  (item["answer_url"],)).fetchone())
+    if (previous["prompt"] != item["prompt"] or previous["mentioned"] != item["mentioned"]
+            or set(previous["cited_urls"]) != set(item["cited_urls"])):
+        raise ValueError("This answer URL already has different evidence. Check the original entry.")
+    return {"saved": False, "observation": previous}
+
+
+def record(data: dict) -> dict:
+    """Save an explicitly confirmed observation. Replaying the same URL never adds a vote."""
+    item = _validate(data)
+    with _writer() as db:
+        return _insert(db, item)
+
+
+def import_csv(text: str) -> dict:
+    """Require explicit review and an actual observation timestamp on every row."""
+    if not isinstance(text, str) or len(text.encode("utf-8")) > 2 * 1024 * 1024:
+        raise ValueError("Provide a CSV file of at most 2 MiB.")
+    reader = csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""), strict=True)
+    items = []
+    try:
+        columns = next(reader, [])
+        if set(columns) != _FIELDS or len(columns) != len(_FIELDS):
+            raise ValueError("Expected provider,prompt,answer_url,cited_urls,mentioned,confirmed,observed_at.")
+        for row in reader:
+            if not row:
+                continue
+            if len(items) >= _WINDOW:
+                raise ValueError("Import at most 1,000 observed answers at a time.")
+            if len(row) != len(columns):
+                raise ValueError(f"Line {reader.line_num} needs all seven fields.")
+            data = dict(zip(columns, row))
+            if data["confirmed"] != "true" or data["mentioned"] not in {"true", "false"}:
+                raise ValueError(f"Line {reader.line_num} needs confirmed=true and mentioned=true or false.")
+            data.update(confirmed=True, mentioned=data["mentioned"] == "true",
+                        cited_urls=data["cited_urls"].split("|") if data["cited_urls"] else [])
+            try:
+                items.append((reader.line_num, _validate(data)))
+            except ValueError as exc:
+                raise ValueError(f"Line {reader.line_num} · {exc}") from None
+    except csv.Error:
+        raise ValueError(f"Malformed CSV near line {reader.line_num}.") from None
+    if not items:
+        raise ValueError("No observed answers in this CSV.")
+    saved = 0
+    with _writer() as db:
+        for line, item in items:
+            try:
+                saved += int(_insert(db, item)["saved"])
+            except ValueError:
+                raise ValueError(f"Line {line} conflicts with earlier evidence. No rows saved.") from None
+    return dict(saved=saved, duplicates=len(items) - saved, rows=len(items))
 
 
 def _rows():
     path = store.ROOT / "seo.sqlite"
     if not path.is_file() or path.is_symlink():
-        return [], 0
+        return [], 0, {}
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA trusted_schema=OFF")
         if not db.execute("""SELECT 1 FROM sqlite_master WHERE type='table'
                            AND name='ai_answer_evidence'""").fetchone():
-            return [], 0
+            return [], 0, {}
         items, seen, ignored = [], set(), 0
         for row in db.execute("""SELECT provider,prompt,answer_url,cited_urls,mentioned,observed_at
             FROM ai_answer_evidence ORDER BY observed_at DESC, answer_url LIMIT ?""", (_WINDOW,)):
@@ -173,7 +229,27 @@ def _rows():
             if item["answer_url"] not in seen:
                 items.append(item)
                 seen.add(item["answer_url"])
-        return items, ignored
+        # Older monitored pairs may have fallen outside the reporting window.
+        # A replay must never make their last review look more recent.
+        latest = {}
+        prompts = [p.casefold() for p in _PROMPTS]
+        for item in items:
+            latest.setdefault((item["provider"], item["prompt"].casefold()), item["observed_at"])
+        if len(items) + ignored >= _WINDOW:
+            for provider in _SHARES:
+                for prompt in prompts:
+                    pair = (provider, prompt)
+                    if pair in latest:
+                        continue
+                    row = db.execute("""SELECT * FROM ai_answer_evidence
+                        WHERE provider=? AND prompt=? COLLATE NOCASE
+                        ORDER BY observed_at DESC LIMIT 1""", pair).fetchone()
+                    if row:
+                        try:
+                            latest[pair] = _validate(dict(_decode(row), confirmed=True))["observed_at"]
+                        except (ValueError, TypeError, RecursionError):
+                            continue
+        return items, ignored, latest
 
 
 def _hosts(item):
@@ -204,11 +280,55 @@ def _group(items, field):
     return [{field: name, **_stats(rows)} for name, rows in sorted(groups.items())]
 
 
+def _queue(latest):
+    today = datetime.now(_ZONE).date()
+    queue = []
+    for provider in _SHARES:
+        for prompt in _PROMPTS:
+            last = latest.get((provider, prompt.casefold()))
+            age = (today - datetime.fromisoformat(last).astimezone(_ZONE).date()).days if last else None
+            if age == 0:
+                continue
+            queue.append(dict(provider=provider, prompt=prompt, last_observed_at=last,
+                              days_since_review=age, status="overdue" if last else "unmeasured"))
+    return sorted(queue, key=lambda r: r["last_observed_at"] or "")
+
+
+def _changes(items):
+    """Compare consecutive dated answers only within the same provider and prompt."""
+    histories = defaultdict(list)
+    for item in items:
+        histories[item["provider"], item["prompt"]].append(item)
+
+    def change(before, after):
+        if before == after:
+            return "retained" if after else "absent"
+        return "gained" if after else "lost"
+
+    comparisons = []
+    for history in histories.values():
+        counts = Counter(r["observed_at"] for r in history)
+        for now, prior in zip(history, history[1:]):
+            if counts[now["observed_at"]] != 1 or counts[prior["observed_at"]] != 1:
+                continue  # A tie provides no order, even if URLs happen to sort.
+            before, after = set(prior["cited_urls"]), set(now["cited_urls"])
+            comparisons.append(dict(
+                provider=now["provider"], prompt=now["prompt"], observed_at=now["observed_at"],
+                previous_at=prior["observed_at"], answer_url=now["answer_url"],
+                previous_url=prior["answer_url"],
+                direct=change(_SITE in prior["hosts"], _SITE in now["hosts"]),
+                wordpress=change(_BLOG in prior["hosts"], _BLOG in now["hosts"]),
+                mention=change(prior["mentioned"], now["mentioned"]),
+                added_urls=" | ".join(sorted(after - before)),
+                removed_urls=" | ".join(sorted(before - after))))
+    return sorted(comparisons, key=lambda row: row["observed_at"], reverse=True)[:200]
+
+
 def snapshot(domain="getpurelabs.com") -> dict:
     """Summarize up to the latest 1,000 distinct manually observed public answers."""
     if not isinstance(domain, str) or domain.lower().removeprefix("www.") != _SITE:
         raise ValueError("The AI evidence ledger tracks getpurelabs.com only.")
-    items, ignored = _rows()
+    items, ignored, latest = _rows()
     for item in items:
         item["hosts"] = sorted(_hosts(item))
         item["date"] = datetime.fromisoformat(item["observed_at"]).astimezone(_ZONE).date().isoformat()
@@ -239,8 +359,11 @@ def snapshot(domain="getpurelabs.com") -> dict:
                 sources=[dict(host=host, answers=n, voice_pct=_pct(n, counts.total()))
                          for host, n in counts.most_common(200)],
                 opportunities=sorted(opportunities, key=lambda o: o["priority"])[:20],
-                suggested_prompts=list(_PROMPTS),
+                suggested_prompts=list(_PROMPTS), prompt_queue=_queue(latest),
+                answer_changes=_changes(items),
                 method=("Manually recorded public answers, latest 1,000 distinct answer URLs. "
                         "Dates use Toronto time. Citation rate is the percentage of answers citing "
                         "getpurelabs.com. Voice share counts each cited host once per answer across "
-                        "all sources. Empty denominators are unmeasured. No independent fetching."))
+                        "all sources. Empty denominators are unmeasured. No independent fetching. "
+                        "The daily queue flags missed Toronto dates. Comparisons cover up to 200 "
+                        "consecutive answer pairs by provider and prompt, skipping timestamp ties."))

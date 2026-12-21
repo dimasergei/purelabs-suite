@@ -28,6 +28,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(asyncio.get_running_loop(), "getaddrinfo",
                                        side_effect=AssertionError("No DNS")))
         self.enterContext(patch.object(earned, "_SEEDS", ()))
+        self.scan = self.enterContext(patch.object(campaigns.publisher_research, "scan", return_value={}))
         self.watches = campaigns._WATCH
         self.enterContext(patch.object(campaigns, "_WATCH", ()))
         self.now = self.enterContext(patch.object(campaigns, "time")).time
@@ -117,7 +118,9 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         stats = engine.overview()["campaign"]
         self.assertEqual(stats["interval"], self.interval)
         self.assertEqual(stats["search_after"], self.start + 3600)
-        self.assertEqual(stats["goal"]["current"], 1)
+        self.assertEqual(stats["tiers"][0]["regular"], 1)
+        self.assertEqual(stats["goal"]["current"], 0)
+        self.assertEqual(stats["qualification"][0]["state"], "Outside educational scope")
         self.assertEqual(stats["rotation"], 7)
         self.search.assert_not_awaited()
         self.now.return_value = self.start + 3600
@@ -146,6 +149,38 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         await campaigns.run_due()
         self.assertEqual(engine.overview()["campaign"]["failures"], 0)
 
+    async def test_history_preserves_last_search_and_activity_on_cooldown(self):
+        self.schedule()
+        def stopped(pages, *, review, **_):
+            review.queries = 1
+            review.stopped = "Search HTTP 429"
+            return []
+        self.search.side_effect = stopped
+        await campaigns.run_due()
+        self.now.return_value += self.interval
+        self.scan.return_value = {"checked":1,"invitations":1}
+        await campaigns.run_due()
+        self.assertEqual(self.scan.await_count, 2)
+        self.search.assert_awaited_once()
+        log = campaigns.activity()
+        self.assertIn("Search HTTP 429", log["summary"])
+        self.assertEqual(log["passes"][0]["search_state"], "Cooldown")
+        self.assertEqual(log["metrics"]["searches"], 1)
+        self.assertEqual(log["metrics"]["invitation_matches"], 1)
+        self.now.return_value += 8 * 86400
+        self.assertFalse(campaigns.activity()["passes"])
+
+    async def test_market_sweeps_and_suppression(self):
+        self.schedule()
+        for i in range(4):
+            await campaigns.run_due()
+            self.now.return_value += self.interval
+        reviews = [call.kwargs["review"] for call in self.search.await_args_list]
+        self.assertTrue({"rsc.org","umich.edu"} <= reviews[0].exclude)
+        self.assertEqual({(r.engine, r.country) for r in reviews},
+                         {(e,c) for e in ("bing","duckduckgo") for c in ("CA","US")})
+        self.assertEqual(len({campaigns._market(i*14, 14) for i in range(4)}), 4)
+
     async def test_discovery_shares_one_verification_budget(self):
         self.schedule()
         pairs = [(f"https://journal{i}.example/article", self.home)
@@ -167,9 +202,16 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
 
     async def test_three_rounds_follow_only_verified_parents(self):
         first = campaigns.targets({"links": []}, 0)[0]
+        from site_auditor import report
+        key = report.start(self.home, "{}")
+        report.save(key, report.Page(first, 0, status=200, canonical=first, final_url=first,
+                                     in_sitemap=True, content_hash="content"))
+        report.finish(key, "Complete", "", {first}, True)
         edges = [(self.article, first), (self.guide, self.article), (self.issue, self.guide)]
         for source, target in edges:
             self.page(source, target)
+        self.pages[self.article] = 200, httpx.Headers({"content-type":"text/html"}), (
+            f'<article><a href="{first}">Pure Labs study</a></article>').encode()
         self.search.side_effect = lambda pages, **_: [(s, t) for s, t in edges if t in pages]
         self.schedule()
         for i, (_, target) in enumerate(edges):
@@ -197,9 +239,16 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
                          {"tracking": False, "current": 0, "target": 300})
         duplicate = "https://news.library.example/other"
         old = "https://archive.journal.example/new"
-        self.search.return_value = [(page, self.home) for page in (self.guide, duplicate, old)]
+        from site_auditor import report
+        target = campaigns._RESOURCES[0]
+        key = report.start(self.home, "{}")
+        report.save(key, report.Page(target, 0, status=200, canonical=target, final_url=target,
+                                     in_sitemap=True, content_hash="content"))
+        report.finish(key, "Complete", "", {target}, True)
+        self.search.return_value = [(page, target) for page in (self.guide, duplicate, old)]
         for page, dest in self.search.return_value:
-            self.page(page, dest)
+            self.pages[page] = 200, httpx.Headers({"content-type":"text/html"}), (
+                f'<article><a href="{dest}">Pure Labs study</a></article>').encode()
         await campaigns.run_due()
         stats = engine.overview()["campaign"]
         self.assertEqual(stats["tiers"][0]["regular"], 2)
@@ -214,6 +263,22 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         with engine.database() as conn:
             self.assertEqual([r[0] for r in conn.execute("SELECT domain FROM campaign_baseline")],
                              ["journal.example"])
+
+    async def test_legacy_or_unattributed_links_and_bad_targets_get_no_goal_credit(self):
+        self.schedule()
+        target = campaigns._RESOURCES[0]
+        with engine.database() as db:
+            campaigns._baseline(db)
+            row = dict(tier=1, source=self.article, target=target, kind="regular", checked="now",
+                       directory=False, restricted=False, rel=[], robots_restricted=False, anchor="Pure Labs")
+            with patch("seo_engine.citation_coverage._audit",return_value={target:("checked",200,"today")}):
+                for change in [dict(target=self.home),dict(target=self.home+"product/example"), dict(anchor=None),
+                               dict(anchor="General guide"),dict(anchor="Pure LabsX"),dict(rel=["ugc"]),
+                               dict(robots_restricted=True),dict(kind="restricted"),dict(directory=True)]:
+                    self.assertEqual(campaigns._goal(db, {"links":[row|change]}, [])["current"], 0)
+            evidence = []
+            self.assertEqual(campaigns._goal(db, {"links":[row]}, evidence)["current"], 0)
+            self.assertEqual(evidence[0]["state"], "Check final destination")
 
     async def test_contacted_publishers_are_monitored_but_never_queued_for_outreach(self):
         for site in ("montana.edu", "opensciencestudies.eu", "rwu.edu"):

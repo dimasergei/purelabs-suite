@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import sqlite3
 from collections import defaultdict
@@ -14,7 +15,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from outreach_crm import db
-from seo_engine import indexnow, store
+from seo_engine import indexnow, link_history, store
 from seo_engine.api import queue
 from site_auditor import crawler
 from site_auditor.api import Options
@@ -158,6 +159,14 @@ def _hidden(node):
 
 def _inspect(url, headers, body, *, directory=False):
     soup = BeautifulSoup(body, "html.parser")
+    # A nominal 200 can be an interstitial or an empty client-side shell.
+    # Neither is reliable evidence of a previously visible link being removed.
+    if (not soup.get_text(strip=True) or headers.get("cf-mitigated", "").lower() == "challenge"
+            or soup.select_one('meta[http-equiv="refresh" i], form#challenge-form')
+            or (soup.title and re.search(r"(?i)^(?:just a moment|access denied|verify you are human|"
+                                         r"attention required|sign in|log in|forbidden)\b",
+                                         soup.title.get_text(strip=True)))):
+        return None
     robots = [headers.get("x-robots-tag", "")]
     robots.extend(tag["content"] for tag in soup.select("meta[name][content]")
                   if crawler.ROBOTS_META.fullmatch(tag["name"].strip()))
@@ -206,7 +215,8 @@ def _result(links, target, expected=""):
 
 
 def _record(rows, links, detail):
-    stamp = datetime.now(UTC).isoformat(timespec="seconds")
+    stamp = datetime.now(UTC).isoformat(timespec="microseconds")
+    saved = {}
     with db.connection() as conn:
         for row in rows:
             state, note, evidence = _result(links, row["destination"], row["anchor"])
@@ -221,6 +231,26 @@ def _record(rows, links, detail):
                 conn.execute("""INSERT OR REPLACE INTO link_checks
                     (prospect,result,checked,report,evidence) VALUES(?,?,?,?,?)""",
                     (row["id"], state, stamp, report, evidence))
+                pair = (_public(row["placement"]), row["destination"])
+                if pair not in saved or (row["checked"] or "") > (saved[pair]["checked"] or ""):
+                    saved[pair] = row
+        for (source, target), old in saved.items():
+            # The CRM's exact-text rule stays strict, but a changed anchor on
+            # the same exact URL is an observation worth retaining separately.
+            result, _, evidence = _result(links, target)
+            if links is None:
+                result = "unavailable"
+            link_history.record(conn, source, target, stamp, "crm", result, evidence, old)
+    return stamp if saved else None
+
+
+def _capture(source, links, stamp):
+    """Reuse the parsed page after commit. Secondary discovery is best effort."""
+    try:
+        from . import source_index
+        source_index.capture(source, links, stamp)
+    except Exception:
+        logging.getLogger(__name__).warning("Skipped local source discovery after a placement check.")
 
 
 async def check(domain="getpurelabs.com", *, still_enabled: Callable[[], bool] = lambda: True,
@@ -257,7 +287,9 @@ async def check(domain="getpurelabs.com", *, still_enabled: Callable[[], bool] =
                 detail = "Unavailable · check public HTTPS URL"
             if not still_enabled():
                 break
-            _record(sources[url], links, detail)
+            stamp = _record(sources[url], links, detail)
+            if stamp and links is not None:
+                await asyncio.to_thread(_capture, url, links, stamp)
             count += 1
         stats = summary(site)
         return (f"Checked {count} placement pages. Today (UTC) · {stats['editorial']} unrestricted "

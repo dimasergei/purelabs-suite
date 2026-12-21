@@ -2,11 +2,14 @@
 
 import asyncio
 import logging
+import re
+import sqlite3
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from . import earned, link_watch, referral_search, resource_rotation
+from . import earned, link_watch, publisher_research, referral_search, resource_rotation, source_index
 
 SITE = "getpurelabs.com"
 INTERVAL = 300
@@ -15,7 +18,7 @@ _RESOURCES = resource_rotation.BASE_RESOURCES
 # Suppress known campaign institutions only for new lead discovery. Their
 # public reading lists remain eligible for independent link verification.
 _APPROACHED = frozenset({
-    "tdwi.org", "illinois.edu", "tudublin.ie", "bl.uk", "eifl.net", "nd.edu",
+    "rsc.org", "umich.edu", "ssreplicationcentre.com", "tdwi.org", "illinois.edu", "tudublin.ie", "bl.uk", "eifl.net", "nd.edu",
     "hanover.edu", "skiadas.github.io", "belmont.edu", "brandonholle.com", "terc.edu",
     "sabes.org", "technicalwritingmp.com", "ubc.ca", "ou.edu", "transportation.libguides.com",
     "vassar.edu", "cuny.edu", "rwu.edu", "opensciencestudies.eu", "tum.de",
@@ -79,6 +82,11 @@ def _clock(db):
         finished INTEGER, note TEXT, rotation INTEGER)""")
     db.execute("""INSERT OR IGNORE INTO campaign_clock(id,due,started,finished,note,rotation)
                   VALUES(1,0,0,0,'',0)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS campaign_passes(
+        started INTEGER PRIMARY KEY, finished INTEGER, engine TEXT, country TEXT,
+        searches INTEGER, empty INTEGER, checked_sources INTEGER, extra_targets INTEGER,
+        new_publishers INTEGER, invitation_checks INTEGER, invitation_matches INTEGER,
+        search_state TEXT, note TEXT)""")
     db.execute("""CREATE TABLE IF NOT EXISTS publisher_review(
         domain TEXT PRIMARY KEY, url TEXT NOT NULL, topic TEXT NOT NULL,
         found INTEGER NOT NULL)""")
@@ -138,13 +146,47 @@ def _baseline(db):
     db.executemany("INSERT INTO campaign_baseline VALUES(?)", ((site,) for site in prior))
 
 
-def _goal(db, stats):
+def _goal(db, stats, evidence):
+    """Separate verified source links from qualifying educational destinations."""
+    from seo_engine import citation_coverage, link_history
+
     if not _tracking(db):
         return dict(target=GOAL, current=0, tracking=False)
     prior = {row[0] for row in db.execute("SELECT domain FROM campaign_baseline")}
-    active = {referral_search.publisher(urlsplit(link["source"]).hostname)
-              for link in stats["links"] if link["tier"] == 1 and link["kind"] == "regular"
-              and not link["restricted"] and not link["directory"]}
+    links = [r for r in stats["links"] if r["tier"] == 1 and r["kind"] == "regular"
+             and not r["restricted"] and not r["directory"] and link_history.safe(r["source"])
+             and link_history.safe(r["target"])]
+    active = set()
+    if links:
+        eligible = set(resource_rotation.public_resources()) - {f"https://{SITE}/"}
+        try:
+            checks = citation_coverage._audit(eligible)
+        except (OSError, sqlite3.Error, ValueError):
+            checks = {}
+        for r in sorted(links, key=lambda i: (i["source"], i["target"])):
+            publisher = earned._domain(r["source"])
+            target, anchor = r["target"], r.get("anchor")
+            check, status, checked = checks.get(target, ("unchecked", None, None))
+            if publisher in prior:
+                state = "Baseline publisher"
+            elif target not in eligible:
+                state = "Outside educational scope"
+            elif not isinstance(anchor, str) or not anchor.strip() or not isinstance(r.get("rel"), list):
+                state = "Missing source evidence"
+            elif r.get("robots_restricted") is not False or set(r["rel"]) & link_watch._RESTRICTED:
+                state = "Restricted"
+            elif check != "checked":
+                state = "Check final destination"
+            elif not re.search(r"(?<![a-z0-9])(?:pure\s+labs|getpurelabs\.com)(?![a-z0-9]|\.[a-z0-9])", anchor, re.I):
+                state = "Check attribution"
+            elif publisher in active:
+                state = "Additional link"
+            else:
+                state = "Credited"
+                active.add(publisher)
+            evidence.append(dict(publisher=publisher, state=state, source=r["source"], target=target,
+                                 anchor=anchor, rel=r.get("rel"), checked=r["checked"],
+                                 audit=check, status=status, destination_checked=checked))
     return dict(target=GOAL, current=len(active - prior), tracking=True)
 
 
@@ -181,8 +223,9 @@ def overview(db):
     clock = db.execute("SELECT * FROM campaign_clock WHERE id=1").fetchone() if exists else None
     state = dict(clock) if clock else {}
     stats = earned.summary()
+    evidence = []
     return dict(enabled=_eligible(db), interval=INTERVAL, review=_leads(db),
-                goal=_goal(db, stats), **state, **stats)
+                goal=_goal(db, stats, evidence), qualification=evidence, **state, **stats)
 
 
 def targets(stats, index, resources=_RESOURCES):
@@ -200,6 +243,42 @@ def targets(stats, index, resources=_RESOURCES):
     return [group[round_number % len(group)] for group in levels[start:] + levels[:start]]
 
 
+def _market(rotation, resources):
+    # One provider and market per pass. Cycle the starting offset on every
+    # complete sweep to avoid pinning any one destination to a single market.
+    markets = (("duckduckgo", "US"), ("bing", "US"), ("duckduckgo", "CA"), ("bing", "CA"))
+    turn, index = divmod(rotation, max(1, resources))
+    return markets[(turn + index) % len(markets)]
+
+
+def activity(domain=SITE):
+    from .engine import database
+    now = int(time.time())
+    with database() as db:
+        exists = db.execute("SELECT 1 FROM sqlite_master WHERE name='campaign_passes'").fetchone()
+        rows = [dict(r) for r in db.execute("""SELECT * FROM campaign_passes
+            WHERE started>? AND started<=? ORDER BY started DESC LIMIT 2016""",
+            (now-7*86400, now))] if exists and domain == SITE else []
+    recent = [r for r in rows if r["started"] > now-86400]
+    metrics = {k: sum(r[k] for r in recent) for k in ("searches", "empty", "checked_sources",
+               "extra_targets", "new_publishers", "invitation_checks", "invitation_matches")}
+    metrics.update(passes=len(recent), cooling=sum(r["search_state"] == "Cooldown" for r in recent))
+    latest = next((r for r in rows if r["engine"]), None)
+    notes = ["Totals cover the last 24 hours. Pass history covers seven days in UTC.",
+             "Source checks are attempts by the link verifier. Repeat checks, leads and invitations earn no credit."]
+    summary = (f'{metrics["searches"]} searches · {metrics["checked_sources"]} source checks · '
+               f'{metrics["new_publishers"]} new leads in 24 hours.')
+    if latest:
+        last = f'Last search · {latest["engine"]} {latest["country"]} · {latest["search_state"]}'
+        summary += " " + last
+    if not rows:
+        summary = "Waiting for the first completed discovery pass."
+    for row in rows:
+        for key in ("started", "finished"):
+            row[key] = datetime.fromtimestamp(row[key], UTC).isoformat()
+    return dict(summary=summary, metrics=metrics, passes=rows, notes=notes, opportunities=[])
+
+
 async def run_due(stopped: Callable[[], bool] = lambda: False):
     from .engine import database
     if stopped():
@@ -212,13 +291,21 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         return not stopped() and _enabled()
 
     note = "Interrupted"
+    batch, review, scans, extra, count = set(), None, {}, 0, 0
+    paused = claim["search_after"] > claim["started"]
     try:
         # A full CRM must not block research, drafts or the site audit.
         await link_watch.check(SITE, still_enabled=enabled, batch_size=3)
         if not enabled():
             return
-        batch = set()
-        paused = claim["search_after"] > claim["started"]
+        # A public editorial call can be checked even while search is on hold.
+        try:
+            scans = await publisher_research.scan(still_enabled=enabled)
+        except Exception as exc:
+            logger.warning("Invitation check unavailable (%s)", type(exc).__name__)
+            scans = {"unavailable": 1}
+        if not enabled():
+            return
         stats = await earned.check(SITE, still_enabled=enabled, batch=batch,
                                    limit=earned.BATCH_SIZE if paused else earned.BATCH_SIZE // 2)
         if not enabled():
@@ -227,6 +314,13 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         for source, target in _WATCH:
             if enabled() and earned.register(source, target):
                 new += 1
+        try:
+            for source, target in await asyncio.to_thread(source_index.candidates):
+                if enabled() and earned.register(source, target):
+                    extra += 1
+            new += extra
+        except Exception as exc:
+            logger.warning("Local source matches unavailable (%s)", type(exc).__name__)
         if paused:
             if enabled() and new and len(batch) < earned.BATCH_SIZE:
                 await earned.check(SITE, still_enabled=enabled, batch=batch)
@@ -242,6 +336,7 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         with database() as db:
             excluded = excluded.union(row["domain"] for row in _leads(db))
         review = referral_search.Review(rotation, set(excluded), len(resources))
+        review.engine, review.country = _market(rotation, len(resources))
         results = await referral_search.discover(pages, still_enabled=enabled, review=review)
         _search_result(claim, review)
         fresh = set()
@@ -270,9 +365,26 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         logger.warning("Citation check failed (%s)", type(exc).__name__)
         note = "Check incomplete · retry at next interval"
     finally:
+        finished = int(time.time())
+        if scans.get("checked"):
+            note += f' · {scans.get("invitations", 0)} possible invitations in {scans["checked"]} check'
+        if scans.get("unavailable"):
+            note += " · Publisher check unavailable"
+        if extra:
+            note += f" · {extra} additional targets queued"
+        if review and review.queries:
+            note += f" · {review.engine} {review.country}"
+        state = ("Cooldown" if paused else "Not run" if not review or not review.queries
+                 else review.stopped or "Complete")
         with database() as db:
             db.execute("UPDATE campaign_clock SET finished=?,note=? WHERE id=1 AND started=?",
-                       (int(time.time()), note, claim["started"]))
+                       (finished, note, claim["started"]))
+            db.execute("INSERT OR REPLACE INTO campaign_passes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (claim["started"], finished, review.engine if review and review.queries else "",
+                        review.country if review and review.queries else "", review.queries if review else 0,
+                        review.empty if review else 0, len(batch), extra, count,
+                        scans.get("checked", 0), scans.get("invitations", 0), state, note))
+            db.execute("DELETE FROM campaign_passes WHERE started<=?", (finished-7*86400,))
 
 
 async def worker(stop):

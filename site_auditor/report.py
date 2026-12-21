@@ -37,6 +37,7 @@ class Page:
     duplicate: bool = False
     issues: list = field(default_factory=list)
     extracted: dict = field(default_factory=dict)
+    quality: dict = field(default_factory=dict)
 
 
 COLUMNS = [f.name for f in fields(Page)]
@@ -63,15 +64,16 @@ def init():
                 canonical TEXT, meta_robots TEXT, internal TEXT, external TEXT,
                 missing_alt TEXT, json_ld TEXT, content_hash TEXT, in_sitemap INTEGER,
                 inlinks INTEGER, orphan INTEGER, duplicate INTEGER, issues TEXT,
-                extracted TEXT DEFAULT '{}', PRIMARY KEY(audit,url));
+                extracted TEXT DEFAULT '{}', quality TEXT DEFAULT '{}', PRIMARY KEY(audit,url));
             CREATE INDEX IF NOT EXISTS by_hash ON pages(audit,content_hash);
             CREATE TABLE IF NOT EXISTS links(
                 audit INTEGER, target TEXT, source TEXT, PRIMARY KEY(audit,target,source));
         """)
-        if "extracted" not in {
-            r["name"] for r in db.execute("PRAGMA table_info(pages)")
-        }:
+        present = {r["name"] for r in db.execute("PRAGMA table_info(pages)")}
+        if "extracted" not in present:
             db.execute("ALTER TABLE pages ADD COLUMN extracted TEXT DEFAULT '{}'")
+        if "quality" not in present:
+            db.execute("ALTER TABLE pages ADD COLUMN quality TEXT DEFAULT '{}'")
 
 
 def query(sql, *args):
@@ -191,6 +193,7 @@ def detail(key, url):
     if not rows:
         return None
     row = rows[0]
+    row.pop("quality", None)  # Keep comparison sketches local to the quality report.
     row["extracted"] = json.loads(row["extracted"] or "{}")
     for f in fields(Page):
         if f.type is list:
@@ -225,7 +228,7 @@ def csv_rows(key, issue, search):
         query("SELECT options FROM audits WHERE id=?", key)[0]["options"]
     )
     names = [rule["name"] for rule in options.get("extractors", [])]
-    fields = [name for name in COLUMNS if name != "extracted"]
+    fields = [name for name in COLUMNS if name not in {"extracted", "quality"}]
     writer.writerow(fields + ["Extract · " + name for name in names])
     # Stream short batches without keeping a SQLite reader open during a download.
     last = 0

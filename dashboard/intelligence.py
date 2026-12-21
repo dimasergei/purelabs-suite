@@ -9,9 +9,10 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from autopilot import campaigns, engine
+from autopilot import campaigns, engine, publisher_research, source_index
 from seo_engine import (ai_visibility, citation_coverage, content_planner, crawl_compare,
-                        link_intersect, search_console, search_gaps, serp_share, site_graph)
+                        first_party, link_history, link_intersect, organic_intel, search_console,
+                        search_gaps, serp_share, site_graph, technical_quality)
 from site_auditor import api as auditor
 
 router = APIRouter(prefix="/api/intelligence")
@@ -20,6 +21,9 @@ SITE = campaigns.SITE
 READERS = {
     "links": link_intersect.snapshot, "graph": site_graph.snapshot, "keywords": search_gaps.snapshot,
     "ai": ai_visibility.snapshot, "console": search_console.snapshot,
+    "publishers": publisher_research.snapshot, "sources": source_index.snapshot, "history": link_history.snapshot,
+    "activity": campaigns.activity, "analytics": first_party.snapshot, "quality": technical_quality.snapshot,
+    "rankings": organic_intel.snapshot,
     "coverage": citation_coverage.snapshot, "comparison": crawl_compare.snapshot, "share": serp_share.snapshot,
 }
 
@@ -29,10 +33,17 @@ class CSVInput(BaseModel):
     text: str = Field(min_length=1, max_length=2 * 1024 * 1024)
 
 
+class SyncInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    vpn: StrictBool
+    confirmed: StrictBool
+
+
 class Command(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["status", "analyze", "links", "graph", "keywords", "ai", "console",
-                    "coverage", "comparison", "share",
+                    "coverage", "comparison", "share", "history", "publishers", "activity",
+                    "sources", "rankings", "quality", "analytics",
                     "briefs", "leads", "audit", "discover", "grow"]
     vpn: StrictBool = False
 
@@ -83,6 +94,24 @@ def add_console(body: CSVInput):
     return _import(search_console.import_csv, body.text)
 
 
+@router.post("/rankings")
+def add_rankings(body: CSVInput):
+    return _import(organic_intel.import_csv, body.text)
+
+
+@router.post("/answers")
+def add_answers(body: CSVInput):
+    return _import(ai_visibility.import_csv, body.text)
+
+
+@router.post("/sync")
+async def sync_performance(body: SyncInput, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if not body.vpn or not body.confirmed:
+        raise HTTPException(400, "Confirm the VPN and read-only Google sync first.")
+    return await first_party.sync()
+
+
 @router.post("/ai")
 def observe_answer(body: dict):
     return _import(ai_visibility.record, body)
@@ -92,8 +121,9 @@ def _summary(action):
     # Transmit only aggregates through the bridge, never the underlying reports,
     # queries, contact details, file contents, tokens or raw answer observations.
     if action in READERS:
-        related = {"links": "coverage", "graph": "comparison", "keywords": "share"}.get(action)
-        names = (action, related) if related else (action,)
+        related = {"links": ("coverage", "history", "sources"), "graph": ("comparison", "quality"),
+                   "keywords": ("share", "rankings"), "console": ("analytics",)}
+        names = (action, *related.get(action, ()))
         return "\n".join(_module(name, READERS[name], SITE)["summary"] for name in names)
     if action == "briefs":
         return _reports()["briefs"]["summary"]
@@ -102,6 +132,7 @@ def _summary(action):
         queue = campaign["review"]
         return (f'{len(queue)} unverified publisher leads. '
                 f'{sum((r.get("priority") or 0) >= 2 for r in queue)} have at least two topic signals. '
+                f'{_summary("publishers")} {_summary("activity")} '
                 'Check the invitation and prior contacts before outreach.')
     goal = campaign["goal"]
     tier = campaign["tiers"][0]
@@ -114,7 +145,10 @@ def _summary(action):
         result.append("Public search is cooling down.")
     if action == "analyze":
         result.extend(report["summary"] for report in _reports().values())
-    return "\n".join(result)
+    message = "\n".join(result)
+    if len(message) > 2700:
+        message = message[:2600].rsplit("\n", 1)[0] + "\nAdditional reports in SEO Intelligence."
+    return message
 
 
 @router.post("/command")

@@ -68,8 +68,16 @@
 #intel #csvSource::file-selector-button{margin-right:10px;font-weight:550;color:var(--blue);cursor:pointer}
 #intel .actionNote{color:var(--green)}
 #intel #csvConfirm{margin-top:10px}
-@media(min-width:796px) and (max-width:1350px){
- #intel #views{display:grid;grid-template-columns:repeat(5,auto)}
+#intel #views{display:flex;overflow-x:auto;flex-wrap:nowrap;min-width:0;max-width:100%}
+#intel #views button{flex:none}
+#intel .reportNav{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
+#intel #jump{margin:0;width:auto;max-width:205px}
+#intel #cards h2{grid-column:1/-1;font-size:14px;color:var(--muted);margin:8px 0 0}
+#intel #syncEntry p,#intel #csvHint{overflow-wrap:anywhere}
+@media(max-width:700px){
+ #intel #views{display:none}
+ #intel .reportNav{grid-template-columns:minmax(0,1fr)}
+ #intel #jump{max-width:100%;width:100%}
 }
 @media(max-width:1020px){
  #intel #cards{grid-template-columns:1fr 1fr}
@@ -109,17 +117,27 @@
 <p role="alert" id="fault"></p>
 <p role="status" class="actionNote" id="receipt"></p>
 <div class="stack">
+ <div class="reportNav">
  <div id="views" class="segments" role="group" aria-label="Reports">
   <button data-view="overview" aria-pressed="true">Overview</button>
   <button data-view="links" aria-pressed="false">Backlinks</button>
   <button data-view="coverage" aria-pressed="false">Citation coverage</button>
+  <button data-view="history" aria-pressed="false">Link changes</button>
+  <button data-view="publishers" aria-pressed="false">Invitations</button>
+  <button data-view="activity" aria-pressed="false">Discovery log</button>
+  <button data-view="sources" aria-pressed="false">Source index</button>
   <button data-view="graph" aria-pressed="false">Site structure</button>
   <button data-view="comparison" aria-pressed="false">Crawl changes</button>
+  <button data-view="quality" aria-pressed="false">Technical quality</button>
+  <button data-view="rankings" aria-pressed="false">Rank history</button>
   <button data-view="keywords" aria-pressed="false">Keywords</button>
   <button data-view="share" aria-pressed="false">Search share</button>
   <button data-view="console" aria-pressed="false">Search Console</button>
+  <button data-view="analytics" aria-pressed="false">Google performance</button>
   <button data-view="ai" aria-pressed="false">AI citations</button>
   <button data-view="briefs" aria-pressed="false">Briefs</button>
+ </div>
+ <select id="jump" aria-label="Go to report"><option value="overview">Overview</option></select>
  </div>
  <div class="stack" id="overviewPanel" hidden>
   <div class="panel campaign" id="campaign" hidden>
@@ -153,6 +171,16 @@
    <button class="primary">Import file</button>
    <p role="alert" id="csvError"></p>
    <p role="status" class="actionNote" id="csvMessage"></p>
+  </form>
+ </details>
+ <details class="panel" id="syncEntry" hidden>
+  <summary>Sync Search Console and GA4</summary>
+  <form id="syncForm">
+   <p>Read two 28-day periods for getpurelabs.com from the configured Google properties. The last four days are excluded for reporting delays. Google API quotas apply.</p>
+   <small>Set PURE_ANALYTICS_CREDENTIALS to the path of a private service account file outside the repository. Configure PURE_GSC_PROPERTY or PURE_GA4_PROPERTY_ID locally. See README for access and setup. Keep keys out of the dashboard.</small>
+   <label class="check"><input type="checkbox" id="syncConsent" required>Read these Google reports once and save the results on this Mac.</label>
+   <button class="primary">Sync reports</button>
+   <p role="alert" id="syncError"></p><p role="status" class="actionNote" id="syncMessage"></p>
   </form>
  </details>
  <details class="panel" id="aiEntry" hidden>
@@ -195,11 +223,11 @@
     <code>/suite connect</code><span>Start pairing from a signed-in Admin Studio tab.</span>
     <code>/suite status</code><span>Check the local engine.</span>
     <code>/suite analyze</code><span>Review SEO opportunities.</span>
-    <code>/suite links</code><span>Review imported backlinks and citation coverage.</span>
-    <code>/suite leads</code><span>Check the publisher review queue.</span>
-    <code>/suite graph</code><span>Inspect internal links and crawl changes.</span>
-    <code>/suite keywords</code><span>Review keyword gaps and search share.</span>
-    <code>/suite console</code><span>Check Search Console import totals.</span>
+    <code>/suite links</code><span>Review coverage, link changes and other cited resources.</span>
+    <code>/suite leads</code><span>Review invitations and discovery activity.</span>
+    <code>/suite graph</code><span>Inspect structure, technical issues and changes.</span>
+    <code>/suite keywords</code><span>Review rank trends, keyword gaps and search share.</span>
+    <code>/suite console</code><span>Review local Search Console and GA4 snapshots.</span>
     <code>/suite ai</code><span>Check recorded AI citations.</span>
     <code>/suite briefs</code><span>Review educational brief suggestions.</span>
     <code>/suite audit</code><span>Request a site audit.</span>
@@ -215,11 +243,27 @@
 ;(()=>{
 'use strict'
 const $=id=>document.getElementById(id)
-const titles={
- links:'Backlinks',coverage:'Citation coverage',graph:'Site structure',comparison:'Crawl changes',
- keywords:'Keywords',share:'Search share',console:'Search Console',ai:'AI citations',briefs:'Educational briefs'
+const groups={
+ 'Citations':{coverage:'Citation coverage',history:'Link changes',links:'Backlinks'},
+ 'Discovery':{publishers:'Invitations',activity:'Discovery log',sources:'Source index'},
+ 'Site audits':{graph:'Site structure',comparison:'Crawl changes',quality:'Technical quality'},
+ 'Search visibility':{rankings:'Rank history',keywords:'Keywords',share:'Search share'},
+ 'Performance and content':{analytics:'Google performance',console:'Search Console',ai:'AI citations',briefs:'Educational briefs'}
+}
+const titles=Object.assign({},...Object.values(groups))
+for(const [name,items] of Object.entries(groups)){
+ const section=document.createElement('optgroup');section.label=name
+ for(const [id,title] of Object.entries(items))section.append(new Option(title,id))
+ $('jump').append(section)
 }
 const hints={
+ history:'Inspect changes to individual links and recoverable losses.',
+ publishers:'Check whether a page invites editorial suggestions.',
+ sources:'See other resources cited by the pages PureStudio checks.',
+ activity:'Inspect provider responses, checks and interruptions.',
+ quality:'Run a fresh crawl to check structured data, language links, accessibility and similar pages.',
+ analytics:'Sync read-only Google reports for this site.',
+ rankings:'Compare observed search positions across markets and devices.',
  links:'Import an authorized backlink export to compare referring sites.',
  coverage:'Check which educational pages have independent references.',
  graph:'Run a homepage audit to examine crawl paths.',
@@ -231,17 +275,23 @@ const hints={
  briefs:'Review educational topics supported by local evidence.'
 }
 const fields={
+ history:['reclaimable','pairs'],publishers:['invitations'],sources:['resource_matches'],
+ activity:['new_publishers','searches'],quality:['affected_pages'],analytics:['clicks','sessions'],rankings:['queries'],
  links:['prospects','gaps','verified_direct'],coverage:['direct_publishers','covered'],graph:['broken_links','pages'],
  comparison:['new_issues','affected_pages','total_issues'],keywords:['search_gaps','measured'],
  share:['share_pct','own_positions','searches'],
  console:['pages_clicks','queries_clicks'],ai:['direct'],briefs:['briefs']
 }
 const names={
+ checked_sources:'Verification attempts',extra_targets:'Additional targets',new_publishers:'New leads',invitation_matches:'Possible invitations',
+ repeated_topics:'Pages cited by multiple publishers',resource_matches:'Resource matches',invitations:'Possible invitations',
+ passes:'Discovery passes',prompt_queue:'Prompts to review',answer_changes:'Answer changes',reclaimable:'Links to recheck',
+ hreflang_issues:'Hreflang issues',near_duplicate_clusters:'Similar page groups',ai_referral_sessions:'AI referral sessions',
  direct_voice_pct:'Share of citations',citation_rate_pct:'Citation rate',ctr:'CTR',url:'URL',ai:'AI',
  priority:'Priority',opportunities:'Opportunities',review:'Publishers to review',change_examples:'Changed links',
  position_distribution:'Position distribution',direct_publishers:'Direct publishers',wordpress_publishers:'WordPress publishers',
  wordpress:'WordPress referrals',wordpress_referrals:'WordPress referrals',unreferenced:'Unreferenced pages',covered:'Pages cited',
- metadata_changes:'Metadata changes',reclamation:'Links to recheck',evidence:'Link evidence',
+ qualification:'Goal evidence',metadata_changes:'Metadata changes',reclamation:'Links to recheck',evidence:'Link evidence',
  share_pct:'Search result share',own_positions:'Pure positions',tracker_changes:'Tracker changes',
  url_changes:'URL coverage',affected_pages:'Pages with issues',invalid_json_ld:'Invalid JSON-LD'
 }
@@ -299,7 +349,7 @@ function campaign(c){
  const {current,target,tracking}=c.goal
  $('goal').textContent=format(current)+' / '+format(target)
  $('progress').max=target;$('progress').value=Math.min(current,target)
- $('goalNote').textContent=tracking===false?'The first enabled check sets the baseline.':'New unrestricted direct sites verified within seven days. Owned pages and directories are excluded.'
+ $('goalNote').textContent=tracking===false?'The first enabled check sets the baseline.':'New publishers with a credited educational link. Review source and destination checks in Citation coverage.'
  $('status').replaceChildren(Pure.pill(c.enabled?'Checks enabled':'Checks paused',c.enabled?'green':'neutral'))
  const now=Date.now()/1000, parts=[]
  if(c.enabled){
@@ -320,18 +370,21 @@ function cards(){
   const stat=node('span','');stat.className='stat'
   const key=fields[id].find(k=>typeof m[k]==='number')||Object.keys(m).find(k=>typeof m[k]==='number')
   if(mod.error)stat.textContent='Unavailable'
-  else if(!key||(id==='ai'&&!m.answers)||(id==='links'&&!mod.history?.length)||
+  else if(!key||(id==='rankings'&&!m.queries)||(id==='activity'&&!m.passes)||(id==='ai'&&!m.answers)||(id==='links'&&!mod.history?.length)||
           (id==='keywords'&&!m.reports&&!m.measured)||(id==='share'&&m.share_pct==null))stat.textContent='Unmeasured'
   else stat.append(format(m[key],key),node('span',label(key,id)))
   button.append(top,stat,node('small',mod.error||mod.summary||hints[id]))
   button.onclick=()=>{
    activate(id)
-   $('views').querySelector('[aria-pressed=true]').focus({preventScroll:true})
-   if($('views').getBoundingClientRect().top<0)$('views').scrollIntoView({block:'start'})
+   const control=$('views').offsetWidth?$('views').querySelector('[aria-pressed=true]'):$('jump')
+   control.focus({preventScroll:true})
+   if(control.getBoundingClientRect().top<0)$('jump').parentElement.scrollIntoView({block:'start'})
   }
   return button
  })
- $('cards').replaceChildren(...buttons)
+ const content=[]
+ for(const [name,items] of Object.entries(groups))content.push(node('h2',name),...buttons.splice(0,Object.keys(items).length))
+ $('cards').replaceChildren(...content)
 }
 function displayModule(m){
  $('moduleName').textContent=titles[view]
@@ -339,7 +392,9 @@ function displayModule(m){
  $('crawlDates').textContent=view==='comparison'?[m.checked_at?'Latest crawl · '+m.checked_at:'',
   m.previous_at?'Prior crawl · '+m.previous_at:''].filter(Boolean).join('   /   '):''
  const route={links:['/autopilot#citations','Verify direct sites'],coverage:['/autopilot#citations','View verified links'],
-  graph:['/audit','Open audit'],comparison:['/audit','Open audit'],
+  history:['/autopilot#citations','Review evidence'],sources:['#coverage','Check coverage'],
+  publishers:['/autopilot#citations','Check plan'],activity:['/autopilot#citations','View checks'],
+  rankings:['/growth#seo','Track keywords'],quality:['/audit','Open audit'],graph:['/audit','Open audit'],comparison:['/audit','Open audit'],
   keywords:['/growth#seo','Open Growth'],share:['/growth#seo','Open Growth']}[view]
  $('more').hidden=!route
  if(route){$('more').href=route[0];$('more').textContent=route[1]+' ↗'}
@@ -351,6 +406,11 @@ function displayModule(m){
  $('method').hidden=!notes.length
  $('methods').replaceChildren(...notes.map(s=>node('li',s)))
  $('plot').replaceChildren()
+ if(view==='history'&&arr(m.daily).length>1){
+  const chart=node('div','')
+  $('plot').append(node('h3','New direct link pairs by observation day'),chart)
+  Pure.chart(chart,[...m.daily].reverse().map(r=>({label:r.day,value:r.new||0})),{label:'New pairs',height:110,min:0})
+ }
  if(view==='ai'&&arr(m.trend).length>1){
   const chart=node('div','')
   $('plot').append(node('h3','Daily share of observed answers citing Pure'),chart)
@@ -367,6 +427,11 @@ function reports(m){
   const actions=Object.entries(titles).flatMap(([id,title])=>arr(snapshot.modules[id]?.opportunities).map(r=>({area:title,...r})))
   add('opportunities',actions.sort((a,b)=>(rank[a.priority]??3)-(rank[b.priority]??3)))
  }else{
+  const priority={publishers:['review','checks','comparisons'],activity:['passes'],history:['events','reclamation','current','daily'],
+   sources:['matches','references','context'],rankings:['rankings','markets','clusters','briefs'],quality:['issues','similarities','alternates','pages'],
+   analytics:['sources','periods','overlaps','referrals'],ai:['answer_changes','prompt_queue']}
+  for(const key of priority[view]||[])add(key,m[key])
+  if(view==='coverage')add('qualification',snapshot.campaign?.qualification)
   if(view==='coverage')for(const key of ['destinations','reclamation','evidence','wordpress'])add(key,m[key])
   if(view==='comparison')for(const key of ['changes','issues','duplicates','metadata_changes','url_changes'])add(key,m[key])
   if(view==='share')for(const key of ['markets','hosts','topics','comparisons','tracker_changes'])add(key,m[key])
@@ -395,6 +460,7 @@ function drawTable(){
  const rows=tables.get(selected)
  if(!rows)return
  $('description').textContent=selected==='review'?'Unverified leads ranked by wording, teaching format and topic. Check permission and prior contact separately.':
+  view==='coverage'&&selected==='qualification'?'Only attributed direct links with a recent successful educational page audit receive credit. Inspect editorial independence at the source.':
   view==='coverage'&&selected==='wordpress'?'Links to the owned WordPress site are separate from citations of getpurelabs.com.':
   view==='coverage'&&selected==='reclamation'?'Check the live source and destination. A failed request alone cannot establish a lost link.':
   view==='coverage'?'Each destination has its own evidence. The same publisher can link to multiple pages.':
@@ -430,8 +496,9 @@ function download(type){
 }
 function paint(){
  if(!snapshot)return
- const main=view==='overview',m=snapshot.modules[view]||{},csv=view==='links'||view==='console'
+ const main=view==='overview',m=snapshot.modules[view]||{},csv=['links','console','ai','rankings'].includes(view)
  $('overviewPanel').hidden=!main;$('module').hidden=main
+ $('syncEntry').hidden=view!=='analytics'
  $('csvEntry').hidden=!csv;$('aiEntry').hidden=view!=='ai'
  if(main){campaign(snapshot.campaign);cards()}
  else displayModule(m)
@@ -441,6 +508,14 @@ function paint(){
   $('csvHint').textContent=consoleReport?
    'Choose a Google Search Console export with Top queries or Top pages, Clicks, Impressions, CTR and Position. Only the matching report type will be replaced.':
    'Choose a backlink export you have permission to use. Include source and target URL columns. Optional columns include rel and status. Imports never count as verified links.'
+  if(view==='rankings'){
+   $('csvTitle').textContent='Import measured positions'
+   $('csvHint').textContent='Use date,keyword,engine,country,location,device,depth,position,url. Optional columns are features,competitor_url,competitor_position. Use YYYY-MM-DD, google/bing/duckduckgo, a two-letter country, National or city, desktop/mobile, depth 1–100, and a position with its Pure HTTPS URL. For absent results use absent and leave url empty. Separate features with |.'
+  }
+  if(view==='ai'){
+   $('csvTitle').textContent='Import reviewed public AI answers'
+   $('csvHint').textContent='Use provider,prompt,answer_url,cited_urls,mentioned,confirmed,observed_at. Separate sources with | or leave empty for no citations. Use true or false for mentioned, true for confirmed and an ISO timestamp with time zone. Check the public answer and every source before including a row.'
+  }
   $('csvConfirm').hidden=!consoleReport;$('replace').required=consoleReport
  }
  reports(m)
@@ -450,9 +525,9 @@ function activate(name,write=true){
  if(view!==target){
   selected='';$('table').replaceChildren();$('csvForm').reset();$('csvEntry').open=false
   $('csvMessage').textContent=$('csvError').textContent=''
-  $('method').open=false
+  $('method').open=false;$('syncEntry').open=false;$('syncConsent').checked=false
  }
- view=target
+ view=target;$('jump').value=view
  if(write&&location.hash!=='#'+view)history.pushState(null,'','#'+view)
  for(const btn of $('views').children)btn.setAttribute('aria-pressed',String(btn.dataset.view===view))
  const strip=$('views'),active=strip.querySelector('[aria-pressed=true]')
@@ -506,7 +581,7 @@ async function submit(event,type){
    const file=$('csvSource').files[0]
    if(!file||!file.size||file.size>2*1024*1024)throw Error('Choose a nonempty CSV of 2 MB or less.')
    if(at==='console'&&!$('replace').checked)throw Error('Confirm replacement of the matching report.')
-   if(!['links','console'].includes(at))return
+   if(!['links','console','rankings','ai'].includes(at))return
    body={text:await file.text()}
    if(at!==view)return
   }else{
@@ -517,15 +592,32 @@ async function submit(event,type){
          cited_urls:cited,mentioned:$('mentioned').checked,confirmed:true}
   }
   message.textContent='Saving locally…'
-  const data=await request('/'+(type==='csv'?at:'ai'),body)
+  const data=await request('/'+(type==='csv'?(at==='ai'?'answers':at):'ai'),body)
   if(at===view||type==='ai'){
-   message.textContent=data.message||(data.saved===false?'This observation is already recorded.':data.rows!=null?format(data.rows)+' '+data.type+' imported.':
+   message.textContent=data.message||(typeof data.saved==='number'?format(data.saved)+' answers added · '+format(data.duplicates)+' duplicates':data.saved===false?'This observation is already recorded.':data.rows!=null?format(data.rows)+' '+data.type+' imported.':
     data.imported!=null?format(data.imported)+' imported · '+format(data.duplicates??0)+' duplicates · '+format(data.skipped??0)+' skipped':'Saved locally.')
    form.reset()
   }
   await refresh()
  }catch(e){if(at===view||type==='ai'){message.textContent='';error.textContent=e.message}}
  finally{button.disabled=false}
+}
+$('jump').onchange=()=>activate($('jump').value)
+$('syncForm').onsubmit=async event=>{
+ event.preventDefault()
+ const button=event.currentTarget.querySelector('button')
+ if(button.disabled||view!=='analytics'||!$('syncConsent').checked)return
+ $('syncError').textContent=$('syncMessage').textContent=''
+ if(!window.protonConfirmed?.()){
+  $('syncError').textContent='Confirm Proton VPN in System health before syncing.';return
+ }
+ button.disabled=true;$('syncMessage').textContent='Reading Google reports…'
+ try{
+  const receipt=await request('/sync',{vpn:true,confirmed:true})
+  $('syncMessage').textContent=receipt.message
+  await refresh()
+ }catch(e){$('syncMessage').textContent='';$('syncError').textContent=e.message}
+ finally{button.disabled=false;$('syncConsent').checked=false}
 }
 window.refreshIntelligence=refresh
 $('views').onclick=e=>{if(e.target.dataset.view)activate(e.target.dataset.view)}

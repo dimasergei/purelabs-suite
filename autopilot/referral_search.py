@@ -58,6 +58,8 @@ class Review:
     topics: dict[str, str] = field(default_factory=dict)
     priority: dict[str, int] = field(default_factory=dict)
     retry_after: int = 0
+    engine: str = "duckduckgo"
+    country: str = "US"
 
     def discard_leads(self):
         self.leads.clear()
@@ -177,7 +179,8 @@ async def discover(
                     if review:
                         review.queries += 1
                     rows, status = await domain_research.free_serp(
-                        session, query, "US", "duckduckgo", with_status=True)
+                        session, query, review.country if review else "US",
+                        review.engine if review else "duckduckgo", with_status=True)
             except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
                 if review:
                     if isinstance(exc, httpx.HTTPStatusError):

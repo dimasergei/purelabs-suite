@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from outreach_crm import db
-from seo_engine import store
+from seo_engine import link_history, store
 from seo_engine.api import queue
 from site_auditor import crawler
 
@@ -313,13 +313,17 @@ async def check(domain=_SITE, *, still_enabled: Callable[[], bool] = lambda: Tru
         links = await _read(url, still_enabled)
         if not still_enabled():
             break
-        stamp = datetime.now(UTC).isoformat(timespec="seconds")
+        stamp = datetime.now(UTC).isoformat(timespec="microseconds")
         with db.connection() as conn:
             for target in pending[url]:
                 state, _, evidence = link_watch._result(links, target)
                 result = {"editorial": "regular", "unverified": "pending" if links is not None else "unavailable"
                           }.get(state, state)
-                conn.execute("""UPDATE earned_edges SET result=?,checked=?,verified=max(verified,?),evidence=?
+                saved = conn.execute("""UPDATE earned_edges SET result=?,checked=?,verified=max(verified,?),evidence=?
                     WHERE source=? AND target=?""",
-                    (result, stamp, result in ("regular", "restricted"), evidence, url, target))
+                    (result, stamp, result in ("regular", "restricted"), evidence, url, target)).rowcount
+                if saved:
+                    link_history.record(conn, url, target, stamp, "portal", result, evidence, rows[url, target])
+        if links is not None:
+            await asyncio.to_thread(link_watch._capture, url, links, stamp)
     return summary()

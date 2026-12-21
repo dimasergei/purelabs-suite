@@ -9,50 +9,15 @@ from urllib.parse import urlsplit
 from autopilot import earned, page_changes, resource_rotation
 from autopilot.referral_search import publisher
 
-from . import link_intersect, site_graph, store
+from . import link_history, store
 
 _ROOT = "https://getpurelabs.com/"
 _BLOG = "https://purelabsresearch.wordpress.com/"
 _LIMIT = 5000
 
 
-def _safe(url):
-    if not isinstance(url, str) or not link_intersect._url(url):
-        return False
-    return site_graph._safe(url, "https://" + urlsplit(url).hostname + "/")
-
-
 def _open(path):
     return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)
-
-
-def _observations():
-    """Only machine checks, including CRM rows whose placement reports still match."""
-    path = store.ROOT / "outreach.sqlite"
-    if not path.is_file() or path.is_symlink():
-        return {}
-    rows = {}
-    with closing(_open(path)) as db:
-        db.row_factory = sqlite3.Row
-        db.execute("BEGIN")
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "earned_edges" in tables:
-            fields = {r["name"] for r in db.execute("PRAGMA table_info(earned_edges)")}
-            verified = "verified" if "verified" in fields else "0"
-            for row in db.execute(f"""SELECT source,target,checked,result,{verified} AS verified
-                    FROM earned_edges ORDER BY checked DESC LIMIT ?""", (_LIMIT,)):
-                rows[row["source"], row["target"]] = dict(row)
-        if {"link_checks", "prospects"} <= tables:
-            for r in db.execute("""SELECT p.placement AS source,p.target,c.result,c.checked
-                    FROM prospects p JOIN link_checks c ON p.id=c.prospect AND p.report=c.report
-                    WHERE p.placement<>'' AND p.target<>'' ORDER BY c.checked DESC LIMIT ?""", (_LIMIT,)):
-                key = r["source"], r["target"]
-                old = rows.get(key, {})
-                state = "regular" if r["result"] == "editorial" else r["result"]
-                if (r["checked"] or "", state == "regular") > (
-                        old.get("checked") or "", old.get("result") == "regular"):
-                    rows[key] = {**dict(r), "result": state, "verified": 0}
-    return rows
 
 
 def _audit(targets):
@@ -85,7 +50,7 @@ def snapshot(domain="getpurelabs.com"):
         raise ValueError("Citation coverage requires getpurelabs.com.")
     notices = []
     try:
-        rows = _observations()
+        rows, _, _, _ = link_history.read()
     except (sqlite3.Error, OSError):
         notices.append("Local link checks unavailable.")
         rows = {}
@@ -100,17 +65,18 @@ def snapshot(domain="getpurelabs.com"):
     direct, blog, reclaims = [], [], []
     order = {"directory": 0, "owned": 1, "restricted": 2, "independent": 3}
     for (src, dst), row in rows.items():
-        if not _safe(src) or not _safe(dst) or not (earned._direct(dst) or dst.startswith(_BLOG)):
+        if not link_history.safe(src) or not link_history.safe(dst) or not (earned._direct(dst) or dst.startswith(_BLOG)):
             continue
         host = earned._domain(src)
         if host == earned._domain(dst):
             continue
         latest = row["checked"]
-        state = row["result"]
+        state = row.get("placement_result", row["result"])
         stamp = latest if earned._fresh(latest, now) else None
         if not stamp:
             kind = "unverified"
-        elif state == "missing" and row["verified"] == 1:
+        elif (state == "missing" and row["confirmed"] and row["result"] == "missing"
+              and host not in sites and host not in earned._DIRECTORIES):
             kind = "lost"
         elif state not in {"regular", "restricted"}:
             kind = "unverified"
@@ -121,7 +87,8 @@ def snapshot(domain="getpurelabs.com"):
         else:
             kind = "independent" if state == "regular" else "restricted"
         item = dict(publisher=host, source=src, target=dst, kind=kind, checked=stamp,
-                    restricted=state == "restricted" and bool(stamp))
+                    restricted=state == "restricted" and bool(stamp), event=row["event"],
+                    **link_history.fields(row.get("placement_evidence", row["evidence"])))
         (blog if dst.startswith(_BLOG) else direct).append(item)
         if kind in order:
             old = active[dst].get(host)
@@ -131,7 +98,9 @@ def snapshot(domain="getpurelabs.com"):
             excluded[dst][kind].add(host)
         if kind == "lost":
             reclaims.append(dict(target=dst, source=src, checked=stamp,
-                                 reason="Previously observed URL absent from a successful source check"))
+                                 reason="Previously observed link absent on two UTC dates",
+                                 prior_seen=row["prior_seen"], first_missing=row["first_missing"],
+                                 **link_history.fields(row["prior_evidence"], "prior_")))
     targets = set(pool) | {r["target"] for r in direct}
     try:
         audit = _audit(targets)
@@ -183,5 +152,6 @@ def snapshot(domain="getpurelabs.com"):
                f'covered · {len(repairs)} broken targets · {metrics["lost"]} prior links absent')
     return dict(summary=summary, metrics=metrics, opportunities=opportunities[:30], destinations=destinations,
                 evidence=direct, wordpress=blog, reclamation=reclaims,
-                note=" ".join(notices + ["Seven-day HTML evidence. Missing links require prior verification. "
+                note=" ".join(notices + ["Seven-day HTML checks. Legacy links may lack exact anchor evidence. "
+                                         "Loss requires prior evidence and two missing UTC dates. "
                                          "Unavailable sources remain unverified. No outreach is authorized by this report."]))

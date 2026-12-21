@@ -69,16 +69,16 @@ class Coverage(unittest.TestCase):
         self.assertEqual(len(snap["evidence"]), 7)
         self.assertNotIn("secret", json.dumps(snap))
 
-    def test_loss_requires_fresh_missing_and_prior_verification(self):
+    def test_single_legacy_miss_and_verified_flag_cannot_prove_removal(self):
         old = (datetime.now(UTC) - timedelta(days=9)).isoformat()
         self.edges([(self.journal + str(i), self.report, kind, stamp, past)
                     for i, (kind, stamp, past) in enumerate([
                         ("missing", self.now, 1), ("unavailable", self.now, 1), ("missing", old, 1),
                         ("missing", self.now, 0), ("pending", "", 0), ("regular", old, 1)])])
         snap = coverage.snapshot()
-        self.assertEqual(snap["metrics"]["lost"], 1)
-        self.assertEqual(snap["metrics"]["unverified"], 5)
-        self.assertEqual([r["source"] for r in snap["reclamation"]], [self.journal + "0"])
+        self.assertEqual(snap["metrics"]["lost"], 0)
+        self.assertEqual(snap["metrics"]["unverified"], 6)
+        self.assertEqual(snap["reclamation"], [])
 
     def test_audit_reports_explicit_broken_and_ranks_recent_guides(self):
         key = report.start(self.main, "{}")

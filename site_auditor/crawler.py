@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
+from seo_engine import technical_quality
 from seo_engine.keyword_research import public_host
 
 from . import extractors, report
@@ -92,6 +93,8 @@ def _check_html_privacy(page, doc):
 def extract(page, body, rules=()):
     doc = BeautifulSoup(body, "html.parser")
     _check_html_privacy(page, doc)
+    if "Private" in page.issues:
+        return
     extractors.extract(rules, page, doc, body)
     host = urlsplit(page.final_url).hostname
     base = doc.select_one("base[href]")
@@ -134,6 +137,7 @@ def extract(page, body, rules=()):
     text = " ".join((doc.body or doc).get_text(" ", strip=True).split())
     if text:
         page.content_hash = hashlib.sha256(text.encode()).hexdigest()
+    page.quality = technical_quality.collect(page, doc, base, normalize)
     for condition, label in [
         (not page.title, "Missing title"),
         (page.title_length > 60, "Long title"),

@@ -218,6 +218,20 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
         self.fetch.assert_awaited_once()
         self.assertIn(self.home, self.fetch.await_args.kwargs["q"])
 
+    async def test_bing_canada_does_not_fall_back_to_another_provider(self):
+        self.fetch.return_value = b'<li class="b_algo"><h2><a href="https://journal.example/resource">Data</a></h2></li>'
+        review = search.Review(0, set(), 14, engine="bing", country="CA")
+        self.assertIn(("https://journal.example/resource",self.home),
+                      await search.discover([self.home], review=review))
+        for call in self.fetch.await_args_list:
+            self.assertEqual(call.args[1], "https://www.bing.com/search")
+            self.assertEqual(call.kwargs["cc"], "CA")
+        self.fetch.reset_mock()
+        self.fetch.return_value = b'<div id="b_captcha"></div>'
+        await search.discover([self.home], review=review)
+        self.fetch.assert_awaited_once()
+        self.assertIn("challenge", review.stopped)
+
     async def test_even_rotation_no_starvation_and_distinct_tenants(self):
         self.assertEqual(search.publisher("courses.school.libguides.com"), "school.libguides.com")
         self.assertEqual(search.publisher("www.resources.github.io"), "resources.github.io")

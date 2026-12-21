@@ -66,7 +66,9 @@
 After following links to your depth limit, the crawler uses the remaining URL budget for sitemap entries.</small>
 </form>
 <div class="row"><label>Saved audits<select id="runs"></select></label>
-<button id="stop" class="alt" hidden>Stop crawl</button></div>
+<button id="stop" class="alt" hidden>Stop crawl</button>
+<button id="resume" hidden aria-describedby="resumeHelp">Resume crawl</button></div>
+<small id="resumeHelp" hidden>Confirm Proton VPN above. Resume keeps checked pages and the original crawl settings. Start a new crawl to refresh all pages.</small>
 <p id="status" role="status"></p>
 <div id="report" hidden>
 <div class="audit-metrics">
@@ -221,6 +223,8 @@ function pageRow(page){
 async function refresh(reset=false){
  clearTimeout(timer)
  const epoch=++generation
+ el('resume').hidden=el('resumeHelp').hidden=true
+ el('stop').hidden=true
  if(reset)offset=0
  const issue=el('issue').value
  const params=new URLSearchParams({issue,q:el('query').value.trim()})
@@ -233,6 +237,7 @@ async function refresh(reset=false){
  if(!el('diffPanel').hidden)loadDiff().catch(showError)
  el('status').textContent=[audit.state,audit.message].filter(Boolean).join(' · ')
  el('stop').hidden=audit.state!=='Running'
+ el('resume').hidden=el('resumeHelp').hidden=!['Stopped','Interrupted'].includes(audit.state)
  el('start').disabled=audit.state==='Running'
  el('checked').textContent=audit.checked
  el('mapped').textContent=audit.state==='Running'?'…':audit.sitemap_urls
@@ -250,8 +255,10 @@ async function refresh(reset=false){
 }
 async function historyList(){
  const runs=await request(root)
- el('runs').replaceChildren(...runs.map(r=>new Option(r.url+' · '+new Date(r.created.replace(' ','T')+'Z').toLocaleString(),r.id)))
+ el('runs').replaceChildren(...runs.map(r=>new Option('#'+r.id+' · '+r.url+' · '+new Date(r.created.replace(' ','T')+'Z').toLocaleString(),r.id)))
  if(!runs.length){el('status').textContent='Start a crawl to see your first report.';return}
+ const running=runs.find(r=>r.state==='Running')
+ if(running)el('runs').value=running.id
  el('issue').value=''
  el('query').value=''
  await refresh(true)
@@ -268,6 +275,20 @@ el('crawl').onsubmit=async e=>{
  }catch(err){showError(err);el('start').disabled=false}
 }
 el('stop').onclick=()=>request(path()+'/stop',{}).then(()=>refresh()).catch(showError)
+el('resume').onclick=async()=>{
+ const current=path()
+ el('notice').textContent=''
+ el('resume').disabled=true
+ try{
+  await request(current+'/resume',{vpn:protonConfirmed()})
+  if(current!==path())return
+  el('issue').value=''
+  el('query').value=''
+  switchTab(false)
+  await refresh(true)
+ }catch(err){showError(err)}
+ finally{el('resume').disabled=false}
+}
 el('runs').onchange=()=>{
  el('issue').value=''
  el('query').value=''

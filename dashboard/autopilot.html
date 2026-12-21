@@ -286,7 +286,7 @@ function renderCampaign(data){
   bar.value=Math.min(current,target)
   bar.setAttribute('aria-valuetext',current+' of '+target+' new sites')
   el('goalCount').textContent=current+' / '+target
-  el('goalNote').textContent=tracking?'First seen since tracking began. Only unrestricted direct links checked within seven days count.':'The next check records existing sites as the baseline.'
+  el('goalNote').textContent=tracking?'Attributed, unrestricted educational links with recent source and destination checks. See Citation coverage for evidence.':'The next check records existing sites as the baseline.'
  }
  const names=['Direct to Pure','Cites a Tier 1 page','Cites a Tier 2 page']
  el('tiers').replaceChildren(...c.tiers.map(t=>{

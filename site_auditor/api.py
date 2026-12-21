@@ -4,9 +4,9 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
 
-from . import crawler, report
+from . import crawler, report, resume
 from .extractors import Extractor
 
 active = {}
@@ -46,9 +46,13 @@ class Options(BaseModel):
         return rules
 
 
-@router.post("")
-async def start(options: Options):
-    if not options.vpn:
+class ResumeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    vpn: StrictBool = False
+
+
+async def validate_scope(options, vpn):
+    if not vpn:
         raise HTTPException(400, "Confirm Proton VPN first")
     seed = crawler.normalize("", options.url)
     try:
@@ -61,12 +65,31 @@ async def start(options: Options):
             raise HTTPException(400, "Use a sitemap on the same host")
     if active:
         raise HTTPException(409, "Stop the current audit or wait for it to finish")
-    key = report.start(seed, options.model_dump_json())
-    task = asyncio.create_task(crawler.Crawler(key, options).run())
+    return seed
+
+
+async def launch(worker):
+    # The single dashboard event loop claims the active slot before yielding.
+    key = worker.key
+    task = asyncio.create_task(worker.run())
     active[key] = task
-    task.add_done_callback(lambda _: active.pop(key, None))
+
+    def release(finished):
+        active.pop(key, None)
+        # A concurrent stop can cancel a scheduled task before run() even starts.
+        if finished.cancelled():
+            report.query("UPDATE audits SET state='Stopped' WHERE id=? AND state='Running'", key)
+
+    task.add_done_callback(release)
     await asyncio.sleep(0)
     return {"id": key}
+
+
+@router.post("")
+async def start(options: Options):
+    seed = await validate_scope(options, options.vpn)
+    key = report.start(seed, options.model_dump_json())
+    return await launch(resume.CheckpointCrawler(key, options))
 
 
 @router.get("")
@@ -90,6 +113,26 @@ async def stop(key: int):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
     return lookup(key)
+
+
+@router.post("/{key}/resume")
+async def resume_audit(key: int, body: ResumeRequest):
+    audit = lookup(key)
+    if audit["state"] not in ("Stopped", "Interrupted"):
+        raise HTTPException(409, "Only stopped or interrupted audits can resume")
+    try:
+        options = Options.model_validate_json(audit["options"])
+    except ValidationError as exc:
+        raise HTTPException(409, "Saved crawl settings are incomplete. Start a new audit.") from exc
+    if crawler.normalize("", options.url) != audit["url"]:
+        raise HTTPException(409, "The saved start URL changed. Start a new audit.")
+    await validate_scope(options, body.vpn)
+    worker = resume.CheckpointCrawler(key, options)
+    try:
+        worker.claim(audit)
+    except ValueError as exc:
+        raise HTTPException(409, "Audit changed or saved pages are inconsistent. Refresh history.") from exc
+    return await launch(worker)
 
 
 @router.get("/{key}")

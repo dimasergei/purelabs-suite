@@ -33,7 +33,8 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
         data = overview.json()
         self.assertFalse(data["campaign"]["enabled"])
         self.assertEqual(set(data["modules"]), {"links", "ai", "graph", "keywords", "briefs", "console",
-                                                "coverage", "comparison", "share"})
+                                                "coverage", "comparison", "share", "publishers", "sources", "activity",
+                                                "history", "rankings", "analytics", "quality"})
         for key, module in data["modules"].items():
             self.assertNotIn("error", module, key)
         self.assertIn("unmeasured", data["modules"]["ai"]["summary"])
@@ -70,8 +71,37 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("private", result["share"]["summary"])
             self.assertNotIn("error", result["coverage"])
 
+    async def test_sync_is_manual_and_strict(self):
+        with patch.object(intelligence.first_party, "sync", return_value=dict(ok=True, synced=["gsc"])) as sync:
+            await self.check("GET", self.root)
+            for body in [{}, {"vpn":True,"confirmed":False}, {"vpn":"true","confirmed":True},
+                         {"vpn":False,"confirmed":True}, {"confirmed":True,"vpn":True,"key":"forbidden"}]:
+                self.assertIn((await self.client.post(self.root+"/sync", json=body)).status_code, (400,422))
+            self.assertEqual((await self.client.post(self.root+"/command",json={"action":"sync","vpn":True})).status_code,422)
+            sync.assert_not_awaited()
+            await self.check("POST", self.root+"/sync", json={"vpn":True,"confirmed":True})
+            sync.assert_awaited_once_with()
+
+    async def test_more_reports_and_imports(self):
+        fixtures = {"rankings":"date,keyword,engine,country,location,device,depth,position,url\n"
+                      "2025-04-01,scope of analysis,google,US,National,mobile,20,absent,",
+                    "answers":"provider,prompt,answer_url,cited_urls,mentioned,confirmed,observed_at\n"
+                      "ChatGPT,How do records work?,https://chatgpt.com/share/a1234a56-6743-1234-5421-12345678a000,"
+                      "https://getpurelabs.com/research-documentation,true,true,2025-04-01T00:00:00Z"}
+        for key, csv in fixtures.items():
+            receipt = await self.check("POST", self.root+"/"+key, json={"text":csv})
+            self.assertEqual(receipt.json()["rows"], 1)
+        for action, child in [("links","history"),("links","sources"),("leads","publishers"),("leads","activity"),
+                              ("graph","quality"),("keywords","rankings"),("console","analytics")]:
+            parent = (await self.check("POST", self.root+"/command", json={"action":action})).json()["message"]
+            detail = (await self.check("POST", self.root+"/command", json={"action":child})).json()["message"]
+            self.assertIn(detail, parent)
+            self.assertNotIn("scope of analysis", parent)
+        aggregate = (await self.check("POST", self.root+"/command", json={"action":"analyze"})).json()["message"]
+        self.assertLessEqual(len(aggregate),2700)
+
     async def test_no_cross_origin_commands_or_arbitrary_url_or_paid_actions(self):
-        for path in ("/links", "/ai", "/console", "/command"):
+        for path in ("/links", "/ai", "/console", "/command", "/sync", "/answers", "/rankings"):
             response = await self.client.post(self.root+path, json={"action":"grow","vpn":True},
                 headers={"Origin":"https://getpurelabs.com"})
             self.assertEqual(response.status_code, 403)
