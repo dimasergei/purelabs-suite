@@ -18,6 +18,45 @@ _PRIVATE = re.compile(
 )
 
 
+def delivery_summary(domain: str) -> str:
+    """Read current delivery states for this host's latest automated batch."""
+    if not indexnow.valid_host(domain):
+        return ""
+    # Use a single snapshot. A new install may not have a queue or receipts yet.
+    # The slash after the validated hostname prevents suffix or port matches.
+    try:
+        uri = (store.ROOT / "seo.sqlite").resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as db:
+            counts = dict(db.execute(
+                """WITH receipts AS (
+                       SELECT url,audit FROM audit_notifications WHERE url LIKE ?
+                   )
+                   SELECT CASE
+                       WHEN q.state='Submitted' AND q.detail='HTTP 202' THEN 'validation'
+                       WHEN q.state='Submitted' THEN 'submitted'
+                       WHEN q.state IN ('Queued','Sending','Retry') THEN 'pending'
+                       WHEN q.state='Failed' THEN 'failed'
+                       WHEN q.state='Cancelled' THEN 'cancelled'
+                       ELSE 'unknown' END, count(*)
+                   FROM receipts r LEFT JOIN indexing_queue q
+                     ON q.url=r.url AND q.provider='indexnow'
+                   WHERE r.audit=(SELECT max(audit) FROM receipts)
+                   GROUP BY 1""",
+                (f"https://{domain}/%",),
+            ))
+    except (OSError, sqlite3.Error):
+        return ""
+    if not counts:
+        return ""
+    validation = counts.get("validation", 0)
+    submitted = f"{counts.get('submitted', 0) + validation} submitted"
+    if validation:
+        submitted += f" ({validation} awaiting validation, HTTP 202)"
+    parts = ["IndexNow", submitted, f"{counts.get('pending', 0)} pending", f"{counts.get('failed', 0)} failed"]
+    parts.extend(f"{counts[k]} {k}" for k in ("cancelled", "unknown") if k in counts)
+    return " · ".join(parts)
+
+
 def _eligible(page, root):
     url = page["url"]
     # The crawler computes a body hash only after successful HTML extraction.

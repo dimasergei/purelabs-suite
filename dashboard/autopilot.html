@@ -88,12 +88,13 @@
 <div><span class="metricTitle">Last 7 days</span><div id="weekChart"><b id="runCount">—</b><div id="spark"></div></div><small id="comparison">Last 14 days · UTC</small></div>
 </div>
 <p role="alert" id="metricsError"></p>
+<p id="deliveryLine" hidden><a id="deliveryState" href="/growth#indexing"></a></p>
 <form id="plan" class="panel">
 <label>Website<input id="target" required autocomplete="off"></label>
 <label>Keywords · separate with commas<textarea id="keywords" rows="1" required></textarea></label>
 <div id="extras" role="group" aria-label="Daily options">
 <label><input type="checkbox" id="authority">Monitor Open PageRank</label>
-<label id="placementChoice" hidden><input type="checkbox" id="placements">Verify saved backlinks</label>
+<label id="placementChoice" hidden><input type="checkbox" id="placements">Verify saved backlinks</label><small id="crawlerNote" hidden>Includes search and AI crawler access checks.</small>
 <label><input type="checkbox" id="drafts">Save private drafts</label>
 <label><input type="checkbox" id="indexnow">IndexNow · new or changed public pages</label>
 <button id="savePlan" hidden>Save changes</button>
@@ -226,6 +227,8 @@ async function metrics(){
   el('metricsError').textContent=''
   if(JSON.stringify(data)===lastMetrics)return
   lastMetrics=JSON.stringify(data);overview=data
+  el('deliveryLine').hidden=!data.index_delivery
+  el('deliveryState').textContent=data.index_delivery||''
   for(const [id,name] of [['keywordCount','keywords'],['linkCount','links'],['videoCount','videos']])el(id).textContent=data[name].toLocaleString()
   const [latest,previous]=data.audits
   el('auditScore').textContent=latest?latest.score+'%':'—'
@@ -288,6 +291,7 @@ async function refresh(){
  if(!saving){
   plan=data.plan
   el('placementChoice').hidden=typeof plan.placements!=='boolean'
+  el('crawlerNote').hidden=!plan.placements
   if(el('savePlan').hidden&&!el('plan').contains(document.activeElement)){
    el('target').value=plan.target
    el('keywords').value=plan.keywords.join(', ')

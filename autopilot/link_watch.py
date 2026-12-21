@@ -17,7 +17,8 @@ from seo_engine.api import queue
 from site_auditor import crawler
 from site_auditor.api import Options
 
-DAILY_LIMIT = 8
+# A single paced worker rotates through up to 350 saved URLs a week.
+DAILY_LIMIT = 50
 _PRIVATE = re.compile(
     r"/(?:admin|account|login|private|preview|dashboard|checkout|token|reset|auth|api)(?:[/._-]|$)",
     re.I,

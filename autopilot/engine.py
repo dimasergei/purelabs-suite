@@ -21,7 +21,7 @@ from seo_engine import intel, store
 from site_auditor import api as audit, report
 from video_factory.api import validate_source_url
 
-from . import authority_watch, link_watch, page_changes, private_drafts
+from . import authority_watch, bot_access, link_watch, page_changes, private_drafts
 
 router = APIRouter(prefix="/api/autopilot")
 DEFAULTS = [
@@ -191,6 +191,7 @@ def overview():
         links=links,
         videos=jobs,
         audits=audits,
+        index_delivery=page_changes.delivery_summary(target),
         trend=trend,
         target=target,
     )
@@ -599,6 +600,12 @@ async def tick():
                 if not await daily_step(job, "drafts", private_drafts.check, keywords):
                     state = "Partial"
             audit_id = await audit_site(job)
+            if audit_id and active(job, "placements"):
+                try:
+                    log(key, await bot_access.check(job["target"]), "/growth#audit")
+                except Exception:
+                    log(key, "Crawler access could not be checked.", "/growth#audit")
+                    state = "Partial"
             if audit_id and not await daily_step(
                 job, "indexnow", page_changes.check, audit_id,
                 still_enabled=lambda: active(job, "indexnow"),

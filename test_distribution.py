@@ -1,12 +1,12 @@
 """End-to-end editorial setup using temporary storage and a simulated media transfer."""
 from contextlib import closing
 import sqlite3
+from types import SimpleNamespace
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from autopilot import distribution as setup, engine
-from mobile_bot import device_manager as dm
 from seo_engine import store
 
 
@@ -22,9 +22,6 @@ class Distribution(unittest.IsolatedAsyncioTestCase):
             path = folder / (article['slug'] + '.mp4')
             path.write_bytes(b'placeholder')
             self.paths.append(path)
-        self.enterContext(patch.object(dm, "devices", return_value=[
-            {"serial": "emulator-5562", "state": "device"}, {"serial": "USB", "state": "device"}]))
-        self.device = self.enterContext(patch.object(dm, "connect")).return_value
 
     async def test_activation_and_pause(self):
         with self.assertRaises(ValueError):
@@ -34,10 +31,13 @@ class Distribution(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(engine.status()["plan"]["placements"])
         self.assertEqual(engine.status()["plan"]["due"], plan["due"])
         with (patch.object(engine, "research", return_value=5),
-              patch.object(engine, "audit_site", return_value=None),
+              patch.object(engine, "audit_site", return_value=42),
+              patch.object(engine.bot_access, "check", return_value="robots.txt allows · 1/1") as access,
               patch.object(engine.link_watch, "check", return_value="OK") as checks):
             await engine.tick()
             checks.assert_awaited_once()
+            access.assert_awaited_once_with(setup.DOMAIN)
+            self.assertIn("robots.txt allows · 1/1", [msg["text"] for msg in engine.status()["runs"][0]["messages"]])
             engine.schedule(engine.Schedule(enabled=False))
             self.assertFalse(checks.await_args.kwargs["still_enabled"]())
 
@@ -60,24 +60,16 @@ class Distribution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report['editorial'],0)
         self.assertFalse(setup.outreach.query('SELECT * FROM sequences'))
 
-    def test_main_transfer_only(self):
-        def reply(device, *args):
-            if args[0] == "pm":
-                return "package:com.zhiliaoapp.musically"
-            if args[:2] == ("am","get-current-user"):
-                return "0"
-            if args[0] == "stat":
-                return str(self.paths[0].stat().st_size)
-            return ""
-        with patch.object(dm, "shell", side_effect=reply) as shell:
-            self.assertEqual(setup.stage_main(self.paths),4)
-            self.assertEqual(self.device.sync.push.call_count,4)
-            calls = [c.args[1:3] for c in shell.call_args_list]
-            self.assertNotIn(("am","start"),calls)
-            self.assertNotIn(("input","tap"),calls)
-        with patch.object(dm, "shell", return_value="10"):
-            with self.assertRaises(RuntimeError):
-                setup.stage_main(self.paths)
-        with patch.object(dm, "devices", return_value=[]):
-            with self.assertRaises(RuntimeError):
-                setup.stage_main(self.paths)
+    async def test_single_android_composer_is_explicit(self):
+        args = SimpleNamespace(links=False, calendar=False, clips=True, main=True, share=None)
+        with (patch.object(setup.research_shorts, "render_all", return_value=self.paths),
+              patch.object(setup, "register_clips"),
+              patch.object(setup, "stage_main", return_value=4),
+              patch.object(setup, "share_main") as share):
+            self.assertEqual(await setup.setup(args), 0)
+            share.assert_not_called()
+            args.share = 1
+            self.assertEqual(await setup.setup(args), 0)
+            share.assert_called_once_with(self.paths[0], setup.ARTICLES[0]["caption"])
+            share.side_effect = setup.BrandShareError("already shared")
+            self.assertEqual(await setup.setup(args), 1)

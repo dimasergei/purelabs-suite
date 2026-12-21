@@ -6,10 +6,11 @@ import os
 import sqlite3
 from contextlib import closing
 
+from mobile_bot.brand_share import stage_main, share_main, BrandShareError
 from outreach_crm import db as outreach
 from seo_engine import store
 
-from . import engine, link_watch, research_shorts, wp_calendar
+from . import bot_access, engine, link_watch, page_changes, research_shorts, wp_calendar
 from .editorial import ARTICLES
 
 DOMAIN = "getpurelabs.com"
@@ -53,42 +54,14 @@ def register_clips(paths):
                 ("editorial-" + story["slug"], "Pure Labs Research · " + story["caption"], path.name))
 
 
-def stage_main(paths):
-    """Transfer only these rendered clips to the main owner's Android camera roll."""
-    from mobile_bot import device_manager as dm
-
-    devices = [d for d in dm.devices(False) if d["serial"].startswith("emulator-") and d["state"] == "device"]
-    if len(devices) != 1:
-        raise RuntimeError("Select a single running emulator.")
-    device = dm.connect(devices[0]["serial"], 0)
-    if dm.shell(device, "am", "get-current-user").strip() != "0":
-        raise RuntimeError("Main profile is not active.")
-    apps = set(dm.shell(device, "pm", "list", "packages", "--user", "0").splitlines())
-    if not {"package:com.zhiliaoapp.musically", "package:com.ss.android.ugc.trill"} & apps:
-        raise RuntimeError("TikTok not found in Main.")
-    directory = "/sdcard/DCIM/PureLabsResearch"
-    dm.shell(device, "mkdir", "-p", directory)
-    existing = set(dm.shell(device, "ls", "-1", directory).splitlines())
-    for story, path in zip(ARTICLES, paths, strict=True):
-        if path.name != story["slug"] + ".mp4" or path.is_symlink() or not path.is_file():
-            raise ValueError("Unexpected clip.")
-        name = path.stem + "-" + research_shorts._digest(path)[:12] + ".mp4"
-        dest = directory + "/" + name
-        if name not in existing:
-            device.sync.push(str(path), dest, check=True)
-        if int(dm.shell(device, "stat", "-c", "%s", dest).strip()) != path.stat().st_size:
-            raise RuntimeError("Incomplete video transfer.")
-        dm.shell(device, "am", "broadcast", "--user", "0", "-a",
-                 "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + dest)
-    return len(paths)
-
-
 async def setup(args):
     failed = False
     if args.links:
         enable_links()
         print("Daily saved backlink checks enabled for the next engine launch.")
         print(await link_watch.check(DOMAIN))
+        print(page_changes.delivery_summary(DOMAIN) or "No automatic IndexNow receipts yet.")
+        print(await bot_access.check(DOMAIN))
     if args.calendar:
         try:
             rows = await wp_calendar.enroll(first_already_published=True)
@@ -107,7 +80,16 @@ async def setup(args):
         if args.main:
             try:
                 count = stage_main(paths)
-                print("Android Main ·", count, "videos staged. No TikTok posts sent.")
+                print("Android Main ·", count, "verified videos. No TikTok posts sent.")
+                if args.share:
+                    index = args.share - 1
+                    caption = ARTICLES[index]["caption"]
+                    share_main(paths[index], caption)
+                    print("TikTok opened on Main. Confirm @getpurelabs before posting.")
+                    print(caption)
+            except BrandShareError as exc:
+                print("Android Main ·", exc)
+                failed = True
             except Exception as exc:
                 print("Main profile transfer unconfirmed.", type(exc).__name__, "Mac copies are ready.")
                 failed = True
@@ -120,7 +102,11 @@ def main():
     parser.add_argument("--links", action="store_true", help="Verify saved backlinks for the active VPN-confirmed plan")
     parser.add_argument("--clips", action="store_true", help="Render approved video and caption files locally")
     parser.add_argument("--main", action="store_true", help="Also stage videos on Android Main, without posting")
+    parser.add_argument("--share", type=int, choices=range(1, len(ARTICLES)+1),
+                        help="Open one numbered video for review in TikTok on Main")
     args = parser.parse_args()
+    if args.share and not (args.main and args.clips):
+        parser.error("--share requires --clips --main")
     if not (args.calendar or args.links or args.clips) or (args.main and not args.clips):
         parser.error("Choose --calendar, --links, or --clips [--main]")
     os.umask(0o077)
