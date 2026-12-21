@@ -15,7 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ad_swipe import api as ads
 from antidetect import profile_manager, workflow_builder
 from autopilot import campaigns, engine
-from dashboard import settings
+from dashboard import intelligence, settings
 from mobile_bot import scheduler
 from mobile_bot.api import router as mobile_router
 from outreach_crm import api as outreach
@@ -208,6 +208,17 @@ def video(key: str, download: bool = False):
 
 
 app.include_router(engine.router)
+app.include_router(intelligence.router)
+
+
+@app.get("/intelligence")
+def intelligence_view():
+    return FileResponse(ROOT / "intelligence.html")
+
+
+@app.get("/suite-bridge.js")
+def studio_bridge():
+    return FileResponse(ROOT / "suite-bridge.js", media_type="text/javascript")
 
 
 @app.get("/")

@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SEO Intelligence · PureStudio</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+#intel{font-variant-numeric:tabular-nums}
+#intel .bar,#intel .actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#intel .bar{justify-content:space-between}
+#intel .actions{gap:8px}
+#intel .bar>*,#intel .actions>*{min-width:0;max-width:100%}
+#intel .stack{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+#intel .panel{margin:0;overflow-wrap:anywhere}
+#intel .headerHint,#intel small{font-size:12.5px;line-height:1.5}
+#intel .headerHint{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+#intel h2,#intel .title{font-size:17px;font-weight:620;letter-spacing:-.025em}
+#intel p:empty,#intel small:empty{display:none}
+#intel .segments{margin:0;max-width:100%;justify-self:start;scrollbar-width:thin}
+#intel .segments button{font-size:13px;padding:8px 15px}
+#intel .segments button[aria-pressed=true]{color:#075eb8}
+#intel .campaign{display:grid;grid-template-columns:minmax(210px,1fr) minmax(0,1.75fr);align-items:center;gap:20px}
+#intel .campaign>div+div{border-left:1px solid var(--line);padding-left:22px}
+#intel .campaign a{font-size:13px;font-weight:550}
+#intel #goal{font-size:28px;font-weight:660;letter-spacing:-.04em}
+#intel .campaign h2{font-size:14px;color:#464a53}
+#intel .campaign progress{width:100%;height:6px;border:0;border-radius:6px;overflow:hidden;appearance:none;background:#e6edf7;accent-color:var(--blue);margin:3px 0 7px}
+#intel .campaign progress::-webkit-progress-bar{background:#e6edf7}
+#intel .campaign progress::-webkit-progress-value{background:var(--blue)}
+#intel .campaign progress::-moz-progress-bar{background:var(--blue)}
+#intel #clock{font-size:13px;color:var(--ink);margin:9px 0 0}
+#intel #cards{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+#intel #cards button{grid-column:span 2;display:flex;flex-direction:column;text-align:left;align-items:stretch;padding:18px;gap:6px;white-space:normal;overflow-wrap:anywhere}
+#intel #cards .stat{font-size:27px;font-weight:640;letter-spacing:-.04em}
+#intel #cards .stat span{font-size:13px;letter-spacing:0;font-weight:500;color:#525762;margin-left:8px}
+#intel #cards .cardTitle{font-size:15px;font-weight:630;letter-spacing:-.015em}
+#intel #cards .go{color:var(--blue);font-size:18px;line-height:1}
+#intel #cards small{margin:0}
+#intel #metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(143px,100%),1fr));gap:16px 18px}
+#intel #metrics:not(:empty){border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+#intel dt{font-size:12px;line-height:1.35;color:var(--muted)}
+#intel dd{font-size:21px;line-height:1.2;letter-spacing:-.025em;font-weight:620;margin-top:4px}
+#intel summary{font-size:14px;letter-spacing:0;line-height:1.5}
+#intel #method,#intel #plot:not(:empty){margin-top:14px}
+#intel #method li{margin-top:6px;color:var(--muted);font-size:13px}
+#intel #method summary{font-size:13px;color:var(--blue);font-weight:500}
+#intel code{font-size:12px;background:var(--wash);border-radius:6px;padding:3px 6px;display:inline-block}
+#intel #commands div{display:grid;grid-template-columns:auto 1fr;gap:7px 15px;font-size:13px;align-items:baseline;margin-top:14px}
+#intel #commandsSummary{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+#intel #connect:target{order:-1;border-color:#8ab9ef}
+#intel label{margin:12px 0 0}
+#intel .check{display:flex;gap:8px;align-items:baseline;font-weight:450}
+#intel .check input{margin:0;flex:none}
+#intel #aiForm .fields{grid-template-columns:minmax(130px,1fr) minmax(200px,3fr)}
+#intel #aiForm textarea{min-height:74px}
+#intel form button{margin-top:16px}
+#intel #reports{max-width:min(100%,400px);width:auto;margin:0;background:white;font-weight:560}
+#intel #table .psTable td{min-width:95px;vertical-align:top}
+#intel #table .psTable td:has(a){min-width:180px}
+#intel #table .psTable td .long{display:block;min-width:200px;max-width:54ch;white-space:pre-line}
+#intel .psTable .psScroller{max-height:62vh}
+#intel .psTable thead th{position:sticky;top:0;z-index:1}
+#intel .psTable td a{display:block}
+#intel :is([role=status],[role=alert]){margin:0}
+#intel :is([role=status],[role=alert]):not(:empty){margin-top:8px}
+#intel #csvSource{margin:0;padding:12px;color:var(--muted)}
+#intel #csvSource::file-selector-button{margin-right:10px;font-weight:550;color:var(--blue);cursor:pointer}
+#intel .actionNote{color:var(--green)}
+#intel #csvConfirm{margin-top:10px}
+@media(max-width:1020px){
+ #intel #cards{grid-template-columns:1fr 1fr}
+ #intel #cards button:nth-child(n){grid-column:auto}
+ #intel .campaign{grid-template-columns:1fr;gap:12px}
+ #intel .campaign>div+div{border-left:none;border-top:1px solid var(--line);padding:14px 0 0}
+}
+@media(max-width:610px){
+ #intel .stack{gap:12px}
+ #intel #cards,#intel #aiForm .fields{grid-template-columns:minmax(0,1fr)}
+ #intel #cards button{padding:14px}
+ #intel #cards .stat{font-size:22px}
+ #intel #cards small{font-size:12px}
+ #intel .segments button,#intel .actions button{padding:8px 10px}
+ #intel .actions button{min-height:40px}
+ #intel #commands div{grid-template-columns:1fr;gap:5px}
+ #intel #commands div dd{margin-bottom:6px}
+ #intel .psTableTools input[type=search]{max-width:65%}
+}
+</style>
+<script src="/suite-bridge.js" defer></script>
+</head>
+<body>
+<main class="bench" id="intel">
+<header class="benchHead">
+ <div>
+  <h1>SEO Intelligence</h1>
+  <p class="headerHint"><span>getpurelabs.com</span><span id="stamp">Reading local reports…</span></p>
+ </div>
+ <div class="actions">
+  <button id="refresh">Refresh</button>
+  <button id="audit">Run audit</button>
+  <button id="discover" class="primary">Find links</button>
+ </div>
+</header>
+<p role="alert" id="fault"></p>
+<p role="status" class="actionNote" id="receipt"></p>
+<div class="stack">
+ <div id="views" class="segments" role="group" aria-label="Reports">
+  <button data-view="overview" aria-pressed="true">Overview</button>
+  <button data-view="links" aria-pressed="false">Backlinks</button>
+  <button data-view="graph" aria-pressed="false">Site structure</button>
+  <button data-view="keywords" aria-pressed="false">Keywords</button>
+  <button data-view="console" aria-pressed="false">Search Console</button>
+  <button data-view="ai" aria-pressed="false">AI citations</button>
+  <button data-view="briefs" aria-pressed="false">Briefs</button>
+ </div>
+ <div class="stack" id="overviewPanel" hidden>
+  <div class="panel campaign" id="campaign" hidden>
+   <div>
+    <div class="bar"><h2 id="goalTitle">New direct sites</h2><strong id="goal"></strong></div>
+    <progress aria-labelledby="goalTitle" id="progress"></progress>
+    <small id="goalNote"></small>
+   </div>
+   <div>
+    <div class="bar"><span id="status"></span><a href="/autopilot#citations">View link evidence ↗</a></div>
+    <p id="clock"></p>
+    <small id="note"></small>
+   </div>
+  </div>
+  <div id="cards"></div>
+ </div>
+ <div class="panel" id="module" hidden>
+  <div class="bar"><h2 id="moduleName"></h2><a id="more" hidden></a></div>
+  <p id="moduleSummary"></p>
+  <dl id="metrics"></dl>
+  <div id="plot"></div>
+  <details id="method" hidden><summary>How to read these results</summary><ul id="methods"></ul></details>
+ </div>
+ <details class="panel" id="csvEntry" hidden>
+  <summary id="csvTitle">Import CSV</summary>
+  <form id="csvForm">
+   <p id="csvHint"></p>
+   <label>CSV file · 2 MB maximum<input id="csvSource" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" required></label>
+   <label id="csvConfirm" class="check" hidden><input type="checkbox" id="replace">This export is for getpurelabs.com. Replace the previous local report of this type.</label>
+   <button class="primary">Import file</button>
+   <p role="alert" id="csvError"></p>
+   <p role="status" class="actionNote" id="csvMessage"></p>
+  </form>
+ </details>
+ <details class="panel" id="aiEntry" hidden>
+  <summary>Record a public AI answer</summary>
+  <form id="aiForm" autocomplete="off">
+   <p>Use an answer that’s already public. Leave out private chats, account links and sensitive information.</p>
+   <div class="fields">
+    <label>Provider<select id="provider"><option>ChatGPT</option><option>Gemini</option><option>Perplexity</option><option>Claude</option><option>Copilot</option></select></label>
+    <label>Public answer URL<input id="answer" type="url" pattern="https://.+" maxlength="1024" placeholder="https://…" required></label>
+   </div>
+   <label>Exact question<input id="prompt" minlength="5" maxlength="400" list="prompts" required></label>
+   <datalist id="prompts"></datalist>
+   <label>All sources cited in this answer · one URL per line<textarea id="citations" rows="3" placeholder="Leave blank if the answer cited no sources."></textarea></label>
+   <small>Up to 40 public HTTPS URLs. Exclude query strings, fragments and credentials.</small>
+   <label class="check"><input id="mentioned" type="checkbox">The answer mentions Pure Labs by name.</label>
+   <label class="check"><input id="confirmed" type="checkbox" required>I checked this public answer and included every cited source.</label>
+   <button class="primary">Save observation</button>
+   <p role="alert" id="aiError"></p>
+   <p role="status" class="actionNote" id="aiMessage"></p>
+  </form>
+ </details>
+ <div id="data" class="panel" hidden>
+  <div class="bar">
+   <select id="reports" aria-label="Select table"></select>
+   <div class="actions"><button id="csvOut">Export CSV</button><button id="jsonOut">Export JSON</button></div>
+  </div>
+  <small id="description"></small>
+  <div id="table"></div>
+  <small id="exportNote">Exports include every row matching the filter, across all pages.</small>
+ </div>
+ <div class="panel" id="connect">
+  <div id="commandsSummary">
+   <h2>Admin Studio</h2>
+   <button id="pairStudio">Connect Admin Studio</button>
+  </div>
+  <p id="pairStatus" role="status"></p>
+  <details id="commands">
+   <summary>Studio commands</summary>
+   <div>
+    <code>/suite connect</code><span>Start pairing from a signed-in Admin Studio tab.</span>
+    <code>/suite status</code><span>Check the local engine.</span>
+    <code>/suite analyze</code><span>Review SEO opportunities.</span>
+    <code>/suite links</code><span>Compare referring sites in imported data.</span>
+    <code>/suite leads</code><span>Check the publisher review queue.</span>
+    <code>/suite graph</code><span>Inspect internal links.</span>
+    <code>/suite keywords</code><span>Review keyword gaps.</span>
+    <code>/suite console</code><span>Check Search Console import totals.</span>
+    <code>/suite ai</code><span>Check recorded AI citations.</span>
+    <code>/suite briefs</code><span>Review educational brief suggestions.</span>
+    <code>/suite audit</code><span>Request a site audit.</span>
+    <code>/suite discover</code><span>Request a link discovery pass.</span>
+    <code>/suite grow</code><span>Request an audit and a due link check.</span>
+   </div>
+  </details>
+ </div>
+</div>
+</main>
+<script src="/shell.js"></script>
+<script>
+;(()=>{
+'use strict'
+const $=id=>document.getElementById(id)
+const titles={links:'Backlinks',graph:'Site structure',keywords:'Keywords',console:'Search Console',ai:'AI citations',briefs:'Educational briefs'}
+const hints={
+ links:'Import an authorized backlink export to compare referring sites.',
+ graph:'Run a homepage audit to examine crawl paths.',
+ keywords:'Save keyword reports or enable rank tracking in Growth.',
+ console:'Import a Search Console export to measure clicks and impressions.',
+ ai:'AI citations are unmeasured until you record a public answer.',
+ briefs:'Review educational topics supported by local evidence.'
+}
+const fields={
+ links:['prospects','gaps','verified_direct'],graph:['broken_links','pages'],keywords:['search_gaps','measured'],
+ console:['pages_clicks','queries_clicks'],ai:['direct'],briefs:['briefs']
+}
+const names={direct:'Answers citing Pure',wordpress:'Answers citing WordPress',direct_voice_pct:'Share of citations',citation_rate_pct:'Citation rate',ctr:'CTR',url:'URL',ai:'AI',priority:'Priority',opportunities:'Opportunities',review:'Publishers to review',change_examples:'Changed links',position_distribution:'Position distribution'}
+const rank={high:0,medium:1,low:2}
+let snapshot=null,view='overview',selected='',tables=new Map(),revision=0
+const label=s=>Object.hasOwn(names,s)?names[s]:String(s).replaceAll('_',' ').replace(/\bpct\b/g,'%').replace(/\b(url|ctr|ai|id|http)\b/gi,v=>v.toUpperCase()).replace(/^./,v=>v.toUpperCase())
+const node=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n}
+const arr=v=>Array.isArray(v)?v:[]
+const printable=v=>v==null?'':typeof v==='object'?JSON.stringify(v):String(v)
+const format=(v,k)=>v==null?(k?.endsWith('_pct')?'Unmeasured':'—'):typeof v==='number'?v.toLocaleString(undefined,{maximumFractionDigits:4})+(k?.endsWith('_pct')||k==='ctr'?'%':''):typeof v==='boolean'?(v?'Yes':'No'):printable(v)
+const time=s=>new Date(s*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+const intView=()=>Object.hasOwn(titles,location.hash.slice(1))?location.hash.slice(1):'overview'
+function link(text){
+ if(typeof text!=='string'||!/^https:\/\/[a-z\d.-]+\.[a-z]{2,}(?:\/|$)/i.test(text)||/[\s?#@%\\<>"\u0000-\u001f]/.test(text))return null
+ let u
+ try{u=new URL(text)}catch{return null}
+ if(u.protocol!=='https:'||u.username||u.password||u.port||/\.(?:local|localhost|internal|test|invalid|example|home|arpa|lan|onion)$/.test(u.hostname)||/\/(?:admin|account|auth|login|logout|checkout|dashboard|token|private|preview|reset|session|settings|wp-admin|wp-login)(?:[./_-]|$)/i.test(u.pathname))return null
+ const a=node('a',text)
+ a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';a.referrerPolicy='no-referrer'
+ return a
+}
+function cell(k,value){
+ if(k==='priority'&&typeof value==='string'&&Object.hasOwn(rank,value))return Pure.pill(label(value),{high:'orange',medium:'blue',low:'neutral'}[value])
+ if(k==='found'&&typeof value==='number')return time(value)
+ const a=link(value)
+ if(a)return a
+ const text=format(value,k)
+ if(text.length<40)return text
+ const item=node('span',text);item.className='long';return item
+}
+async function request(path='',data){
+ const opts={cache:'no-store',redirect:'error'}
+ if(data)Object.assign(opts,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ const response=await fetch('/api/intelligence'+path,opts)
+ let result
+ try{result=await response.json()}catch{throw Error('No usable response from PureStudio. Refresh to check the saved state.')}
+ if(!response.ok||result?.ok===false){
+  const info=result?.detail??result?.message
+  throw Error(typeof info==='string'?info:'Check the fields and try again. HTTP '+response.status)
+ }
+ if(!result||typeof result!=='object')throw Error('Unexpected response from PureStudio.')
+ return result
+}
+function campaign(c){
+ $('campaign').hidden=!c?.goal
+ if(!c?.goal)return
+ const {current,target,tracking}=c.goal
+ $('goal').textContent=format(current)+' / '+format(target)
+ $('progress').max=target;$('progress').value=Math.min(current,target)
+ $('goalNote').textContent=tracking===false?'The first enabled check sets the baseline.':'New unrestricted direct sites verified within seven days. Owned pages and directories are excluded.'
+ $('status').replaceChildren(Pure.pill(c.enabled?'Checks enabled':'Checks paused',c.enabled?'green':'neutral'))
+ const now=Date.now()/1000, parts=[]
+ if(c.enabled){
+  if(c.interval)parts.push('Every '+c.interval/60+' min')
+  if(c.started&&!c.finished&&c.due>now)parts.push('Checking links…')
+  else if(c.due)parts.push(c.due>now?'Next check '+time(c.due):'Check due')
+  if(c.search_after>now)parts.push('Search paused until '+time(c.search_after))
+ }
+ $('clock').textContent=parts.join(' · ')
+ $('note').textContent=c.note||''
+}
+function cards(){
+ const buttons=Object.entries(titles).map(([id,title])=>{
+  const mod=snapshot.modules[id]||{},m=mod.metrics||{},button=node('button','')
+  button.className='panel'
+  const top=node('span',''),go=node('span','↗');top.className='bar cardTitle';go.className='go';go.setAttribute('aria-hidden','true')
+  top.append(title,go)
+  const stat=node('span','');stat.className='stat'
+  const key=fields[id].find(k=>typeof m[k]==='number')||Object.keys(m).find(k=>typeof m[k]==='number')
+  if(mod.error)stat.textContent='Unavailable'
+  else if(!key||(id==='ai'&&!m.answers)||(id==='links'&&!mod.history?.length)||(id==='keywords'&&!m.reports&&!m.measured))stat.textContent='Unmeasured'
+  else stat.append(format(m[key],key),node('span',label(key)))
+  button.append(top,stat,node('small',mod.error||mod.summary||hints[id]))
+  button.onclick=()=>activate(id)
+  return button
+ })
+ $('cards').replaceChildren(...buttons)
+}
+function displayModule(m){
+ $('moduleName').textContent=titles[view]
+ $('moduleSummary').textContent=m.error||m.summary||hints[view]
+ const route={links:['/autopilot#citations','Verify direct sites'],graph:['/audit','Open audit'],keywords:['/growth#seo','Open Growth']}[view]
+ $('more').hidden=!route
+ if(route){$('more').href=route[0];$('more').textContent=route[1]+' ↗'}
+ $('metrics').replaceChildren(...Object.entries(m.metrics||{}).map(([key,value])=>{
+  const block=node('div','')
+  block.append(node('dt',label(key)),node('dd',format(value,key)));return block
+ }))
+ const notes=[...arr(m.notes),m.method,m.note,m.checked_at?'Latest crawl · '+m.checked_at:''].filter(Boolean)
+ $('method').hidden=!notes.length
+ $('methods').replaceChildren(...notes.map(s=>node('li',s)))
+ $('plot').replaceChildren()
+ if(view==='ai'&&arr(m.trend).length>1){
+  const chart=node('div','')
+  $('plot').append(node('h3','Daily share of observed answers citing Pure'),chart)
+  Pure.chart(chart,m.trend.map(r=>({label:r.date,value:r.citation_rate_pct})),{unit:'%',label:'Daily citation rate',height:110,min:0,max:100})
+ }
+ $('prompts').replaceChildren(...arr(m.suggested_prompts).map(p=>new Option(p,p)))
+}
+function reports(m){
+ const next=new Map()
+ function add(name,rows){
+  if(Array.isArray(rows)&&rows.length&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)))next.set(name,rows)
+ }
+ if(view==='overview'){
+  const actions=Object.entries(titles).flatMap(([id,title])=>arr(snapshot.modules[id]?.opportunities).map(r=>({area:title,...r})))
+  add('opportunities',actions.sort((a,b)=>(rank[a.priority]??3)-(rank[b.priority]??3)))
+ }else{
+  add('opportunities',m.opportunities)
+  for(const [key,rows] of Object.entries(m))add(key,rows)
+  add('change_examples',m.changes?.examples)
+  if(view==='console')add('reports',Object.entries(m.reports||{}).map(([type,row])=>({type,...row})))
+ }
+ if(view==='overview'||view==='links'){
+  add('review',snapshot.campaign?.review)
+  if(view==='links'){
+   add('direct_and_indirect_links',snapshot.campaign?.links)
+   add('wordpress_referrals',snapshot.campaign?.blog_links)
+  }
+ }
+ tables=next
+ $('data').hidden=!tables.size
+ if(!tables.size){$('table').replaceChildren();return}
+ if(!tables.has(selected))selected=tables.keys().next().value
+ $('reports').replaceChildren(...Array.from(tables,([name,rows])=>new Option(label(name)+' · '+rows.length,name)))
+ $('reports').value=selected
+ drawTable()
+}
+function keysOf(rows){return [...new Set(rows.flatMap(r=>Object.keys(r)))]}
+function drawTable(){
+ const rows=tables.get(selected)
+ if(!rows)return
+ $('description').textContent=selected==='review'?'Unverified leads ranked by wording, teaching format and topic. Check permission and prior contact separately.':
+  ['direct_and_indirect_links','wordpress_referrals'].includes(selected)?'Observed links from automatic checks. Review the live source and attribution before claiming an endorsement.':
+  view==='links'?'Imported rows are publisher research only. View live link checks in Autopilot.':
+  selected==='opportunities'?'Select a column to sort. Review each suggestion before acting.':'Select a column to sort.'
+ const columns=keysOf(rows).map(k=>({key:k,label:selected==='review'&&k==='priority'?'Matches out of 3':label(k),
+  value:r=>typeof r[k]==='object'&&r[k]!==null?printable(r[k]):r[k],render:r=>cell(k,r[k])}))
+ Pure.table($('table'),rows,columns,{pageSize:10,label:label(selected),placeholder:'Filter '+label(selected).toLowerCase()+'…'})
+}
+function csvCell(value){
+ const text=printable(value)
+ const unsafe=typeof value==='string'&&/^(?:[\t\r\n]|[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f]*[=+\-@＝＋－＠])/.test(text)
+ return '"'+(unsafe?"'":"")+text.replaceAll('"','""')+'"'
+}
+function download(type){
+ const all=tables.get(selected)
+ if(!all)return
+ const keys=keysOf(all),term=$('table').querySelector('input[type=search]')?.value.trim().toLowerCase()||''
+ const rows=term?all.filter(r=>keys.some(k=>printable(r[k]).toLowerCase().includes(term))):all
+ if(!rows.length){$('fault').textContent='No matching rows to export. Clear the filter first.';return}
+ $('fault').textContent=''
+ const csv=type==='csv'
+ const body=csv?'\uFEFF'+[keys,...rows.map(r=>keys.map(k=>r[k]))].map(values=>values.map(csvCell).join(',')).join('\r\n'):JSON.stringify(rows,null,2)
+ const blob=new Blob([body],{type:csv?'text/csv;charset=utf-8':'application/json'})
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(blob)
+ a.download='pure-'+view+'-'+selected.replace(/[^a-z0-9_-]+/gi,'-')+'.'+type
+ document.body.append(a);a.click();a.remove()
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+function paint(){
+ if(!snapshot)return
+ const main=view==='overview',m=snapshot.modules[view]||{},csv=view==='links'||view==='console'
+ $('overviewPanel').hidden=!main;$('module').hidden=main
+ $('csvEntry').hidden=!csv;$('aiEntry').hidden=view!=='ai'
+ if(main){campaign(snapshot.campaign);cards()}
+ else displayModule(m)
+ if(csv){
+  const consoleReport=view==='console'
+  $('csvTitle').textContent=consoleReport?'Import Search Console CSV · getpurelabs.com only':'Import backlink CSV'
+  $('csvHint').textContent=consoleReport?
+   'Choose a Google Search Console export with Top queries or Top pages, Clicks, Impressions, CTR and Position. Only the matching report type will be replaced.':
+   'Choose a backlink export you have permission to use. Include source and target URL columns. Optional columns include rel and status. Imports never count as verified links.'
+  $('csvConfirm').hidden=!consoleReport;$('replace').required=consoleReport
+ }
+ reports(m)
+}
+function activate(name,write=true){
+ const target=Object.hasOwn(titles,name)?name:'overview'
+ if(view!==target){
+  selected='';$('table').replaceChildren();$('csvForm').reset();$('csvEntry').open=false
+  $('csvMessage').textContent=$('csvError').textContent=''
+  $('method').open=false
+ }
+ view=target
+ if(write&&location.hash!=='#'+view)history.pushState(null,'','#'+view)
+ for(const btn of $('views').children)btn.setAttribute('aria-pressed',String(btn.dataset.view===view))
+ paint()
+}
+async function refresh(){
+ const requestId=++revision
+ $('refresh').disabled=true
+ try{
+  const data=await request()
+  if(requestId!==revision)return
+  if(!data.modules||typeof data.modules!=='object')throw Error('Unable to read SEO modules. Check your local PureStudio version.')
+  snapshot=data;paint()
+  $('stamp').textContent='Updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+  $('fault').textContent=''
+ }catch(e){
+  if(requestId===revision){
+   $('stamp').textContent=snapshot?'Showing last loaded reports':'Reports unavailable'
+   $('fault').textContent=e.message
+  }
+ }finally{if(requestId===revision)$('refresh').disabled=false}
+}
+async function run(action){
+ $('receipt').textContent=''
+ if(!window.protonConfirmed?.()){
+  $('fault').textContent='Connect this Mac to Proton VPN and confirm it in System health.'
+  $('vpn')?.focus();return
+ }
+ $('audit').disabled=$('discover').disabled=true
+ $('fault').textContent='';$('receipt').textContent='Requesting a local check…'
+ try{
+  const data=await request('/command',{action,vpn:true})
+  $('receipt').textContent=data.message||'Request received. Check Autopilot for the outcome.'
+  await refresh()
+ }catch(e){$('receipt').textContent='';$('fault').textContent=e.message}
+ finally{$('audit').disabled=$('discover').disabled=false}
+}
+async function submit(event,type){
+ event.preventDefault()
+ const form=event.currentTarget,button=form.querySelector('button')
+ if(button.disabled)return
+ const error=$(type+'Error'),message=$(type+'Message'),at=view
+ button.disabled=true;error.textContent=message.textContent=''
+ try{
+  let body
+  if(type==='csv'){
+   const file=$('csvSource').files[0]
+   if(!file||!file.size||file.size>2*1024*1024)throw Error('Choose a nonempty CSV of 2 MB or less.')
+   if(at==='console'&&!$('replace').checked)throw Error('Confirm replacement of the matching report.')
+   if(!['links','console'].includes(at))return
+   body={text:await file.text()}
+   if(at!==view)return
+  }else{
+   const cited=$('citations').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+   if(cited.length>40||cited.some(url=>!link(url))||!link($('answer').value.trim()))throw Error('Enter up to 40 public HTTPS sources and a public answer URL without credentials, queries or fragments.')
+   if(!$('confirmed').checked)throw Error('Confirm the answer and its sources first.')
+   body={provider:$('provider').value,prompt:$('prompt').value.trim(),answer_url:$('answer').value.trim(),
+         cited_urls:cited,mentioned:$('mentioned').checked,confirmed:true}
+  }
+  message.textContent='Saving locally…'
+  const data=await request('/'+(type==='csv'?at:'ai'),body)
+  if(at===view||type==='ai'){
+   message.textContent=data.message||(data.saved===false?'This observation is already recorded.':data.rows!=null?format(data.rows)+' '+data.type+' imported.':
+    data.imported!=null?format(data.imported)+' imported · '+format(data.duplicates??0)+' duplicates · '+format(data.skipped??0)+' skipped':'Saved locally.')
+   form.reset()
+  }
+  await refresh()
+ }catch(e){if(at===view||type==='ai'){message.textContent='';error.textContent=e.message}}
+ finally{button.disabled=false}
+}
+window.refreshIntelligence=refresh
+$('views').onclick=e=>{if(e.target.dataset.view)activate(e.target.dataset.view)}
+window.addEventListener('hashchange',()=>activate(intView(),false))
+$('refresh').onclick=refresh
+$('audit').onclick=()=>run('audit')
+$('discover').onclick=()=>run('discover')
+$('csvForm').onsubmit=e=>submit(e,'csv')
+$('aiForm').onsubmit=e=>submit(e,'ai')
+$('reports').onchange=()=>{selected=$('reports').value;$('table').replaceChildren();drawTable()}
+$('csvOut').onclick=()=>download('csv')
+$('jsonOut').onclick=()=>download('json')
+activate(intView(),false)
+refresh()
+})()
+</script>
+</body>
+</html>
