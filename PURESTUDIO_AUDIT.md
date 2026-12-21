@@ -7,7 +7,7 @@ The initial build of the five workbenches passed all 112 isolated tests in `./ve
 After updating and restarting the dashboard with no active jobs, use the switches individually or together.
 
 - `./venv/bin/python -m autopilot.distribution --links` enables daily checks on placements saved in Outreach for the active getpurelabs.com plan. Add confirmed publisher URLs to Outreach. Owned links are reported separately. Disable the checks in Autopilot.
-- `./venv/bin/python -m autopilot.distribution --calendar` requires the first story on the public Pure Labs Research WordPress.com site. Turn off default newsletter sends first. This verifies the first article as a signed-out visitor and schedules three specific articles at seven-day intervals. It never publishes local draft queues. If a write times out, review WordPress before taking any action. A second run can adopt an existing matching post.
+- `./venv/bin/python -m autopilot.distribution --calendar` checks the public first story and reconciles the three native WordPress entries for Dec 27, Jan 3 and Jan 10 at 8 p.m. Toronto time. Leave default newsletter sends off. For this series a missing scheduled story pauses reconciliation and requires review in WordPress. A separate fresh series under a different first URL would schedule three posts at seven-day intervals. Never use this switch to retry an uncertain submission. It does not publish local draft queues.
 - `./venv/bin/python -m autopilot.distribution --clips --main` renders four silent videos and caption files in `data/processed_videos`, registers previews and copies the videos to Main in a single connected emulator. Omit `--main` for Mac only. No social posts or email are sent by these commands.
 
 ## Local update and private verification

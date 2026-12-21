@@ -116,7 +116,7 @@ async def setup(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--calendar", action="store_true", help="Schedule remaining WordPress stories after launch and turning off newsletter emails")
+    parser.add_argument("--calendar", action="store_true", help="Reconcile the WordPress series after launch and turning off newsletter emails")
     parser.add_argument("--links", action="store_true", help="Verify saved backlinks for the active VPN-confirmed plan")
     parser.add_argument("--clips", action="store_true", help="Render approved video and caption files locally")
     parser.add_argument("--main", action="store_true", help="Also stage videos on Android Main, without posting")

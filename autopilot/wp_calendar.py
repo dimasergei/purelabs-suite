@@ -25,6 +25,10 @@ SOURCE = "https://getpurelabs.com/research-documentation"
 CREDIT = f'<p>Pure Labs Research is the editorial notebook of <a href="{SOURCE}">Pure Labs</a>.</p>'
 MARKDOWN = MarkdownIt("commonmark", {"html": False})
 FIELDS = "id,slug,status,date_gmt,link,title,content,password"
+# This series was scheduled in the WordPress editor for successive Sundays
+# at 20:00 in Toronto. The starter post kept its original creation timestamp.
+NATIVE_FIRST = SITE + "/2026/12/21/trace-a-research-record/"
+NATIVE_SECOND_UTC = datetime(2026, 12, 28, 1, tzinfo=UTC)
 SLOTS = (
     "trace-a-research-record",
     "keep-a-correction-log",
@@ -204,10 +208,17 @@ async def enroll(first_already_published: bool = False) -> list[dict]:
             if store.query("SELECT 1 FROM wp_calendar WHERE site_id<>?", site_id):
                 raise CalendarError("The WordPress site ID changed. Review saved receipts.")
             for index, article in enumerate(ARTICLES):
-                due = _stamp(receipts[0]["date_gmt"]) + timedelta(weeks=index) if index else None
+                native = bool(index and receipts[0]["link"].rstrip("/") == NATIVE_FIRST.rstrip("/"))
+                due = None
+                if native:
+                    due = NATIVE_SECOND_UTC + timedelta(weeks=index - 1)
+                elif index:
+                    due = _stamp(receipts[0]["date_gmt"]) + timedelta(weeks=index)
                 post = await _find(client, endpoint, article, index == 0, first_already_published)
                 existing = post is not None
                 if not existing:
+                    if native:
+                        raise CalendarError("A native calendar entry is missing. Check WordPress before replacing it.")
                     if not index and "is_coming_soon" not in info:
                         raise CalendarError("Confirm the public launch in WordPress before publishing.")
                     post = await _create(client, endpoint, article, due, site_id)

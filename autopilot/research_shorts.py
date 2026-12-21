@@ -86,8 +86,9 @@ FONTS = {
 @lru_cache(maxsize=128)
 def _font(face, size):
     for name in FONTS[face]:
+        mac = Path("/System/Library/Fonts/Supplemental") / name
         try:
-            return ImageFont.truetype(name, size)
+            return ImageFont.truetype(str(mac) if mac.is_file() else name, size)
         except OSError:
             pass
     raise RuntimeError("Install the system Georgia and Arial fonts or Liberation or DejaVu fonts.")

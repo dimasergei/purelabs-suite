@@ -125,6 +125,26 @@ class EditorialCalendar(unittest.IsolatedAsyncioTestCase):
             await cal.enroll()
         self.assertFalse(self.writes)
 
+    async def test_editor_calendar_takes_precedence_over_starter_timestamp(self):
+        self.start = datetime(2026, 12, 21, 0, 9, 11, tzinfo=UTC)
+        self.posts[0] = self.remote(0) | {"link": cal.NATIVE_FIRST}
+        for n in (1, 2, 3):
+            due = cal.NATIVE_SECOND_UTC + timedelta(weeks=n-1)
+            self.posts[n] = self.remote(n) | {"date_gmt": due.strftime("%Y-%m-%dT%H:%M:%S")}
+
+        class LaunchTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 21, 2, tzinfo=UTC)
+
+        with patch.object(cal, "datetime", LaunchTime):
+            result = await cal.enroll(first_already_published=True)
+            self.assertEqual(result[-1]["date_gmt"], "2027-01-11T01:00:00")
+            del self.posts[2]
+            with self.assertRaisesRegex(cal.CalendarError, "native calendar"):
+                await cal.enroll(first_already_published=True)
+        self.assertFalse(self.writes)
+
     async def test_existing_slug_collision_pauses_without_writes(self):
         for changes in (
             {"content": {"raw": "Same title, different story"}},
