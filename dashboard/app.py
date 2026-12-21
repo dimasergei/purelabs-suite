@@ -1,4 +1,5 @@
 import asyncio
+import fcntl
 import sqlite3
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
@@ -28,6 +29,19 @@ from video_factory import caption_and_compose as compose
 
 @asynccontextmanager
 async def lifespan(app):
+    # Uvicorn enters the application lifespan before it binds the port. A second
+    # launch must not perform interruption recovery on the live engine's jobs.
+    with (DATA / "dashboard.lock").open("a") as owner:
+        try:
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("PureStudio is already running for this checkout.") from None
+        async with run_workers():
+            yield
+
+
+@asynccontextmanager
+async def run_workers():
     settings.bootstrap()
     init_db()
     stop = asyncio.Event()

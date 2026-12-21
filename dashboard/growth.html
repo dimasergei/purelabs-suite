@@ -140,7 +140,7 @@
 <form class="panel" id="auditForm">
 <div class="headingRow"><h2>Site crawl</h2><span class="pill" id="crawlState">Loading</span></div>
 <label>Start URL<input id="startUrl" type="url" required value="https://getpurelabs.com/"></label>
-<p class="muted">Check up to 25 pages, three levels deep. The crawler follows robots.txt and looks for the XML sitemap.</p>
+<p class="muted" id="crawlScope">Check up to 25 pages, three levels deep. The crawler follows robots.txt and looks for the XML sitemap.</p>
 <div class="row"><button id="crawlStart" class="primary">Start crawl</button><button class="alt" type="button" id="crawlStop" hidden>Stop crawl</button></div>
 <div class="row" id="pinnedCrawl" hidden><small class="grow" id="pinnedLabel"></small><button type="button" class="minor" id="latestCrawl">Show latest</button></div>
 <div id="crawlSummary" class="counts" hidden></div>
@@ -616,6 +616,8 @@ function classifyIssue({value}){
 }
 function crawl(run,report,diff){
  const running=run?.state==='Running'
+ const scope=JSON.parse(run?.options||'{}')
+ set('crawlScope',running?'Checking up to '+(scope.max_urls||25)+' pages'+(scope.max_depth===0?' from the homepage and sitemap.':'.')+' The crawler follows robots.txt.':'Check up to 25 pages, three levels deep. The crawler follows robots.txt and looks for the XML sitemap.')
  currentRun=run?.id
  set('crawlState',run?.state||'Ready')
  byId('crawlState').dataset.state=run?.state||'Ready'
@@ -637,7 +639,7 @@ function crawl(run,report,diff){
  const tones={Error:'red',Warning:'orange',Notice:'blue'}
  const severity=Object.keys(tones).map(key=>[key,issues.reduce((sum,row)=>sum+(row.severity===key?row.n:0),0)])
  counts('crawlSummary',{'Checked':run.checked,'In sitemap':running?'…':run.sitemap_urls,'HTTP errors':issues.find(x=>x.value==='HTTP error')?.n||0})
- byId('crawlProgress').max=JSON.parse(run.options||'{}').max_urls||25
+ byId('crawlProgress').max=scope.max_urls||25
  byId('crawlProgress').value=run.checked
  byId('crawlCsv').href='/api/audit/'+run.id+'/export.csv'
  set('crawlNote',[date(run.created),run.url,run.message].filter(Boolean).join(' · '))
@@ -815,6 +817,7 @@ async function refresh(){
    const key=pinned||(await api('audit'))[0]?.id
    let report,diff
    if(key)[report,diff]=await Promise.all([api('audit/'+key),api('audit/'+key+'/diff')])
+   if(report?.audit)await window.reconcileCrawl?.(report.audit)
    if(valid()){
     if(pinned&&report?.audit?.url&&!edited.has('startUrl'))byId('startUrl').value=report.audit.url
     crawl(report?.audit,report,diff)

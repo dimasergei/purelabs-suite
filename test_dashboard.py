@@ -44,6 +44,26 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
                      "/api/video/files", "/api/campaigns", "/api/workflows"]:
             await self.check("GET", path)
 
+    async def test_dashboard_excludes_competing_recovery_before_bind(self):
+        from contextlib import asynccontextmanager
+        from site_auditor import api as audits, report
+
+        @asynccontextmanager
+        async def offline():
+            yield
+
+        with patch.object(web, "run_workers", side_effect=offline) as starts:
+            async with web.app.router.lifespan_context(web.app):
+                key = report.start("https://site.test/", "{}")
+                with self.assertRaisesRegex(RuntimeError, "already running"):
+                    async with web.app.router.lifespan_context(web.app):
+                        self.fail("Second dashboard must not reach recovery")
+                self.assertEqual(starts.call_count, 1)
+                self.assertEqual(audits.lookup(key)["state"], "Running")
+            async with web.app.router.lifespan_context(web.app):
+                self.assertEqual(audits.lookup(key)["state"], "Interrupted")
+                self.assertEqual(starts.call_count, 2)
+
     async def test_dashboard_revalidates_embedded_editors(self):
         for path in ("/growth", "/seo?panel=1", "/settings", "/style.css", "/studio.js", "/shell.js"):
             response = await self.check("GET", path)

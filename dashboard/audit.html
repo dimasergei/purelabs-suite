@@ -225,6 +225,7 @@ async function refresh(reset=false){
  const issue=el('issue').value
  const params=new URLSearchParams({issue,q:el('query').value.trim()})
  const {audit,issues,pages,total}=await request(path()+'?'+params+'&offset='+offset)
+ await window.reconcileCrawl?.(audit)
  if(epoch!==generation)return
  savedRules=JSON.parse(audit.options||'{}').extractors||[]
  el('reuseRules').disabled=!savedRules.length

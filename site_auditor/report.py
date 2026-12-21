@@ -107,7 +107,10 @@ def save(key, page):
                 if target != page.final_url
             ],
         )
-        db.execute("UPDATE audits SET checked=checked+1 WHERE id=?", (key,))
+        # A page write proves the crawler survived a competing startup recovery.
+        db.execute("""UPDATE audits SET checked=checked+1,
+                      state=CASE WHEN state IN ('Interrupted','Queued') THEN 'Running'
+                                 ELSE state END WHERE id=?""", (key,))
 
 
 def finish(key, state, message, sitemap, compared):

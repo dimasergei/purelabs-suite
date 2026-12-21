@@ -1,5 +1,16 @@
 ;(() => {
 const get = id => document.getElementById(id)
+// A previous server can report an interrupted crawl even while its owning
+// Autopilot run is saving pages. Reconcile only that run and leave history alone.
+window.reconcileCrawl=async audit=>{
+ if(!audit?.id||!['Interrupted','Queued'].includes(audit.state))return
+ try{
+  const response=await fetch('/api/autopilot',{cache:'no-store'})
+  if(!response.ok)return
+  const {runs}=await response.json()
+  if(runs.some(r=>r.state==='Running'&&r.audit_id===audit.id))audit.state='Running'
+ }catch{ /* Keep the stored status if the engine is unavailable. */ }
+}
 // Standalone tool URLs remain usable as focused editors inside the workbenches.
 if(window.parent!==window && new URLSearchParams(location.search).get('panel')==='1'){
  document.body.classList.add('inlineTool')

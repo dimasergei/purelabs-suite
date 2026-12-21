@@ -146,6 +146,14 @@ class Audit(unittest.IsolatedAsyncioTestCase):
             "Complete",
         )
 
+    async def test_page_progress_repairs_a_stale_interruption(self):
+        key = report.start(ROOT, "{}")
+        report.query("UPDATE audits SET state='Interrupted' WHERE id=?", key)
+        report.save(key, report.Page(ROOT, 0, status=200))
+        self.assertEqual(api.lookup(key)["state"], "Running")
+        report.finish(key, "Complete", "", set(), False)
+        self.assertEqual(api.lookup(key)["state"], "Complete")
+
     async def test_redirect_guards(self):
         audit = crawler.Crawler(1, api.Options(url=ROOT))
         audit.robots[ROOT + "robots.txt"] = Robots("User-agent: *\nDisallow: /blocked")
