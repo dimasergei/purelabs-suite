@@ -171,7 +171,11 @@ The daily loop uses free US desktop DuckDuckGo results, with suggestions from th
 
 Open [Link campaigns](http://127.0.0.1:8000/autopilot#citations) → **View verified links**. Inspect the source, exact destination, restriction and check time. Tier 1 links directly to Pure. Tier 2 links to a verified Tier 1 page. Tier 3 links to a verified Tier 2 page. A stale or missing parent breaks the path. A restricted hop carries its restriction forward. Each publisher receives credit at its closest tier. Pure's WordPress pages can serve as intermediate destinations but receive no independent credit. Known directories and paths through them are labeled separately. The two destination counts track outside domains linking to `getpurelabs.com` and `purelabsresearch.wordpress.com` independently.
 
-The worker checks for due work every minute and claims its next hour before starting. It requires an enabled matching Pure plan and placement option. Each pass can check three saved CRM placement pages (50 per UTC day), plus eight other public source pages (192 per UTC day across renewals and discovery). DuckDuckGo checks up to three target URLs, taking up to three distinct publishers per query. An empty response or challenge ends that search batch. Stored candidates are capped at 960 pairs. Sources due for renewal after five days get priority. Evidence expires at seven days.
+The worker checks for due work every minute and claims its next hour before starting. It requires an enabled matching Pure plan and placement option. Each pass can check three saved CRM placement pages (50 per UTC day), plus eight other public source pages (192 per UTC day across renewals and discovery). Each pass has up to three paced DuckDuckGo searches in total. One slot looks for publishers inviting educational contributions. The others look for citations. Search order rotates so empty pages on one track cannot indefinitely block the other. An empty response, a challenge or an HTTP error ends the batch. The status shows the number of searches attempted and any interruption. Stored candidates are capped at 960 pairs. Sources due for renewal after five days get priority. Evidence expires at seven days.
+
+**Publishers to review** appears when the queue has leads. The worker rotates through 13 topics, from public datasets to source evaluation. It stores up to three new candidate sites from a search, with one URL per publisher, the topic and discovery time. It does not fetch those results for contact data. Records are limited to the 120 most recent publishers and expire from view after 30 days. A result here is unverified. Check the exact invitation, contributor and AI terms, parent institution, recipient, previous Sent mail and opt-outs before considering any suggestion. The local exclusion set only covers previously known institutions. It cannot see personal Gmail or prevent an unrelated sender from contacting them. This queue creates no CRM sequences, posts or emails.
+
+**Destination rotation** starts with 14 public Pure pages. A completed local sitemap audit from the last seven days can extend the pool to 96. Only fetched, canonical, non-duplicate, indexable HTML pages with eligible research paths qualify. A missing audit falls back to the base pool. A short audit can reuse a page’s most recent check from the past seven days if the current sitemap still lists it. A newer failure or exclusion blocks reuse. The rotation count is the pool size, not the number of recent lookups. A search can return up to three new potential referring sites for each destination. The separate verifier must check their public links.
 
 A search result, an email or a CRM stage alone earns no credit. **Pending** can mean a candidate still needs verification or a parent link. **Unavailable** covers failures such as private responses and redirects. **Unlinked** indicates the expected target was absent. **Restricted** includes `nofollow`, `ugc`, `sponsored` or relevant robots directives. The checks inspect fetched HTML. Verify attribution and editorial context manually before describing a site as an endorsement. This worker neither requests nor places links. Growth's publishing campaigns are separate.
 
@@ -672,7 +676,7 @@ Paths are relative to the checkout unless otherwise stated. Use the same user an
 
 ## SQLite schema
 
-The inventory below describes a **fresh schema after all features have initialized**. Eight databases contain 44 application tables and two explicit indexes, apart from SQLite's automatic uniqueness indexes. Many objects appear lazily on the first request, check or worker tick. A missing unused table can be normal. Production table creation is spread across modules. There is no single migration runner.
+The inventory below describes a **fresh schema after all features have initialized**. Eight databases contain 45 application tables and two explicit indexes, apart from SQLite's automatic uniqueness indexes. Many objects appear lazily on the first request, check or worker tick. A missing unused table can be normal. Production table creation is spread across modules. There is no single migration runner.
 
 ```mermaid
 flowchart LR
@@ -681,6 +685,7 @@ flowchart LR
   Audit --> Pages["pages + links"]
   Runs -->|videos| Jobs["jobs + files"]
   Plan --> Clock["campaign_clock"]
+  Clock --> Review["publisher_review"]
   Clock --> Evidence["earned_edges + link_visits"]
   Prospects["prospects"] --> Checks["link_checks"]
   Checks --> Evidence
@@ -696,11 +701,12 @@ Arrows describe application relationships or data flow. The DDL declares no fore
 
 ### Schedule and run ledger
 
-**`data/autopilot.sqlite`** · 5 tables
+**`data/autopilot.sqlite`** · 6 tables
 
 | Table | Purpose and relationships | Definition |
 | --- | --- | --- |
 | `campaign_clock` | Single hourly clock. Tracks deadlines, start, finish, last note and target rotation. | [autopilot/campaigns.py](autopilot/campaigns.py) |
+| `publisher_review` | Candidate site, public URL, search topic and first-seen Unix time. Separate from placement evidence. | [autopilot/campaigns.py](autopilot/campaigns.py) |
 | `growth_options` | Per-site authority, private drafting and change notification switches for plan 1. | [autopilot/engine.py](autopilot/engine.py) |
 | `placement_plan` | Presence of the matching target opts the active plan into citation checks. | [autopilot/engine.py](autopilot/engine.py) |
 | `plan` | Single daily plan. Keywords are a JSON array. A disabled plan has no due time. | [autopilot/engine.py](autopilot/engine.py) |
@@ -717,6 +723,13 @@ CREATE TABLE campaign_clock (
   finished INTEGER,
   note TEXT,
   rotation INTEGER
+);
+
+CREATE TABLE publisher_review (
+  domain TEXT PRIMARY KEY,
+  url TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  found INTEGER NOT NULL
 );
 
 CREATE TABLE growth_options (
@@ -1603,7 +1616,7 @@ All 51 schemas in the OpenAPI components are listed here, including nested types
 
 ## Function index
 
-Use this as a source map after locating a feature above. Each symbol opens its definition. The 618 entries cover module-level Python functions, classes and directly declared methods across the 63 modules with definitions. Test cases, nested helpers, imported functions and generated methods are excluded. Line links refer to the documented revision. After a refactor, search the linked file by symbol if line numbers move.
+Use this as a source map after locating a feature above. Each symbol opens its definition. The 623 entries cover module-level Python functions, classes and directly declared methods across the 64 modules with definitions. Test cases, nested helpers, imported functions and generated methods are excluded. Line links refer to the documented revision. After a refactor, search the linked file by symbol if line numbers move.
 
 Two files also carry important data without defining functions. [autopilot/editorial.py](autopilot/editorial.py) holds the approved article and caption records. [video_factory/__init__.py](video_factory/__init__.py) defines the shared `DATA` root. Review the editorial records, scheduling code and idempotency tests together before changing a slug.
 
@@ -1650,7 +1663,7 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 **[autopilot/campaigns.py](autopilot/campaigns.py)** · Claim hourly checks, rotate targets and summarize results.
 
-[`_eligible`](autopilot/campaigns.py#L40) · [`_enabled`](autopilot/campaigns.py#L46) · [`_clock`](autopilot/campaigns.py#L52) · [`_claim`](autopilot/campaigns.py#L59) · [`overview`](autopilot/campaigns.py#L74) · [`targets`](autopilot/campaigns.py#L82) · [`run_due`](autopilot/campaigns.py#L97) · [`worker`](autopilot/campaigns.py#L143)
+[`_eligible`](autopilot/campaigns.py#L48) · [`_enabled`](autopilot/campaigns.py#L54) · [`_clock`](autopilot/campaigns.py#L60) · [`_leads`](autopilot/campaigns.py#L70) · [`_save_leads`](autopilot/campaigns.py#L78) · [`_claim`](autopilot/campaigns.py#L89) · [`overview`](autopilot/campaigns.py#L104) · [`targets`](autopilot/campaigns.py#L112) · [`run_due`](autopilot/campaigns.py#L127) · [`worker`](autopilot/campaigns.py#L190)
 
 **[autopilot/distribution.py](autopilot/distribution.py)** · Coordinate the fixed editorial calendar, receipts and handoff of approved videos.
 
@@ -1682,7 +1695,11 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 **[autopilot/referral_search.py](autopilot/referral_search.py)** · Discover potential references and group publishing domains.
 
-[`publisher`](autopilot/referral_search.py#L19) · [`_page`](autopilot/referral_search.py#L30) · [`discover`](autopilot/referral_search.py#L39)
+[`Review`](autopilot/referral_search.py#L40) · [`Review.topic`](autopilot/referral_search.py#L51) · [`publisher`](autopilot/referral_search.py#L55) · [`_page`](autopilot/referral_search.py#L66) · [`discover`](autopilot/referral_search.py#L75)
+
+**[autopilot/resource_rotation.py](autopilot/resource_rotation.py)** · Load verified research paths from the local sitemap audit.
+
+[`public_resources`](autopilot/resource_rotation.py#L45)
 
 **[autopilot/research_shorts.py](autopilot/research_shorts.py)** · Build the approved educational video assets and captions.
 

@@ -4,23 +4,31 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from urllib.parse import urlsplit
 
-from . import earned, link_watch, referral_search
+from . import earned, link_watch, referral_search, resource_rotation
 
 SITE = "getpurelabs.com"
 INTERVAL = 3600
-_RESOURCES = (
-    "https://getpurelabs.com/research-documentation/report-traceability",
-    "https://getpurelabs.com/research-documentation",
-    "https://getpurelabs.com/",
-    "https://getpurelabs.com/research-glossary",
-)
+_RESOURCES = resource_rotation.BASE_RESOURCES
+# Suppress known campaign institutions only for new lead discovery. Their
+# public reading lists remain eligible for independent link verification.
+_APPROACHED = frozenset({
+    "tdwi.org", "illinois.edu", "tudublin.ie", "bl.uk", "eifl.net", "nd.edu",
+    "hanover.edu", "skiadas.github.io", "belmont.edu", "brandonholle.com", "terc.edu",
+    "sabes.org", "technicalwritingmp.com", "ubc.ca", "ou.edu", "transportation.libguides.com",
+    "vassar.edu", "cuny.edu",
+})
 # Monitor prior directory listings and invited resources without submitting
 # anything. register() requires an exact verified parent for indirect links.
 _PIT = "https://built.indie.pit.world/p/pure-labs"
 _WORKSHEET = "https://purelabsresearch.wordpress.com/denominator-worksheet/"
 _HANDOFF = "https://purelabsresearch.wordpress.com/2026/12/21/trace-a-research-record/"
 _WATCH = (
+    ("https://purelabsresearch.wordpress.com/the-87-report-audit-lab/", _RESOURCES[0]),
+    ("https://guides.newman.baruch.cuny.edu/opendata", _RESOURCES[0]),
+    ("https://pages.vassar.edu/mian/links/", _RESOURCES[0]),
+    ("https://peptideslookup.com/supplier/pure", _RESOURCES[2]),
     ("https://peptiderpro.com/companies/pure/", _RESOURCES[2]),
     (_PIT, "https://getpurelabs.com/research-tools"),
     ("https://nichedb.dev/i/1035229074", _PIT),
@@ -54,6 +62,28 @@ def _clock(db):
         id INTEGER PRIMARY KEY CHECK(id=1), due INTEGER, started INTEGER,
         finished INTEGER, note TEXT, rotation INTEGER)""")
     db.execute("INSERT OR IGNORE INTO campaign_clock VALUES(1,0,0,0,'',0)")
+    db.execute("""CREATE TABLE IF NOT EXISTS publisher_review(
+        domain TEXT PRIMARY KEY, url TEXT NOT NULL, topic TEXT NOT NULL,
+        found INTEGER NOT NULL)""")
+
+
+def _leads(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publisher_review'").fetchone():
+        return []
+    return [dict(r) for r in db.execute("""SELECT * FROM publisher_review
+        WHERE found>=? ORDER BY found DESC,domain LIMIT 120""", (int(time.time()) - 30 * 86400,))
+        if r["domain"] not in _APPROACHED]
+
+
+def _save_leads(db, review, now):
+    db.execute("DELETE FROM publisher_review WHERE found<?", (now - 30 * 86400,))
+    added = 0
+    for domain, url in review.leads.items():
+        added += db.execute("INSERT OR IGNORE INTO publisher_review VALUES(?,?,?,?)",
+                            (domain, url, review.topic[1], now)).rowcount
+    db.execute("""DELETE FROM publisher_review WHERE domain IN (
+        SELECT domain FROM publisher_review ORDER BY found DESC,domain LIMIT -1 OFFSET 120)""")
+    return added
 
 
 def _claim(now):
@@ -76,12 +106,12 @@ def overview(db):
     exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_clock'").fetchone()
     clock = db.execute("SELECT * FROM campaign_clock WHERE id=1").fetchone() if exists else None
     state = dict(clock) if clock else {}
-    return dict(enabled=_eligible(db), **state, **earned.summary())
+    return dict(enabled=_eligible(db), review=_leads(db), **state, **earned.summary())
 
 
-def targets(stats, index):
+def targets(stats, index, resources=_RESOURCES):
     """Rotate all levels, seeking upper tiers only from exact published parents."""
-    levels = [_RESOURCES]
+    levels = [resources]
     for tier in (1, 2):
         pages = sorted({link["source"] for link in stats["links"]
                         if link["tier"] == tier and link["kind"] in {"regular", "owned"}
@@ -119,8 +149,16 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         for source, target in _WATCH:
             if enabled() and earned.register(source, target):
                 new += 1
-        pages = targets(stats, claim["rotation"] - 1)
-        results = await referral_search.discover(pages, still_enabled=enabled)
+        rotation = claim["rotation"] - 1
+        resources = await asyncio.to_thread(resource_rotation.public_resources)
+        pages = targets(stats, rotation, resources)
+        excluded = _APPROACHED.union(earned._DIRECTORIES, (
+            referral_search.publisher(urlsplit(link["source"]).hostname) for link in stats["links"]
+        ))
+        with database() as db:
+            excluded = excluded.union(row["domain"] for row in _leads(db))
+        review = referral_search.Review(rotation, set(excluded), len(resources))
+        results = await referral_search.discover(pages, still_enabled=enabled, review=review)
         added = 0
         for source, target in results:
             if enabled() and earned.register(source, target):
@@ -128,7 +166,16 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         if enabled() and (added or new) and len(batch) < earned.BATCH_SIZE:
             await earned.check(SITE, still_enabled=enabled, batch=batch)
         if enabled():
-            note = (f"{added} new search candidates" if results else "No search candidates returned")
+            with database() as db:
+                db.execute("BEGIN IMMEDIATE")
+                if not _eligible(db) or stopped():
+                    note = "Paused"
+                    return
+                count = _save_leads(db, review, claim["started"])
+            note = (f"{len(resources)} destinations in rotation · {review.queries} searches"
+                    f" · {count} new publishers to review · {added} potential citations")
+            if review.stopped:
+                note += " · " + review.stopped
         else:
             note = "Paused"
     except Exception as exc:

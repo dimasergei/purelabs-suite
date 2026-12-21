@@ -68,8 +68,8 @@
 #tiers small,#citations small{font-size:12px;line-height:1.55}
 #citations summary{cursor:pointer;color:var(--blue);font-size:13px}
 #citations details{margin-top:10px}
-#evidence li{padding:8px 0;font-size:13px;overflow-wrap:anywhere;border-top:1px solid var(--line)}
-#evidence a{color:var(--blue)}
+#citations li{padding:8px 0;font-size:13px;overflow-wrap:anywhere;border-top:1px solid var(--line)}
+#citations li a{color:var(--blue)}
 #citations ul{max-height:250px;overflow:auto;padding-left:0;list-style:none;margin-bottom:0}
 @media(max-width:680px){#tiers{grid-template-columns:1fr;gap:8px}#tiers b{font-size:20px}#citations{padding:14px}}
 #runCards .cardTop,#historyTitle{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
@@ -108,6 +108,9 @@
 <div id="tiers"></div>
 <small id="referralTargets" hidden></small>
 <div id="citationLine"><small id="checkNote"></small><a href="/growth#outreach">Open outreach</a></div>
+<details id="publisherReview" hidden><summary id="reviewCount">Publishers to review</summary>
+<small>Unverified search results. Check the publisher’s invitation, eligibility and prior contacts before outreach. This queue sends no email.</small>
+<ul id="publisherList"></ul></details>
 <details><summary>View verified links</summary>
 <small>Each site counts once at its closest tier. Restricted links include nofollow, sponsored and UGC. A broken or stale parent removes the path from these totals.</small>
 <ul id="evidence"></ul></details>
@@ -279,6 +282,14 @@ function renderCampaign(data){
   if(u.protocol==='https:'){a.href=u.href;a.target='_blank';a.rel='noopener noreferrer'}
   return a
  }
+ const review=c.review||[]
+ el('publisherReview').hidden=!review.length
+ el('reviewCount').textContent='Publishers to review · '+review.length
+ el('publisherList').replaceChildren(...review.map(r=>{
+  const li=document.createElement('li')
+  li.append(r.topic,' · ',anchor(r.url),' · ',when(r.found))
+  return li
+ }))
  el('evidence').replaceChildren(...c.links.map(e=>{
   const li=document.createElement('li')
   li.append('Tier '+e.tier+' · '+e.kind+(e.directory&&e.restricted?' (restricted)':'')+' · ',anchor(e.source),' → ',anchor(e.target),' · '+when(Date.parse(e.checked)/1000))

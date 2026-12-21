@@ -198,11 +198,13 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
     async def test_both_levels_rotate_even_when_only_first_query_runs(self):
         parents = [self.article, self.guide]
         links = [{"source": url, "kind": "regular", "tier": 1} for url in parents]
-        front = {campaigns.targets({"links": links}, i)[0] for i in range(8)}
+        front = {campaigns.targets({"links": links}, i)[0]
+                 for i in range(2 * len(campaigns._RESOURCES))}
         self.assertEqual(front, {*campaigns._RESOURCES, *parents})
 
     async def test_disabling_mid_search_discards_candidates(self):
-        def pause(pages, *, still_enabled):
+        def pause(pages, *, still_enabled, review):
+            review.leads["library.example"] = self.guide
             self.schedule(placements=False)
             return [(self.article, pages[0])]
 
@@ -213,6 +215,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.fetch.assert_not_awaited()
         self.assertFalse(engine.status()["plan"]["placements"])
         self.assertFalse(engine.overview()["campaign"]["enabled"])
+        self.assertFalse(engine.overview()["campaign"]["review"])
         self.assertFalse(db.query("SELECT * FROM earned_edges"))
 
     async def test_failures_are_redacted_and_wait_until_due(self):
@@ -230,3 +233,57 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.now.return_value += self.interval
         await campaigns.run_due()
         self.assertEqual(self.search.await_count, 2)
+
+    async def test_review_queue_is_separate_from_contacts_links_and_approached_sites(self):
+        self.schedule()
+
+        def populate(pages, *, review, **_):
+            self.assertEqual(review.resources, 14)
+            self.assertIn("cuny.edu", review.exclude)
+            self.assertIn("vassar.edu", review.exclude)
+            self.assertIn("peptour.com", review.exclude)
+            review.leads["library.example"] = self.guide
+            review.queries = 1
+            review.stopped = "Empty search or challenge"
+            return []
+
+        self.search.side_effect = populate
+        await campaigns.run_due()
+        summary = engine.overview()["campaign"]
+        self.assertEqual(summary["review"], [{
+            "url": self.guide, "domain": "library.example",
+            "found": self.start, "topic": referral_search.TOPICS[0][1],
+        }])
+        self.assertIn("14 destinations", summary["note"])
+        self.assertIn("Empty search or challenge", summary["note"])
+        self.assertEqual(summary["candidates"], 0)
+        self.assertEqual(engine.overview()["links"], 0)
+        self.fetch.assert_not_awaited()
+        self.assertFalse(db.query("SELECT * FROM prospects"))
+        self.assertFalse(db.query("SELECT * FROM sequences"))
+        self.now.return_value += self.interval
+        await campaigns.run_due()
+        self.assertIn("library.example", self.search.await_args.kwargs["review"].exclude)
+        self.assertEqual(len(engine.overview()["campaign"]["review"]), 1)
+        self.assertIn("0 new publishers", engine.overview()["campaign"]["note"])
+        self.now.return_value += 31 * 86400
+        self.assertEqual(engine.overview()["campaign"]["review"], [])
+
+    async def test_leads_bound_and_read_only_upgrade(self):
+        self.schedule()
+        with engine.database() as conn:
+            self.assertEqual(campaigns.overview(conn)["review"], [])
+            self.assertFalse(conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='publisher_review'").fetchone())
+            campaigns._clock(conn)
+            for i in range(125):
+                review = referral_search.Review(i, set(), 14)
+                review.leads[f"school{i}.example"] = f"https://school{i}.example/guide"
+                campaigns._save_leads(conn, review, self.start + i)
+            leads = campaigns._leads(conn)
+            self.assertEqual(len(leads), 120)
+            self.assertEqual(leads[-1]["domain"], "school5.example")
+            self.assertEqual(leads[0]["domain"], "school124.example")
+            campaigns._save_leads(conn, referral_search.Review(127, set(), 14),
+                                  self.start + 31 * 86400)
+            self.assertEqual(conn.execute("SELECT count(*) FROM publisher_review").fetchone()[0], 0)

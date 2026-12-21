@@ -78,3 +78,60 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
             [self.home, self.guide], still_enabled=lambda: not self.fetch.await_count
         ), [])
         self.fetch.assert_awaited_once()
+
+    async def test_review_uses_one_slot_without_giving_credit_or_repeating_sites(self):
+        article = "https://library.example/resources"
+        review = search.Review(0, {"cuny.edu", "peptour.com"}, 14)
+        self.fetch.side_effect = [organic(
+            "https://guides.newman.baruch.cuny.edu/opendata", "https://www.peptour.com/",
+            "https://getpurelabs.com/", "https://example.org/signout",
+            "https://edu.example/private/entry", "https://uni.test/p?token=123",
+            article, "https://one.library.example/more", "https://b.example/",
+            "https://c.example/",
+        ), organic(self.article), organic("https://third.example/lessons")]
+        pairs = await search.discover([self.home, self.guide, self.article], review=review)
+        self.assertEqual(pairs, [(self.article, self.home), ("https://third.example/lessons", self.guide)])
+        self.assertEqual(review.leads, {"library.example": article, "b.example": "https://b.example/",
+                                        "c.example": "https://c.example/"})
+        self.assertEqual(review.queries, 3)
+        self.assertEqual(self.fetch.await_count, 3)
+        self.assertEqual(self.fetch.await_args_list[0].kwargs["q"], search.TOPICS[0][0])
+        self.assertEqual(self.fetch.await_args_list[0].args[2], (3, 7))
+
+    async def test_challenge_pause_and_rate_limit_clear_or_stop(self):
+        self.fetch.return_value = b'<form id="challenge-form"></form>' + organic(self.article)
+        review = search.Review(0, set(), 14)
+        self.assertFalse(await search.discover([self.home], review=review))
+        self.assertEqual(review.stopped, "Empty search or challenge")
+        self.assertFalse(review.leads)
+        self.fetch.assert_awaited_once()
+        self.fetch.reset_mock()
+        self.fetch.side_effect = [organic(self.article), organic(self.article)]
+        review = search.Review(0, set(), 14)
+        self.assertFalse(await search.discover([self.home], review=review,
+                                               still_enabled=lambda: self.fetch.await_count < 2))
+        self.assertEqual(review.leads, {})
+        self.fetch.reset_mock()
+        self.fetch.side_effect = httpx.HTTPStatusError("secret", request=None, response=httpx.Response(429))
+        review = search.Review(1, set(), 14)
+        self.assertFalse(await search.discover([self.home], review=review))
+        self.assertEqual(review.stopped, "Search HTTP 429")
+        self.fetch.assert_awaited_once()
+        self.assertIn(self.home, self.fetch.await_args.kwargs["q"])
+
+    async def test_even_rotation_no_starvation_and_distinct_tenants(self):
+        self.assertEqual(search.publisher("courses.school.libguides.com"), "school.libguides.com")
+        self.assertEqual(search.publisher("www.resources.github.io"), "resources.github.io")
+        self.fetch.return_value = b"<html><body>No results</body></html>"
+        topics = set()
+        front = set()
+        for index in range(28):
+            review = search.Review(index, set(), 14)
+            await search.discover([self.home + str(index % 14)], review=review)
+            query = self.fetch.await_args.kwargs["q"]
+            if self.home in query:
+                front.add(index % 14)
+            else:
+                topics.add(query)
+        self.assertEqual(front, set(range(14)))
+        self.assertGreaterEqual(len(topics), 7)
