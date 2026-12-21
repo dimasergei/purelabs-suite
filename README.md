@@ -1,0 +1,2092 @@
+# PureStudio
+
+**Operator and developer handbook for the local PureLabs Growth Suite** · [Source snapshot 21e6775](https://github.com/dimasergei/purelabs-suite/tree/21e67755f9fdfd2d677ecb8d5e332ae3cb3b38ee) · macOS on Apple Silicon · Python 3.11+
+
+PureStudio runs on one Mac. One FastAPI process serves five workspaces, seven detailed tools and seven background workers. SQLite stores the queues, history and evidence. Managed browser profiles and most media are stored under the checkout by default. Some adapters transfer media to remote services. The menu bar app and a regular browser use the same engine.
+
+**Already installed?** Open [Autopilot](http://127.0.0.1:8000/autopilot). If it is unavailable, follow [Start and stop](#start-and-stop). **Taking over an existing installation?** Check [what can run automatically](#what-runs-in-the-background) before starting the server. A restart can resume work that sends email, posts content or contacts providers.
+
+## Find the right control
+
+| Goal | Start here | What counts as a result |
+| --- | --- | --- |
+| Run research daily or check one site now | [Autopilot](#autopilot) → Daily Growth Loop or SEO Fixer | A run with messages, provider results and a saved audit. Proposed edits await implementation. |
+| Check rankings, competitors and keyword opportunities | [Growth](#growth) → SEO | Saved metrics by engine, country and device. Check the report source, date and completeness. |
+| Review technical issues and compare crawls | [Site Audit](#site-audit) | A crawl ID, page details, issue filters, differences and CSV export. |
+| Track independent backlinks and citation paths | [Link campaigns](#read-the-numbers-and-verify-a-citation) | A verified URL pair at each hop. Directory listings, owned publications and pitches are separate. |
+| Write, export or publish a document | [Drafts](#draft-review-export-and-publish) and [publishing campaigns](#publishing-campaigns) | Draft ID, exported file or remote receipt. Check the public destination separately. |
+| Notify search engines | [Indexing](#indexing-and-feed-notifications) | Submission state by URL and provider. Search visibility requires separate evidence. |
+| Manage publishers, correspondence, citations and reports | [Outreach](#outreach) | Local stages, delivery attempts, suppression and verified placement reports. |
+| Collect ad references, edit authorized media or create captions | [Studio](#studio) | Saved creative or playable render with matching subtitle files. |
+| Manage local browser sessions or Android devices | [Fleet](#fleet) | Session logs, selected device and user, task results and any remote confirmation. |
+| Configure credentials or diagnose connections | [Settings and integrations](#settings-and-integrations) | Separate results for saved configuration, connectivity and individual operations. |
+
+**For operators** · [First installation](#first-installation) · [Controls and navigation](#controls-and-navigation) · [Background work](#what-runs-in-the-background) · [Backup and restore](#backup-and-restore) · [Troubleshooting](#troubleshooting)
+
+**For maintainers** · [Architecture](#architecture) · [SQLite schema](#sqlite-schema) · [Files and browser state](#files-and-browser-state) · [HTTP reference](#http-reference) · [Request models](#request-models) · [Function index](#function-index) · [Change recipes](#change-recipes) · [Testing](#testing)
+
+> **Operating boundary**
+> This repository is the dashboard served on port 8000. The public storefront, WordPress.com, publishing accounts, connected Gmail mailbox and any independently scheduled assistants are separate systems. A local switch cannot stop an already submitted remote job. A configured integration may be unavailable or billable. Use your own authorized data, devices, media and destinations. Keep this server on loopback.
+
+## First installation
+
+### Choose the deployment
+
+- **Existing Mac** — keep the checkout, its virtual environment and private files together. To locate the running copy, use the commands below. Check the printed folder before changing anything. A second clone will start with different data.
+- **New Mac** — use a stable, user-writable folder with space for render outputs, models and browser profiles. The supported desktop target is macOS. Python needs SQLite, SSL, timezone data and Unix file locking. The launcher build also needs Apple's command-line developer tools and a loadable Python shared library.
+- **Development** — use a separate checkout with empty storage and no production credentials. Tests exercise real filesystem writes. Never copy the live queue to a running test instance. The app assumes one process per checkout.
+
+Locate an existing listener from Terminal on the Mac.
+
+```bash
+pid=$(/usr/sbin/lsof -nP -t -iTCP@127.0.0.1:8000 -sTCP:LISTEN | head -n 1)
+if [ -n "$pid" ]; then
+  /bin/ps -p "$pid" -o command=
+  /usr/sbin/lsof -a -p "$pid" -d cwd -Fn | sed -n 's/^n//p'
+fi
+```
+
+For **a new checkout only**, use a Python 3.11+ interpreter. The example uses Python 3.12. From then on, run all commands in the repository root.
+
+```bash
+git clone https://github.com/dimasergei/purelabs-suite.git
+cd purelabs-suite
+python3.12 -m venv venv
+./venv/bin/python -m pip install -r requirements.txt
+./venv/bin/python -m pip check
+mkdir -p data/raw_videos data/audio data/processed_videos
+chmod 700 data
+/bin/bash ./restart_dashboard.command --start
+```
+
+[requirements.txt](requirements.txt) includes unpinned dependencies as well as exact pins. A fresh install can resolve differently from the last working environment. Record a known good environment privately before upgrading. Review installation failures instead of assuming the app's optional import fallbacks installed a missing package. Use the directory name `venv` because launch scripts reference it explicitly.
+
+| Capability | Additional setup and verification |
+| --- | --- |
+| Core dashboard | FastAPI, Pydantic, Uvicorn, SQLite and the packages in the requirements file. HTML, CSS and JavaScript are served directly. No frontend build or separate database server is needed. |
+| Browser-backed features | Install the browser runtime with `./venv/bin/python -m playwright install chromium` if needed. Playwright's Python package and browser binaries are separate. Camoufox additionally needs a compatible package and browser runtime. Check Settings and a blank profile before depending on browser work. |
+| Android | On macOS use `./venv/bin/python -m mobile_bot.setup_adb` to check or install the pinned adbutils binary. It validates a bundled download before writing and runs the version check. Connect only an authorized device and approve debugging on it. Fleet's simulator can be used without a phone. |
+| Local writing | Run Ollama separately and install the selected model. Check **Settings → Local AI**. The endpoint, model and fallback vary with the tool. |
+| Video | FFmpeg comes from imageio-ffmpeg. Test local audio, subtitle support and available fonts before a long batch. Speech models may require separate downloads. See [speech and processing boundaries](#speech-and-processing-boundaries). |
+| Credentials | First launch initializes the local settings files. Enter secrets only in the local interface or protected configuration. Configure the minimum required services and check each before enabling automatic work. |
+
+### First smoke check
+
+1. Run `/bin/bash ./restart_dashboard.command --check`. Expect the page availability message. This compares the served Autopilot HTML with the current checkout and checks the pages and assets. It does not exercise every API or provider.
+2. Open [the dashboard](http://127.0.0.1:8000/). Use **Quick jump** to open Settings. Check the server indicator and local tools. A disconnected phone is expected on a workstation without Android hardware.
+3. For a new installation, leave the daily switch off. Read the plan and pending queues. For an existing machine, avoid changing a schedule merely to test the UI.
+4. Try **Growth → SEO → Load saved**. An empty result on a fresh database is normal. Use the [private testing procedure](#testing) for operations with external effects.
+
+## Start and stop
+
+| From the repository root | Behavior |
+| --- | --- |
+| `/bin/bash ./restart_dashboard.command --check` | Readiness check only. Checks the HTML and route responses. |
+| `/bin/bash ./restart_dashboard.command --start` | Starts an idle installation or verifies the listener already in place. Preferred for opening the dashboard. |
+| `/bin/bash ./restart_dashboard.command` | Restarts a verified engine. Wait until work is idle. This command does not perform the full queue preflight used by the installer. |
+| `/bin/bash ./restart_dashboard.command --stop` | Stops the local server. Unloads an installed agent from this login session while keeping its plist. |
+| `/bin/bash ./enable_autopilot.command` | Installs or checks a per-user LaunchAgent. Existing work and daily choices remain separate. |
+| `/bin/bash ./enable_autopilot.command --growth` | Also opts an existing active Pure plan into the growth bundle. Read [Autopilot](#autopilot) first. |
+| `/bin/bash ./enable_autopilot.command --boost` | Enables hourly discovery and verification on the active Pure plan. Can restart the dashboard. Makes no publisher submissions. |
+| `/bin/bash ./enable_autopilot.command --disable` | Removes the matching startup agent and stops its supervised server. Start manually afterward if desired. Local schedule records remain. |
+| `/bin/sh ./start.sh` | Convenience startup. On an idle Mac it activates an existing venv, installs requirements, sets up ADB and calls the launcher. If the Mac already has a listener it delegates to `--start`. The non-Mac branch still invokes the Mac-oriented ADB helper. |
+
+**Login and sleep.** The plist is `~/Library/LaunchAgents/com.purelabs.purestudio.engine.plist`. It specifies the checkout's absolute working directory, RunAtLoad, KeepAlive, a 30-second throttle, owner-only umask and a 90-second exit timeout. The internal `--agent` path runs Uvicorn with a power assertion. Manual macOS launch also uses `caffeinate -i`. Keep the Mac logged in, powered, online, awake and connected to the required network. Closing a laptop lid, logging out or losing connectivity can interrupt work. Check the actual service with
+
+```bash
+/bin/launchctl print "gui/$(id -u)/com.purelabs.purestudio.engine"
+tail -n 60 data/dashboard-server.log
+```
+
+Treat logs as private. The installer refuses conflicting agents and can defer restarts while tasks are active. Normal restart checks the listener and avoids killing an unrelated service. Do not terminate an unidentified process. If moving the checkout, disable the old agent while the original path is valid, back up data, recreate the venv at its final path and rebuild the launchers.
+
+### Menu bar and desktop window
+
+The menu in [menubar_app.py](menubar_app.py) offers **Open PureStudio**, **Restart Engine** and **Quit PureStudio**. Opening ensures the server is ready and launches the helper window. Closing the window leaves the engine running. Quit requests `--stop`. The menu's status reflects its last command. Use the readiness check for current status.
+
+Building the optional viewer requires an existing `assets/` directory. Run the first two commands only if you want the application bundle. The last command replaces the installed app under `/Applications` and opens it. Inspect the generated app before installing it.
+
+```bash
+mkdir -p assets
+./venv/bin/python build_purestudio.py
+/bin/bash ./update_viewer.command
+```
+
+[build_purestudio.py](build_purestudio.py) reads three logo polygons from [dashboard/shell.js](dashboard/shell.js), writes the icons and uses clang to build the menu and embedded webview helper under `build/PureStudio.app`. Both depend on the local Python installation and checkout. If changing the logo, update its extraction rule too. [update_viewer.command](update_viewer.command) checks both bundles, stages the new app, stops matching launchers, preserves the previous bundle and attempts rollback if installing or opening fails. It then checks the engine and opens the helper. Record the printed backup location.
+
+## Controls and navigation
+
+**⌘K** on Mac or **Ctrl+K** opens Quick jump. Type part of a workspace name. Return opens the first match and Escape closes the dialog. The five links in the sidebar open the main views. A focused editor opens inside a workspace with **Done** to return. Opening its own URL shows the longer tool with related sections together.
+
+| Workspace | Direct links | Detailed tools |
+| --- | --- | --- |
+| Autopilot | [Home](http://127.0.0.1:8000/autopilot) · [Link campaigns](http://127.0.0.1:8000/autopilot#citations) | Run messages and metrics lead into the corresponding workspace. |
+| Growth | [SEO](http://127.0.0.1:8000/growth#seo) · [Audit](http://127.0.0.1:8000/growth#audit) · [Outreach](http://127.0.0.1:8000/growth#outreach) · [Indexing](http://127.0.0.1:8000/growth#indexing) | [SEO and publishing](http://127.0.0.1:8000/seo) · [Crawler](http://127.0.0.1:8000/audit) · [CRM](http://127.0.0.1:8000/outreach) |
+| Studio | [Ads](http://127.0.0.1:8000/studio#ads) · [Video](http://127.0.0.1:8000/studio#video) | [Swipe File](http://127.0.0.1:8000/ads) · [Video Factory](http://127.0.0.1:8000/video) |
+| Fleet | [Browsers](http://127.0.0.1:8000/fleet#browsers) · [Devices](http://127.0.0.1:8000/fleet#devices) | [Browser profiles](http://127.0.0.1:8000/antidetect) · [Mobile Bot](http://127.0.0.1:8000/mobile) |
+| Settings | [Services and checks](http://127.0.0.1:8000/settings) | Service groups, saved state, account tests and WordPress authorization. |
+
+Use one origin consistently. `localhost` and `127.0.0.1` can reach the same engine but have separate browser storage and cookies. The links in this handbook open the reader's own machine. In **System health**, verify the VPN independently before confirming it. The switch records your assertion in the browser. It cannot start Proton, detect a disconnect or guarantee a provider's IP allowlist still matches.
+
+## Autopilot
+
+Open [Autopilot](http://127.0.0.1:8000/autopilot) to run a task, edit the single local plan or review recent work. The dashboard process owns the workers. Closing the tab leaves a running server alone. Keep the Mac awake, logged in, online and connected to Proton VPN for scheduled research. The sidebar switch records your confirmation in browser storage. It cannot detect a disconnected tunnel, and unchecking it leaves saved schedules in place.
+
+### Run once, schedule or pause
+
+1. **Enter the site and search terms.** Use a bare domain. The form accepts an HTTPS root, normalizes case and strips a leading `www.`. Separate 1–10 keywords with commas or newlines, up to 140 characters each. Exact duplicates collapse after trimming. The starting plan targets `getpurelabs.com` with `research peptides`, `GHK-Cu`, `BPC-157`, `TB-500` and `third party tested peptides`. Scheduling and all four options start off. Editing Website clears the option checkboxes.
+2. **Start small.** Confirm the VPN and use **Find fixes** for a read-only crawl. Select **Save changes** before **Run growth loop**. The daily button works with 24/7 off for research and a small audit. With 24/7 on, a manual daily run matching the saved domain and ordered keyword list can also execute the enabled options, including external IndexNow submissions.
+3. **Schedule.** Select the desired options and enable **24/7**. This saves the form and makes the plan due immediately. Subsequent runs are due 86,400 seconds after a worker claims the schedule. Editing an active plan preserves its due time. An overdue plan gets one pass when the worker is available. A queued or running daily job matching the due plan can satisfy that pass.
+4. **Check results.** Select a run in **Live output** and follow its linked results into Growth or Studio. **Run history** shows the last 15 runs, five per page, with filtering, sorting and expandable messages. The page polls while visible, every 1.5 seconds during work or 6 seconds while idle. Metrics also refresh every 30 seconds.
+5. **Pause.** Turning off **24/7** uses the last saved values and clears the due time. It stops future scheduled runs and disables the linked citation checks. It leaves queued jobs and already dispatched work intact. Check Growth, Outreach, Fleet and WordPress separately for active trackers, queued delivery, scheduled posts and other work. External calendar or email automations have their own controls.
+
+On macOS, `enable_autopilot.command --growth` requires an enabled Pure plan and matching `SITE_HOST`. It switches on authority, drafts and IndexNow and queues a daily job if those three options were not already on and the Autopilot queue is idle. `--boost` enables placement checks on the active Pure plan and refreshes the supervised dashboard when idle. Neither flag creates the initial enabled plan. The login agent and the daily switch control different things.
+
+### What the three run buttons do
+
+| Button | Work and results |
+| --- | --- |
+| **Run growth loop** | Runs eligible authority and placement steps, then keyword research, optional local drafting, the audit and eligible crawler checks and IndexNow processing. The main loop never sends email or publishes a post. |
+| **Find fixes** | Crawls up to 10 URLs from the HTTPS homepage, depth 2. Suggests repairs for HTTP errors and edits for title, description, canonical, H1 and image alt issues. The log shows up to 12 proposals, prioritizing errors and frequently linked pages. Review the full audit before editing the site. |
+| **Create five videos** | Enter an authorized public clip URL. One Studio submission requests five variants. All five must reach `Ready` for a completed run with five download links. Check individual Studio jobs for partial output. No social post is made. |
+
+The daily loop uses free US desktop DuckDuckGo results, with suggestions from the keyword research providers. Each term gets up to 120 seconds. A position refers to the site or its subdomains in that organic response. A full ten results with no match means outside the top ten. A shorter list with no match leaves the rank unknown. An individual failure usually leaves the remaining terms and audit runnable. HTTP 429 ends keyword processing for that run. Suggestions are saved in SEO research. Use Growth to configure persistent rank trackers separately.
+
+### Daily options and external effects
+
+| Option | Behavior and troubleshooting |
+| --- | --- |
+| **Monitor Open PageRank** | `autopilot/authority_watch.py` reserves one automatic attempt per domain per UTC day before the request and allows 25 seconds. A missing key releases the reservation. A valid 0–10 result updates the free Growth report. Errors preserve earlier scores. Check the key for 401 and the registered IPv4 address for 403. A 404 means no score is available. The lookup cannot enroll a domain. |
+| **Discover and verify backlinks** | On Pure, this enables the separate hourly worker below. Other sites get daily checks of saved external placements when the site matches the configured host. With IndexNow and placements both active on a completed Pure daily sitemap crawl, `bot_access.check` evaluates robots.txt for Googlebot, Bingbot and OAI-SearchBot against eligible pages. The counts estimate permission only. They provide no evidence of visits or indexing. |
+| **Save private drafts** | For Pure only. `autopilot/private_drafts.py` maps supported keywords and aliases to up to 40 curated documentation topics. It removes near-duplicates against existing drafts and the editorial series, then rotates subjects. **Topics left** counts eligible topics. Configure a local Ollama text model on a loopback HTTP endpoint, default `http://localhost:11434`. The worker checks model metadata, reserves one generation attempt per UTC day before inference and allows 180 seconds. Invalid, duplicate or out-of-scope output is skipped. Review successful local drafts in Growth. |
+| **IndexNow · new or changed public pages** | Requires the saved host to match the plan. Changes the daily audit from the 10-URL crawl to a homepage and sitemap scan of up to 500 URLs at depth 0. Settings must verify a root-level HTTPS key file before delivery. Open **Growth → Indexing** for queue status. |
+
+**IndexNow eligibility.** The first comparable audit provides a baseline. Later scans compare eligible body hashes, titles and descriptions against previous comparable audits. A previously listed sitemap placeholder alone cannot prove a URL is new. Eligible pages require successful HTML extraction, HTTP 200, sitemap membership and identical same-host requested, final and canonical URLs. The filters exclude duplicates, redirects, private paths, query strings and blocked or non-indexable pages. A failed key check can hold changes until a comparable audit. Existing failed or cancelled deliveries stay in their current state. The overview reports the latest automated batch, including HTTP 202 receipts awaiting validation. A submission receipt does not establish inclusion in search results.
+
+### Read the numbers and verify a citation
+
+- **Tracked keywords** counts distinct active tracker keywords across the workspace, ignoring case. **Videos queued** includes waiting, downloading and processing jobs. **Last 7 days** counts run creations in all states and compares them with the preceding seven UTC dates.
+- **Audit score** is the rounded percentage of checked URLs returning HTTP 200 with no reported issues. Click it to compare the last two completed, nonempty homepage crawls for the saved domain, including its `www` variant. The delta is in percentage points. Check crawl scope before interpreting a change.
+- **Direct sites** on Pure counts distinct Tier 1 publishers with regular or restricted links. Other sites show today's verified external placement pairs. **All activity** samples video jobs, mobile events, browser logs and SEO publications every seven seconds. It interleaves up to four records per source, or up to 16 for a single filter. Use individual workbenches for detailed history.
+
+Open [Link campaigns](http://127.0.0.1:8000/autopilot#citations) → **View verified links**. Inspect the source, exact destination, restriction and check time. Tier 1 links directly to Pure. Tier 2 links to a verified Tier 1 page. Tier 3 links to a verified Tier 2 page. A stale or missing parent breaks the path. A restricted hop carries its restriction forward. Each publisher receives credit at its closest tier. Pure's WordPress pages can serve as intermediate destinations but receive no independent credit. Known directories and paths through them are labeled separately. The two destination counts track outside domains linking to `getpurelabs.com` and `purelabsresearch.wordpress.com` independently.
+
+The worker checks for due work every minute and claims its next hour before starting. It requires an enabled matching Pure plan and placement option. Each pass can check three saved CRM placement pages (50 per UTC day), plus eight other public source pages (192 per UTC day across renewals and discovery). DuckDuckGo checks up to three target URLs, taking up to three distinct publishers per query. An empty response or challenge ends that search batch. Stored candidates are capped at 960 pairs. Sources due for renewal after five days get priority. Evidence expires at seven days.
+
+A search result, an email or a CRM stage alone earns no credit. **Pending** can mean a candidate still needs verification or a parent link. **Unavailable** covers failures such as private responses and redirects. **Unlinked** indicates the expected target was absent. **Restricted** includes `nofollow`, `ugc`, `sponsored` or relevant robots directives. The checks inspect fetched HTML. Verify attribution and editorial context manually before describing a site as an endorsement. This worker neither requests nor places links. Growth's publishing campaigns are separate.
+
+### Educational publishing and distribution helpers
+
+Run each command from the repository root with `./venv/bin/python -m` followed by the module and flags below. Initialize the dashboard first. Review the effects before running publication commands.
+
+| Module and flags | Effect |
+| --- | --- |
+| `autopilot.distribution --links` | Enables Pure placement monitoring, checks saved placement URLs immediately and prints the latest IndexNow delivery summary and robots.txt access estimate. |
+| `autopilot.research_shorts [directory]` | Renders the four silent 1080×1920, 24 fps editorial MP4s offline. Defaults to `data/research_shorts/`. Caption text and `.renders.json` accompany the files. |
+| `autopilot.distribution --clips` | Renders to `data/processed_videos/`, reuses matching render receipts and registers Studio previews. Adding `--main` stages the clips on Android Main. Adding `--share N` with both flags opens a single numbered clip (1–4) for manual review. See Fleet for the separate `autopilot.tiktok` controls. |
+| `autopilot.distribution --calendar` | Requires the first article to exist. Reconciles the approved series and records already published entries in the CRM as owned. Can schedule missing future entries outside the native calendar case below. |
+| `autopilot.wp_calendar --confirm` | **Can publish immediately and schedule future posts.** Add `--first-already-published` to require the starter post. Neither mode is a dry run. |
+
+The calendar is a finite set of four entries in `autopilot/editorial.py`. It accepts only `https://purelabsresearch.wordpress.com` with matching `WP_URL`, `WP_COM_TOKEN`, public visibility and posting rights. Manually verify newsletter emails are disabled, the byline is correct and the content is approved. The code checks the first post and source link signed out. It compares normalized text, links, identity, status and dates, and records claims before remote writes.
+
+For the native starter URL ending in `/2026/12/21/trace-a-research-record/`, the remaining slots are December 27, 2026 and January 3 and 10, 2027 at 8 p.m. Toronto time. Missing native entries stop reconciliation. Other supported starter URLs use weekly offsets from the first post's UTC timestamp. Inspect WordPress after a timeout or mismatch. Keep the saved claims to prevent duplicate submissions. WordPress executes scheduled entries independently. No continuing weekly writer or private draft publisher is installed by these commands.
+
+### Recover and extend Autopilot
+
+`autopilot/engine.py` claims queued runs in ID order under `BEGIN IMMEDIATE` and an exclusive worker lock. Duplicate active requests of the same kind return HTTP 409. A busy audit can delay a run by up to five minutes. Standard crawls have a 1,200-second wait budget, extended by 5,000 seconds for the full sitemap scan. The worker stops only its own timed-out crawl.
+
+A **Partial** run may still contain a usable audit or keyword results. Check messages even for **Complete** runs because providers can return a skip reason. For **Failed** or **Interrupted**, review saved progress, related queues and `data/dashboard-server.log` before starting another run. Startup recovery marks abandoned running jobs interrupted and retains queued jobs.
+
+When adding a daily option, update `Schedule`, storage initialization, `options`, `schedule`, `active` and `tick` in the engine, plus the form and `extras` in `dashboard/autopilot.html`. Keep old plans opted out by default. Extend `autopilot/campaigns.py` for monitored URL pairs, `autopilot/referral_search.py` for search and publisher grouping, and `autopilot/earned.py` for classification. Cover the change in `test_autopilot.py`, `test_growth_schedule.py`, `test_campaigns.py` and the relevant feature tests, especially pause, restart, stale evidence and uncertain delivery cases.
+
+## Growth
+
+Use **Growth** for search reports, technical crawls, editorial work, publisher records and search notifications. Open `/growth#seo`, `/growth#audit`, `/growth#outreach` or `/growth#indexing`. **Refresh** updates rankings, the selected crawl, publisher records or the notification queue. The dashboard also refreshes while visible, normally every 15 seconds or every 5 seconds on Audit. **Refresh** does not start a new paid search, crawl or publication.
+
+The buttons below the main forms open focused sections of the longer tools. For every control on one page, open [SEO & Traffic](http://127.0.0.1:8000/seo) or [Site Audit](http://127.0.0.1:8000/audit). A link such as `/growth?keyword=recordkeeping&domain=example.org#seo` preselects a term and domain and loads saved keyword results. The search term in Growth, the advanced report keyword and the article topic are separate fields. **Draft & publish** preloads an empty topic from Growth. Check it before generating.
+
+### SEO reports and daily monitoring
+
+1. Enter a **Keyword** of up to 140 characters, choose an engine, US or Canada, and desktop or mobile. **Load saved** uses local results for the selected query. **Find keywords** requests live results. Select **Use** on an idea to replace the search term, then run a new search or track it.
+2. For a free search select DuckDuckGo or Bing, connect Proton VPN and confirm it in the sidebar. Both modes include Google Autocomplete and related questions when readable, plus up to ten organic results from the selected engine. Device selection approximates the browser type. Suggestions without readable organic results preserve any older cached report. Check the status note and timestamp.
+3. **Google · DataForSEO** uses credits. The live keyword report requests an overview, up to 50 suggestions and ten organic results. It can include volume, difficulty, cost per click and intent. For free-only operation leave DataForSEO unselected and check for active paid trackers before adding any credentials.
+4. Enter the target domain under **Domain overview**. **Track keyword** saves a schedule for that domain, term, market, device and engine. Re-adding the same combination reactivates its record. **Stop** deactivates it, clears its stored VPN confirmation and preserves history.
+
+The tracker worker claims one eligible tracker per pass, then waits 30 seconds. Each tracker gets one attempt per UTC day. Free checks require stored VPN confirmation. Paid trackers can begin charging once credentials are present and request the top 100. A match includes subdomains. No position in a complete free report means outside the top ten. Empty results or an incomplete free list with no match give an unknown rank. Check **Last check** for errors even if an older position remains visible.
+
+**Visibility & rank trends** uses up to 1,000 history rows. Its aggregate is the share of recorded checks in positions 1–10 by UTC day over the latest 30 dates, including checks for other domains. Unavailable checks contribute no observation. Choose one tracker to see measured positions. A positive change is a move toward position one.
+
+| Control | Inputs and interpretation |
+|---|---|
+| **Check authority** / **Saved domain** | Open PageRank uses one live domain lookup or a cached result. Read the 0–10 score, global rank, weighted referring domains, as-of date and estimated versus reported history. A missing domain means no coverage. The lookup cannot enroll a site or identify individual citations. |
+| **Check backlinks** | The paid Growth view requests five DataForSEO reports covering summary, referring domains, anchors, top pages and up to 100 individual backlinks. Switch tables to inspect source, target, anchor, follow status, provider ranks and first-seen date. The advanced Domain & Backlink Explorer requests the summary and three aggregate tables by default. |
+| **Competitors & optimization** / **Ranking history & paid searches** | Both open `/seo#intel` with Keyword Magic, Domain & Backlink Explorer, Keyword Gap, Link Intersect, Daily Rank Tracker and On-Page Content Optimizer. Select the exact report before running it. |
+| **Keyword Gap** / **Link Intersect** | Enter the site and 1–3 distinct competing domains. Live queries use DataForSEO. Gap requests up to 100 keywords per competitor in the selected market. Intersect looks for up to 100 referring domains shared by competitors and missing from the target. A result is a research lead. |
+| **On-Page Content Optimizer** | Paste Markdown, HTML or text, or copy the current draft. Choose the matching keyword, engine, market and device. **Measure ranking pages** fetches up to ten pages from saved Keyword Magic URLs or an approved paid search. This requires VPN confirmation even with saved URLs. **Compare offline** uses cached measurements or shows only the draft. Review readable-page count, median word count and H1–H6 counts, H1–H3 examples, up to 30 shared English words or pairs and individual fetch outcomes. Draft comparison runs locally. |
+
+### Topic, domain and bulk research
+
+These live tools make external requests. Use public pages and nonsensitive search terms. The VPN switch records an operator assertion. Public search results can be incomplete or unavailable.
+
+| Location | Procedure and limits |
+|---|---|
+| **Draft & publish → Topic research** | Enter a topic and optionally a public HTTPS sitemap. Keep the minimum and maximum delay between 3 and 7 seconds. **Run research** saves suggestions, questions and sitemap URLs by keyword. A sitemap index can lead to five further same-host map reads. HTTP 429 ends that research pass. **Load saved results** returns up to 500 rows. Clicking a suggestion or question changes the topic. |
+| **Bulk research → Search footprints** | Enter up to ten queries of 1–300 characters, one per line. **Collect URLs** saves distinct HTTPS candidates, by default up to 20 per query. **Saved targets** displays up to 500 records. The optional proxy setting is `HARVEST_PROXY`. Candidates carry no permission to contact or submit. |
+| **Bulk research → Run checks** | Supply up to 30 nonempty lines. Keyword expansion uses depth 0–3, 1–100 results and at most 30 queries including seeds. The links tool follows up to five redirects and can check an expected destination and exact anchor on a final 200 response, including link attributes. RDAP checks registrable names with registry information. Verify any availability result with a registrar. |
+| **Domains & tiered campaigns → Bulk status check** | **Check URLs** tests up to 30 public HTTPS URLs for status. The optional `CHECK_PROXIES` list tests only the first URL through each of 1–10 configured proxies. Use the separate bulk links tool for redirect chains. |
+| **Domains & tiered campaigns → Domain research** | Provide the article topic, up to 120 characters, and result limit of 1–30, default 8. **Find opportunities** searches for guest-post and resource-submission candidates, applying the limit per category. **Check links** inspects outbound HTTPS URLs on a specified public HTTPS page. Supply its final URL. A 404 or 410 is flagged as broken. Unresolved .com and .net names may get a registry check. The saved list shows up to 300 rows. |
+
+### Draft, review, export and publish
+
+1. Open **Draft & publish**. Choose Automatic, an installed Ollama model or Offline template. **Generate draft** inserts a local draft. A topic variant such as `{compare|review}` is chosen at generation. Up to four saved questions for the resulting keyword inform the draft. A model failure can leave a template or partial expansion. Check the **source**, body and Activity log.
+2. Select a **Saved draft**. Review the title and meta description, each editable up to 200 characters, and Markdown body up to 100,000. The generator appends a Pure catalog link to ordinary drafts and primary campaign articles. Review every claim, link and disclosure. **Save changes** persists the local copy. Changing drafts, generating another or exporting can also save pending edits.
+3. **Export Markdown** downloads front matter with the description, title and body. **Export HTML** renders CommonMark with tables, escaped title and metadata, and raw HTML disabled. Both use `purelabs-<id>` filenames. Exporting leaves the draft unpublished.
+4. For an authorized public post only, select one destination and resolve missing settings. An optional anchor requires both text and an HTTPS target. It replaces each `{{anchor}}` marker or appends a link in the outgoing copy. The saved draft remains unchanged by this substitution.
+5. Check any optional verification and IndexNow choices. **Publish article** saves first and asks for public publication with VPN confirmation. Inspect the returned URL, open it and verify the rendered content and access. **Activity · UTC** displays the latest 100 SEO events.
+
+| Destination | Connection and result |
+|---|---|
+| WordPress | Set `WP_URL` to the HTTPS site base. A hosted `*.wordpress.com` blog uses `WP_COM_TOKEN` with the WordPress.com API. Self-hosted REST uses `WP_USER` and `WP_APP_PASSWORD` under `/wp-json/wp/v2`. Sends the meta description as excerpt. |
+| WordPress XML-RPC | Separate adapter using the site, username and application password. Calls `wp.newPost` for blog ID 1 at `/xmlrpc.php` and constructs a URL from the numeric post ID. |
+| Ghost Admin | `GHOST_URL` and `GHOST_ADMIN_KEY` authorize HTML publishing through the Admin posts endpoint. |
+| Blogger / Telegraph | Blogger uses `BLOGGER_ID` and `BLOGGER_TOKEN`. Telegraph uses `TELEGRAPH_TOKEN` and converts HTML to supported content nodes. Review final formatting. |
+| Medium | Select an authorized, signed-in desktop browser profile. Playwright checks the story body and expects a link beginning with `https://getpurelabs.com`. A secondary summary containing only an external parent link can fail this check. Inspect the open editor and account before retrying. |
+| Webhook | Use a trusted HTTPS `WEBHOOK_URL`, optionally with bearer `WEBHOOK_TOKEN`. It receives JSON fields `title`, `html`, `markdown` and `status` set to `published`. The receiver must return the publication URL in `url` or `link`. |
+
+**Recovery.** A saved receipt prevents another publication of the same draft to the same adapter, even if the configured site changes. Local edits do not update an existing remote article. A timeout or invalid return URL can leave a public post without a local receipt. Check the destination first. Mailbox or indexing failures after success leave the publication intact.
+
+**Verification inbox** opens the catch-all controls. **Check inbox** reads up to the latest 30 unread messages under 1 MB in read-only IMAP mode, matching the exact recipient and configured `IMAP_TARGET_DOMAIN`. Only open links for an expected action. **Verify matching confirmation** makes a real external request when a single eligible link is found. The optional after-publish check also requests a matching link. Ambiguous matches require review.
+
+### Publishing campaigns
+
+The **Two-tier campaigns** panel manages publisher actions on authorized destinations. Autopilot’s three-tier link evidence is a separate measurement system. Publishing to two accounts you control does not earn a third-party endorsement.
+
+- **Manual plan.** Enter the topic and model above the panel, then select 1–4 primary and 1–4 supporting destinations. The manual picker offers Medium, Blogger, Telegraph and WordPress. **Create plan** assigns supporting entries to primary entries in rotation. **Generate ready drafts** creates eligible articles. **Review** opens each draft in the editor. **Publish ready drafts** applies to every ready, unpublished entry. Verify the receipts before generating and reviewing the summaries, which depend on live parent URLs. Each primary draft must retain `content_generator.HOME` (hard-coded to `https://getpurelabs.com`). Each summary needs its parent URL. **Submit for discovery** requires both tiers published, submits matching-host URLs to IndexNow and can notify configured XML-RPC and RSS services.
+- **Publishing schedules.** Select an existing campaign or **Create chain** with one destination per tier from the full publisher list. Inspect the graph and choose the indexing provider, any required Medium profile and applicable Google eligibility. Delay is 0–43,200 minutes and interval 1–43,200 minutes. **Schedule publishing** authorizes automatic generation and public posting, including fallback templates. Choose the manual workflow if each article needs review.
+- The worker checks roughly every 15 seconds. Each due step publishes at most one item. A subsequent step queues eligible URLs and marks the schedule complete. Inspect delivery separately. **Refresh** reloads the graph. **Cancel schedule** stops future work and cannot retract completed requests or cancel separate notifications. Interrupted or failed publication can leave **Review**. Inspect the destination and receipts before rescheduling.
+
+### Site Audit
+
+1. Use **Start crawl** in Growth for up to 25 URLs at depth 3. **Custom crawl & extractors** offers 1–5,000 URLs (default 100), depth 0–30 (default 3), optional same-host sitemap and JavaScript rendering. Confirm VPN and supply a public HTTP or HTTPS start URL on a standard port. The manual audit API accepts one active crawl at a time.
+2. The crawler follows robots rules and same-host redirects, scans links breadth-first, then spends remaining capacity on sitemap URLs. Depth zero can still visit sitemap pages. Auto-discovery uses robots declarations or `/sitemap.xml`, with limits of 20 maps and 50,000 entries. Requests are paced 3–7 seconds apart. **Render JavaScript** needs Playwright with Chromium or Chrome. The renderer allows up to 20 additional same-host script, fetch or XHR GETs per page. Cross-origin or interactive content may differ from an ordinary browser.
+3. **Add extractor** or **Load from selected audit** to reuse rules. Up to ten uniquely named fields each return up to 25 results of 1,000 characters. Try CSS `meta[name="description"]` with attribute `content`, XPath `//main//h2/text()`, or regex `data-category="([^"]+)"`. Regex uses the first capture or the whole match. Remove unused rules before starting.
+4. **Stop crawl** keeps completed page writes. Use **Reports & issues** to pick a saved run, filter by issue and URL substring, page through 50 results at a time, click a URL to inspect it or **Export filtered CSV**. Growth also exports the entire run and per-issue CSVs. Use `/growth?audit=9#audit` with an actual ID to pin a run, and **Show latest** to release it.
+
+Inspect status, redirects and timing, title and description, H1/H2, canonical, robots, private/noindex signals, image alt omissions, JSON-LD, extractions, inbound sources, internal/external links and duplicate groups. Long-title and long-description thresholds are 60 and 160 characters. Severity totals count issues per URL. Inlinks and duplicate groups settle at finish. An orphan candidate has no observed incoming links in this sample. **Uncrawled** records are sitemap entries left unvisited.
+
+**Compare saved crawls** uses the preceding completed audit of the same normalized start URL. It shows new 404s and title or canonical changes between two 200 responses. Compare equivalent scopes and rendering options. There is no full content diff. A running report can be partial, and a server restart marks abandoned running audits interrupted.
+
+### Indexing and feed notifications
+
+- Enter public, changed HTTPS URLs on the exact `SITE_HOST`, one per line, without credentials, custom ports or fragments. **Add latest publication** selects the latest matching saved URL. **Queue URLs** approves IndexNow and automatic retries. Each enqueue request accepts 1–1,000 URLs. Duplicate provider/URL pairs already in progress stay in place. Re-adding a submitted, failed or cancelled URL restarts it.
+- Publish the 8–128 character alphanumeric or hyphenated `INDEXNOW_KEY` as plain text at `https://<host>/<key>.txt` and verify it in Settings. The after-publish option verifies the root file and uses the returned article URL. Direct submission and queued delivery check key syntax, so verify hosting separately.
+- **Google Indexing API** opens the advanced queue. PureStudio requires explicit eligibility for JobPosting or BroadcastEvent within VideoObject, a service account with the required Search Console access and `GOOGLE_INDEXING_JSON_PATH`. Keep ordinary articles out of this queue.
+- **Review all notifications** shows provider, state, attempts, next retry and response. The worker checks every ten seconds and sends up to 1,000 IndexNow URLs or one Google URL at a time. A transient failure can retry after 1, 5 and 30 minutes. **Retry** works on Retry or Failed. **Cancel** works on Queued or Retry. A 409 means the row changed. Refresh first. Startup changes interrupted Sending rows to Failed. **Submitted** records provider acceptance only.
+- **RSS & XML-RPC** opens Search discovery. **Submit to IndexNow** sends a single URL immediately. **Ping RSS hubs** uses `RSS_FEED` with `RSS_HUBS` or `RSS_HUB`. **Ping XML-RPC services** sends the site root to `XMLRPC_ENDPOINTS`. Use JSON arrays of 1–10 trusted HTTPS endpoints in `data/seo-config.json` for lists. Inspect each result because one success can coexist with failed endpoints.
+
+### Where to change Growth
+
+| Change | Code and focused tests |
+|---|---|
+| Tabs, buttons, embedded controls | `dashboard/growth.html`, `dashboard/seo.html`, `dashboard/audit.html`, `dashboard/studio.js` function `seo()`, `dashboard/shell.js` section filters. Run `test_growth_visuals.py` for report data and check both full and embedded views manually. |
+| Providers and ranking | `seo_engine/intel.py` report, optimizer and tracker worker, `authority.py`, `domain_research.py`, `keyword_research.py`. Preserve cache separation and incomplete-result handling. See `test_free_search.py`, `test_optimizer.py`, `test_opr_account.py`, `test_opr_route.py` and `test_growth.py`. |
+| Publishing | Update `seo_engine/api.py` destination validation, `syndicator.py` requirements and adapter, `tiered_campaign.py` platform choices, Settings and the relevant selectors. Test with mocked receipts in `test_seo.py`, `test_syndication.py`, `test_wordpress.py` and `test_publish_indexing.py`. |
+| Delivery | `seo_engine/tiered_campaign.py` owns both workers. Keep publishing and notification retries independent. Exercise `test_indexing.py` and `test_delivery_status.py`. |
+| Crawl and reports | `site_auditor/api.py` validates options, `crawler.py` fetches and extracts, `robots.py` interprets access rules, `extractors.py` runs custom fields, `report.py` stores pages and builds differences. Keep the Page model, schema migration, CSV, inspector and severity mapping in sync. Run `test_audit.py` and `test_crawler_privacy.py`. |
+
+## Outreach
+
+Open **Growth → Outreach** (`/growth#outreach`) for the campaign overview. **Manage contacts & follow-ups** opens the detailed workspace. Open `/outreach` directly for all sections together. Both views use `data/outreach.sqlite`. The Growth campaign filter and the detailed editor’s filter have separate state. Check the selected campaign again before verifying or exporting.
+
+### Find and review publishers
+
+| Control | Behavior |
+| --- | --- |
+| **Find prospects** | Accepts a campaign or niche up to 200 characters. Growth checks up to five pages. The detailed form defaults to five and accepts 1–20. The feature writes local records and sends no email. |
+| **Specific pages** | Accepts up to 20 public HTTPS URLs, one per line. Removes fragments and repeated URLs before applying the page limit. Leaving the box empty triggers a Google web search for the niche. |
+| **Campaign pipeline** | Filter by campaign and inspect counts for publishers, saved addresses and Live records. Funnel width represents records at or beyond a stage. The number beside each band counts only that stage. The detailed workspace adds clickable stage filters. |
+| **Publishers** | Search and sort by publisher, contact or stage. The source link opens the original page. In the detailed workspace select a row to edit it. **Refresh** reloads records and delivery history. |
+
+Discovery and public checks require the Proton VPN confirmation. The shared research fetcher checks for public HTTPS hosts on the default port, waits 3–7 seconds per request and caps responses at 8 MB. Search failure can return HTTP 502. Individual inaccessible pages count as skipped. The discovery feature can store up to ten distinct addresses visible in text or mail links and may inspect one same-host contact page. The first address can populate a new record automatically. Discovery also saves accessible sources with no address. A repeat lookup updates the discovered contacts while retaining the chosen address, notes, draft and stage. The database key is the exact campaign and source URL. Two URLs at the same institution can create two records.
+
+**For Pure editorial work**, skip contact harvesting. Use the publication’s current invitation and submission rules to identify one eligible editor. A visible email gives no evidence of consent. For an existing record, use conversation notes to track the invitation URL, date checked, parent institution, topic, AI and supplier restrictions, and any reply or author commitment. The editor has no blank-record creation or Gmail import control. Keep Gmail as the source of truth for external conversations. Keep credentials and unrelated mail out of notes.
+
+### Edit a record and save a draft
+
+1. Select **Prospect**, **Contacted**, **Negotiating**, **Content Drafted** or **Live**. A stage describes workflow progress. Marking **Live** does not publish anything or verify a link.
+2. Check the source and save one contact email if appropriate. The API trims the input, validates the address and stores it in lowercase. **Save prospect** replaces the editable fields together. Notes allow 4,000 characters. The draft allows 100,000. API clients must preserve fields they intend to keep because omitted optional edit fields default to empty strings.
+3. For private writing assistance, expand **Write with local Ollama**. **Guest post** requests an original Markdown article. **Niche edit** requests a replacement paragraph for an excerpt. **Save details & generate draft** saves current fields first, then passes the brief, campaign, source URL and saved anchor and target to Ollama. It uses `OLLAMA_MODEL` or the first available model. The brief accepts 1–8,000 characters. The request has a 160-second timeout and a 2,500-token generation budget.
+4. Review the generated text for accuracy, permissions and scope. **Save draft** persists the result. Generation alone leaves the new text in the editor. Save before closing with **Done**. Changing records clears the brief and message composer. A model error may occur after the prior edits have saved. For HTTP 503 check local model availability. For 502 check the Ollama endpoint and model response.
+
+### Mail, consent and replies
+
+**Pure’s editorial campaign uses the connected personal Gmail account. Keep the local SMTP sequence feature off for that campaign.** Check Gmail threads, Sent, recent delivery failures and parent-institution aliases before any proposal. Count manual sends toward the Toronto calendar-day ceiling of twelve. Allow at most one individually written, expressly invited submission per run and one per new institution, with truthful affiliation and AI disclosure. Skip uncertain cases. Never resend, follow up, or contact a previously approached publisher. Treat declines and opt-outs as permanent. Verify the specific message in Sent. A Sent record leaves recipient delivery and publication unconfirmed.
+
+The general-purpose **SMTP outreach & follow-ups** panel is separate from Gmail. Its controls are intended only for contacts who opted in to the proposed messages. The application does **not** check Gmail Sent, merge institutions, count daily outreach across channels, monitor replies, process STOP text or suppress bounces automatically. **Verification inbox** opens the SEO catch-all confirmation tool. It looks for confirmation links for one recipient and configured domain. Opening a confirmation can change external account state. It cannot reconcile editorial conversations.
+
+| State or control | Operator implications |
+| --- | --- |
+| **Schedule sequence** | Saves the record and queues real email after opt-in and review confirmation. The subject is a single line up to 180 characters. The form supports one initial message and up to two follow-ups, each up to 8,000 characters, with 1–60 days between messages, default four. Editing the address, subject or body clears the review checkbox. |
+| **Queued** | The first message is due immediately. A dashboard worker checks about every 30 seconds and claims one eligible due row per pass. It needs a matching saved address, a Prospect or Contacted stage and no suppression. Only one active sequence can exist per case-insensitive address across campaigns. A completed sequence offers no permanent duplicate protection. |
+| **Sending** | SMTP uses TLS from connection on port 465 and STARTTLS otherwise. The sender comes from current SMTP settings. Each message includes an opt-out line. Subsequent subjects get a `Re:` prefix. The worker runs independently of the Autopilot switch while the dashboard server is running. |
+| **Complete** | The SMTP operation returned successfully for the final message. The first success can move Prospect to Contacted. History shows address, subject, state, sent count and next local due time or diagnostic. Confirm delivery separately. |
+| **Review** | Delivery errors can leave acceptance uncertain. Startup moves interrupted Sending rows to Review. Investigate provider records before acting. The worker does not automatically retry Review rows. |
+| **Stop sequence** | Stops active rows for the selected prospect. Saving a different address or moving beyond Contacted also stops pending work. An in-flight send cannot be recalled. |
+| **Suppress saved address** | Adds the currently saved address to the local suppression list and stops matching active sequences across campaigns. Verify the saved value first. Record the institution-wide exclusion separately. Suppression applies only to that address in this CRM. |
+
+### Verify placements and local citations
+
+Save the **Published URL** where a citation appears, the **Target URL** readers should reach and the **Exact anchor** shown on the page, up to 250 characters. Editing any of these clears the prior report. **Save & verify link** saves before checking. Growth offers **Verify** for complete Live rows. **Verify links → Check live links** asks for confirmation, then checks complete Live rows sequentially within the selected campaign and reports skipped incomplete rows.
+
+The manual check requires HTTP 200 on the supplied source, resolves relative links and compares the target and case-sensitive anchor text. It distinguishes a missing target, mismatched text, a restricted link (`nofollow`, `sponsored` or `ugc`), explicit `dofollow` and follow by default. The timestamp uses UTC. Check redirects, destination accessibility, visible attribution and page-level restrictions separately. Autopilot applies additional visibility, freshness and ownership checks. Its evidence can differ from the manual report. Neither a saved stage nor an anchor proves independent editorial endorsement.
+
+**Local citations** checks an existing listing against the business name, address and phone. It compares case-insensitive text and digit strings, requiring at least seven phone digits. A recheck replaces the report for that listing URL. Select a saved listing to refill the form. This check neither submits a listing nor establishes a backlink.
+
+### Anchor analysis, exports and maintenance
+
+**Anchor diversity guard** measures exact phrase shares among Live rows with a published URL and nonempty anchor in the selected campaign. It normalizes case and whitespace. The global threshold defaults to 30% and accepts 0–100%. Warnings apply strictly above that percentage. Set one exact phrase to monitor it or leave it empty to inspect all phrases.
+
+**Export live placements** downloads CSV. The detailed workspace adds printable HTML. Both include Live records with a published URL even when unchecked. Reports include campaign, source, target, anchor, exact share, warning and latest verification. They omit contacts, notes and drafts. Inspect URLs before sharing.
+
+Change filters and editor behavior in `dashboard/growth.html` and `dashboard/outreach.html`. Keep `dashboard/shell.js` section mappings aligned. Update validation and save logic in `outreach_crm/api.py`, storage in `db.py`, source matching in `research.py`, delivery in `mailer.py` and export calculations in `placements.py` within that package. Exercise `test_outreach.py`, `test_link_watch.py` and `test_earned.py` with isolated data and mocked providers before changing delivery or evidence rules.
+
+## Studio
+
+[Studio](http://127.0.0.1:8000/studio) has two tabs. **Ads** stores research references and briefs. **Video** starts an editable cut and tracks renders. **Capture options**, **Open Swipe File**, **Timeline**, **URL variants**, **Voice clone & lip sync** and **All jobs** open focused parts of [Swipe File](http://127.0.0.1:8000/ads) or [Video Factory](http://127.0.0.1:8000/video). Use **Done** to return. These tools create local assets. Publishing or sending a video to a device is a separate action.
+
+### First local render
+
+1. Place a short video you own in `data/raw_videos/`. Choose a spoken clip for automatic transcription. For a silent source, prepare a narration script or put a recording in `data/audio/`.
+2. In **Studio → Video**, press **Refresh**, choose the local video and check the source preview. Leave the video URL empty. Press **Transcribe video**. The first transcription can take longer while model weights load.
+3. In **Stitch & caption**, check **Body** and the script. The preview shows the source until a rendered variant is ready. For the original speech with Whisper word timings, choose **Original audio** and clear **Script**. For a silent clip, choose **Mac voice** and enter the words to speak.
+4. Start with **Variants** set to 1, **Avatar lip sync** off and **Highlight each word** on. Select **Render & caption**. Monitor the progress bar, then play the output and check framing, sound, spelling, timing and the final frame.
+5. Download the MP4 and any matching SRT or ASS files. Use **New video** to clear the current draft. Keep a separate copy of edited scripts and cut times before refreshing the page.
+
+| Location | What belongs here |
+| --- | --- |
+| `data/raw_videos/` | Video sources in MP4, MOV, WebM, MKV, M4V or AVI. The single-source composer also accepts JPG, JPEG, PNG and WebP stills. |
+| `data/audio/` | MP3, WAV, AAC, M4A and AIFF tracks, including generated voices. Voice references must be WAV or MP3. |
+| `data/ad_vault/` and `data/ads.sqlite` | Captured media, optional landing screenshots, creatives, briefs and watch records. Back these up together. |
+| `data/processed_videos/` and `data/jobs.sqlite` | Finished videos and subtitle files, plus job status, logs and output filenames. Keep matching stems together. |
+
+File selectors scan only the top level of their media directories. They ignore hidden files, symbolic links and unsupported extensions. Use **Refresh files** after copying assets. A recognized extension alone does not guarantee that the installed decoder can read the file.
+
+### Ads and the Swipe File
+
+Use public library material for reference. Only edit, reuse or publish media, voices and likenesses you have permission to use. The capture result provides no evidence of usage rights.
+
+- **Meta** accepts a brand search or an HTTPS Facebook Ad Library URL. Connect the Mac to Proton VPN and confirm it in the sidebar. Capture uses Playwright Chromium with a Chrome fallback. Check **Settings → Playwright** if the browser cannot launch.
+- **TikTok** accepts a brand or an HTTPS TikTok Creative Center link. Select an authorized, unlocked physical USB Android phone with Chrome in front, cellular data on, Wi-Fi and VPN off. **Rescan** refreshes the device list. This capture path rejects Simulator and emulator devices. Chrome loads the pages and media on the phone. Saved assets return to the Mac. Keep the device free until the job finishes.
+- In **Ads**, enter a library link or brand, choose a library, set an optional board and comma-separated tags, then select **Save & transcribe**. The quick action requests one result for a library URL or three for a brand. It opens a captured video for transcription when possible. Still captures stay in the library. An ordinary public video URL goes through Video import instead.
+- For capture without transcription, use **Capture options → Save ads**. Set **Limit** from 1 to 12. The server allows up to ten minutes per capture. It searches rendered cards for public images or videos, copy, calls to action, source, advertiser and status. Status may be unknown. Check the source manually before relying on extracted text or labels.
+- The capture reader accepts MP4, WebM, JPEG, PNG and WebP up to 100 MiB per media asset. If the original is unavailable it attempts a PNG of the creative. A still cannot be transcribed. The optional landing-page screenshot is a separate file. Failures can leave partial results, so check the vault and capture warnings before retrying.
+- **Saved ads** displays 12 cards at a time. Preview a thumbnail, search brand, copy, CTA or tags, combine board, tag and library filters, then use **Show more** or **Clear filters**. **Open Swipe File** adds the Active, Inactive or Unknown status filter and last-seen dates. Use **Organize** or **Board and tags** to update labels. Boards default to Inbox and accept 80 characters. Tags accept 300 characters total and are trimmed, lowercased and deduplicated.
+- The creative drawer links to the media file, source ad and landing screenshot when available. The preview’s **Landing page** shows the saved screenshot. A source link opens the external site. Captures with identical media bytes, platform, copy and CTA reuse a SHA-256 ID. A repeat updates status and last seen, retains saved labels and brief, and refreshes available landing information. Different copy can create another card for the same video.
+- **Creative brief** opens saved notes. On a card with no brief, the Studio drawer immediately requests a new one. **Regenerate** and the detailed Swipe File’s **Creative brief** action generate and save a replacement. Copy important edits first. The generator sends brand, platform, ad copy, CTA and tags to the configured Ollama service and requests an audience, angle, three hooks, shots, supporting evidence and CTA. It uses `OLLAMA_MODEL` or the first installed model. If generation fails, the Studio drawer can show a starter outline. Edit and explicitly **Save edits** to keep it. Manual briefs accept up to 24,000 characters. **Copy** uses the clipboard.
+- **Spyder** saves a watch per library and brand, ignoring case. Enter a brand of up to 120 characters without a URL, slash or colon. Use **Watch brand**, **Check** or **Check now**, and **Remove** or **Unwatch**. Removing a watch leaves captured ads intact. The watch shows last check in UTC and results found. The capture message counts new creatives separately. Hourly checks are optional, Meta-only browser timers. Keep one enabled Studio or Swipe File view open with VPN confirmed. Closing or reloading that view stops its timer until re-enabled. TikTok checks require a selected phone.
+
+### Import, edit and sequence
+
+**Video** accepts one local video, saved video ad or authorized public URL per import. For a public URL, confirm Proton VPN. The downloader requests a single item through yt-dlp and stores the source in `data/raw_videos/`. Use public URLs without credentials. The main ingest route excludes Instagram and TikTok desktop imports. For a failed download, check access and format or supply a permitted local file.
+
+A direct import normally starts with one full-length body clip. **Use video**, **Remix** or **Transcribe ad** copies a saved video into the raw folder. With enough speech, the ad parser estimates an opening hook, body and final call to action (CTA) using pauses and punctuation. Otherwise it returns a body alone. If speech recognition fails, the main import can keep the video and offer the saved copy or an empty script with a warning. Review or replace that text and select the intended voice. The detailed Swipe File’s **Transcribe & remix** calls the stricter transcription route and can stop with an error.
+
+In the quick editor, choose an optional hook, one body and an optional CTA. Pick original sound, a recording, Mac voice or an authorized Qwen3-TTS voice. Add music, choose word highlighting, then render. A new source selection for a role uses the full clip. **Trim & sequence** passes the selected cuts and body script into the timeline. Recheck narration, music, consent and variant settings there. The transfer uses a one-use `sessionStorage` entry named `pure.remix`. Timeline edits do not round-trip to the quick form. Render in the editor where you made the changes.
+
+| Video Factory control | Behavior |
+| --- | --- |
+| **Timeline → Alternative hook** | Up to 24 opening choices. Each output uses at most one hook. |
+| **Body clip**, **Final clip** | Sequence 1–30 body clips and up to one CTA. Use the arrows to reorder within a lane. Remove unwanted rows. |
+| **In**, **Out** | Enter seconds. Start at zero or later. Leave Out empty for the end. Out must exceed In. The renderer caps Out at source duration and needs at least one 30 fps frame per cut. Preview each cut with its muted player. The strip estimates the first variant before speed changes. |
+| **Hook script**, **Body script**, **CTA script** | Nonempty entries join into one script used across the whole batch. Enter at most 8,000 characters total including joining spaces. Split batches if openings require different words. |
+| **Narration**, **Background music**, **Lip sync** | Select original audio, up to 24 alternative recordings, or one generated narration. A successful generated track is reused within the batch. Choose one optional music bed and processor. |
+| **Variants**, **Render timeline** | Empty uses the full hook × recording matrix, counting an omitted dimension as one. Two hooks and three recordings yield six jobs. A smaller count takes the first combinations, varying recording first. A larger one cycles through them with fresh adjustments. Limit each batch to 100 outputs, including the default matrix. |
+
+Timeline renders scale and crop to 1080 × 1920 at 30 fps, join the cuts, supply silence where individual clips lack audio and adjust all scenes to fit replacement speech. Music loops and drops under speech. Speed, crop and color vary slightly between renders. Check any text near the edges. Output uses H.264 video, AAC audio and burned-in captions. Each timeline render saves an SRT sidecar and, with karaoke enabled, an ASS file with word highlighting. A sidecar edit leaves the MP4 unchanged.
+
+### Other rendering modes
+
+- **Voice clone & lip sync → Vertical video** exposes the single-source composer. Select a video or still, optional soundtrack, music and transcript. A still requires a recording or generated narration. A nonempty voiceover script overrides the soundtrack. Review the narration mode first because this composer defaults to Edge TTS. A separate transcript takes priority for captions. Press **Compose and caption** for MP4 and SRT.
+- **Batch all videos** processes every eligible raw video using its own sound, video adjustments, Whisper and the chosen background music. It skips still images and ignores per-item script, replacement soundtrack, transcript and avatar choices. Inspect the raw folder before starting a large batch.
+- **URL variants → Process video** downloads once and creates 1–5 vertical versions with selectable speed, pitch, brightness/color and grain. For multiple outputs, enable speed, color or grain. These renders omit captions. Use the downloaded raw source in a captioning workflow if needed. Autopilot’s **Link → 5 Videos** uses this same queue.
+
+### Speech and processing boundaries
+
+| Option | Input, destination and failure behavior |
+| --- | --- |
+| Whisper | With blank caption text and no narration script, the worker transcribes local audio for word timing. Supplied text is spread across the audio duration. Set `WHISPER_MODEL` (default `base`) or `WHISPER_ENGINE` (default `openai-whisper`) in local configuration. Optional `faster-whisper` tries a cached CPU model and falls back to OpenAI Whisper running locally. |
+| Mac voice | Uses `/usr/bin/say` on macOS, saving an AIFF file. A useful fallback when the source has no speech. |
+| Qwen3-TTS | Requires explicit permission, a WAV or MP3 reference and narration. Optional sample transcript limit is 1,500 characters. Install `mlx-audio` on supported hardware. The first run may download weights. Override `QWEN_TTS_MODEL` in local configuration. If the MLX worker fails or times out, check the log for a switch to the Mac voice. |
+| Edge TTS | Sends the script to Microsoft and saves an MP3. Default voice is `en-US-AriaNeural`. A missing module triggers the Mac fallback. A service error can fail the job. |
+| Local avatar | Requires consent. Configure a trusted `LIPSYNC_COMMAND` wrapper with `{video}`, `{audio}` and `{output}` placeholders. It must write a nonempty MP4 within one hour. |
+| Remote avatar | Requires consent. **Settings → Lip sync** supplies HTTPS `LIPSYNC_ENDPOINT` and optional bearer `LIPSYNC_API_KEY`. Uploads video and audio as multipart fields `video` and `audio`. Expect HTTP 200 with MP4 or binary stream, at most 1,000,000,000 bytes. Check provider costs and data handling before enabling it. |
+
+### Job recovery and implementation
+
+**Render history** shows status, last update, preview or log, and available downloads. Filter by job, file or status. Use **Refresh** or **All jobs** to inspect logs after leaving the editor. Video polls active jobs about every three seconds. Video Factory refreshes **Recent jobs** every two seconds. Both read the newest 500 jobs.
+
+The dashboard serializes these render batches with one process lock. A job goes from `Queued` through optional `Downloading` and `Processing` to `Ready` or `Failed`. A failed variant can leave others ready. A failed shared URL download fails its whole batch. Restarting the server marks unfinished jobs failed with `Server restarted`. Check existing files and requeue only missing work. A ready job with a missing file returns 404. Restore the original matching file or render again. No saved timeline project is reconstructed from the job log.
+
+For changes, start with `dashboard/studio.html` for the workbench, `dashboard/ads.html` for the library, `dashboard/video.html` for the timeline and `dashboard/studio.js` for the single composer. Update `ad_swipe/extract.js` when card markup changes and `ad_swipe/capture.py` for media retrieval. Persistence and cut estimation live in `ad_swipe/api.py`. Inspect `dashboard/app.py` for shared jobs and single composition, `video_factory/api.py` for ingest and matrix planning, `timeline.py` for assembly, `caption_and_compose.py` for mixing and subtitles, and `whisper_worker.py` and `tts_captions.py` for isolated speech processing.
+
+Run the focused checks from the repository root. The timeline test renders tiny synthetic clips with FFmpeg. External services are simulated.
+
+```bash
+./venv/bin/python -m pytest -q test_ads.py test_ingest.py test_studio_visuals.py test_timeline.py
+```
+
+## Fleet
+
+[Fleet](http://127.0.0.1:8000/fleet) manages two different kinds of state. A **browser profile** is a persistent directory on the Mac. An **Android profile** is an operating system user on one device. Selecting either says nothing about which person is signed in to a website or app. Always inspect the account before any external action.
+
+| View | Main controls | Where to look for results |
+| --- | --- | --- |
+| [Browsers](http://127.0.0.1:8000/fleet#browsers) | Refresh, New profile, Custom setup, connection, Check IP, Launch or Close, Session settings | Roster, connection badges, last three sessions, Full log |
+| [Browser Profiles](http://127.0.0.1:8000/antidetect) | Detailed setup, connection, launch options, deletion, storefront preferences, image reader, workflow builder, CSV and batch runs | UTC session log, screenshot buttons, image readings, per-profile batch results |
+| [Devices](http://127.0.0.1:8000/fleet#devices) | Refresh, device and user selection, network status, app installation, simulation, video preview, supported posting controls | Queue cards, 14-day progress, Main handoff status |
+| [Mobile Bot](http://127.0.0.1:8000/mobile) | Device diagnostics, feed and interaction controls, scheduled posts, multi-profile tasks, queue management | Scheduled profile queue and UTC activity log |
+
+The detailed tools open inside Fleet. Check the selected profile and device again when entering a tool, especially after reconnecting hardware. Fleet refreshes activity roughly every five seconds while visible and idle. Use **Refresh** for new devices and finished clips.
+
+### Browser profiles and session data
+
+1. In **Browsers → New profile**, give the session a unique name of 1–80 characters. Names compare case-insensitively. Choose Camoufox (default) or Chromium. Quick creation uses a 1280 × 800 viewport, `America/Toronto` and `en-CA`.
+2. **Custom setup** adds viewport presets or a custom size, time zone, locale, optional connection settings, sticky-session preference, Chromium user agent and notes. The server validates the time zone with `ZoneInfo`. A sticky badge records the preference only. The provider determines address assignment.
+3. Select the profile and check its route while closed. **Apply** saves the change. **Profile default** uses the profile's own configuration. **Saved proxy** reads `PROXY_URL` from Settings. **USB phone** is for manual website checks on macOS. The local bridge needs a recognized physical tether, uses loopback port 8888 and stops on loss of the interface. Reconnect after restart. Workflows and Medium publishing reject a phone route.
+4. **Check IP** makes an external HTTP request to `ipapi.co` using the selected configuration. IP, city, country, latency and proxy status are shown for the current page session. This measures the check request. It cannot verify the browser's VPN. Confirm the actual desktop VPN before entering a start URL, enabling Camoufox's external location lookup or running workflows.
+5. **Launch browser** opens a persistent window. An empty URL permits a blank start. URLs must use HTTP(S) without embedded credentials. Sign in manually inside that window. **Close browser** releases the running context and leaves the profile available. A failed navigation can leave a running window, so check the roster before relaunching.
+
+**Delete profile** in Session settings permanently removes the closed profile's local directory, including sign-ins and screenshots, and deletes its database row. Session logs and named workflow definitions live separately. Profiles use `data/browser/profiles.sqlite` and `data/browser/<profile-id>/`. The database records the storage path. Moving the checkout or substituting a symlink can trigger **Unexpected storage path**. Restore a matching backup before attempting maintenance. Protect this entire directory. The profile API hides proxy credentials, which can still exist in the local database.
+
+**Site preferences** transfers only `theme`, `locale`, `currency` and `language` for `https://getpurelabs.com`. Use a running profile. JSON includes eligible cookies and, with a storefront tab open, local storage. Netscape text carries eligible cookies only. Sign-in cookies and HTTP-only values are excluded. The import picker limits files to 4,096 bytes. Local storage import requires an open storefront tab. Use the refresh or reload control on the storefront to observe changes.
+
+### Browser workflow builder
+
+For a first check, use a separate QA profile and inspect **Website review**. It opens the storefront, waits, scrolls and takes a screenshot. **Medium article draft** can change an online draft in a signed-in account. Neither starter is an isolated simulation. Review every destination and selector before running saved steps.
+
+- **Edit** a saved sequence or select a starter. Add, remove, drag or move steps with the arrows. Select a graph node to jump to its fields. Recheck numbered branches after moving steps. A workflow has a name up to 80 characters and 1–80 steps.
+- **Save workflow** replaces the definition with the same name. **Export JSON** downloads the current form as `workflow.json`. Workflow text is stored in plain text. Keep credentials, verification codes and private data out of steps, screenshots and CSV input.
+- **Save and run** requires a selected desktop profile, reviewed steps and VPN confirmation. The runner opens a new tab in the profile, launching the browser if needed. One workflow can run per profile at a time. The default action timeout is 12 seconds and navigation allows 30 seconds. Review HTTP status in the log because a completed navigation can still load an error page.
+- **CSV & batch runs** substitutes `{{column_name}}` in selectors and values. Use distinct nonempty headers, 1–100 complete rows and at most 500,000 characters. The server validates substitutions before execution. The CSV belongs to this run. Each selected profile processes **every** row in sequence in the same tab. Up to 20 distinct profiles can participate, with 1–6 concurrent workers, default 3. Review per-profile failures individually before considering a retry.
+
+| Step type | Behavior and limits |
+| --- | --- |
+| Open URL, wait, scroll | HTTP(S) navigation, seconds or an ordered range within 0–300, and signed scroll distance up to 50,000 pixels |
+| Click selector, type text | Clicks a located element or fills a field. A brace group such as `{Blue\|Green}` selects one alternative. These actions can change a live site. |
+| If selector exists | Tests for a matching element. Absence jumps forward to a numbered step. The last step plus one exits the row. |
+| Retry next step | 1–5 retries and 0–60 seconds of backoff. A following action is required. Avoid retries for submissions and other actions that could run twice. |
+| Save screenshot, read test image | PNGs stay in the profile directory. In-page OCR is limited to local or Pure Labs test pages and returns a reading for review. |
+| Manual challenge or SMS | Waits for a visible control for up to 15 seconds, then up to three minutes for the operator to complete verification and close it. |
+
+The separate **Image reader** uses Pillow and local `ddddocr` for PNG, JPEG or WebP files up to 4 MiB and four million pixels. `antidetect/captcha_adapter.py` and `mobile_bot/sms_otp_adapter.py` contain separate provider integrations with possible charges. The Fleet workflow runner uses manual verification and local image tests. Saving a provider key does not connect those adapters to the runner.
+
+### Android devices and actions
+
+| Mode | Supported scope |
+| --- | --- |
+| Simulator (`SIM`) | Accelerated local previews with synthetic users Main 0, Shelter 10 and Island 12. Queue and log entries persist locally. |
+| Physical USB phone | Authorized, unlocked Android device with the installed app and selected profile. Live social sessions check for cellular service, Wi-Fi disabled and no phone VPN. |
+| Android emulator | Connection and profile checks, installation of an existing app in a work profile and the dedicated TikTok Main panel below. The standard live social sequence rejects emulators. |
+
+**Refresh devices** reads ADB status. Real profile IDs come from the device. The work-profile badges show which managed users are running. **Clone app** enables an already installed Instagram or TikTok package for the selected work profile. This changes the device and does not transfer sign-ins. **Cycle Airplane Mode** interrupts phone connectivity for five seconds. If cleanup reports an error, check the phone immediately. No change in public IP is guaranteed.
+
+**Practice safely.** Select Simulator, Main and the intended app. Use the ten-second watch-only test. Inspect the simulation log and queue state. The detailed Mobile Bot form also has a separate immediate test. The detailed form defaults to populated niche keywords, so review every field when switching modes.
+
+| Control | Actual effects |
+| --- | --- |
+| Warm-up | Feed viewing for 10 seconds to 60 minutes. Keywords can enable real likes. The short probe clears keywords. |
+| 14-day plan | A single-profile recurring task. Later sessions can like content, follow and message listed accounts. Up to 28 distinct opted-in handles. Empty live contacts skip follows and messages. Progress counts finished days. |
+| Outreach | Can view stories and send direct messages to accounts from a visible followers or commenters list. The recipient limit is 1–20. The template expander appends the storefront URL when absent. The software cannot establish recipient consent. Keep unsolicited activity off. |
+| Multi-profile tasks | Schedules warm-up, outreach or a latest-unpinned-post action, which can like and optionally comment. The optional network cycle can interrupt service between profiles. |
+| Publish | Queues one finished Studio MP4 for one profile. The detailed form adds hashtags and local scheduling. The live path can tap **Share** or **Post** using the current native account. Verify the account, audience and required disclosures on the phone before queueing. |
+
+The video picker lists Ready MP4 jobs. The backend rejects missing files, symlinks and paths outside the expected filename format. Captions allow 1,800 characters and the separate hashtags field allows 300. The USB path stages a file under `DCIM/PureStudio`, waits for its media entry and checks entered caption text. **Publish tapped** records a device action. Confirm the upload and public URL separately before recording success.
+
+### TikTok on Main
+
+This is a single-use, account-specific path. The panel appears with one connected Android emulator, **Main** (user 0) and **TikTok** selected. It requires one supported enabled TikTok package, an unambiguous foreground window, the exact `@getpurelabs` profile and **Edit profile**. The verified process must remain stable within a three-minute session.
+
+The picker checks four educational renders against `data/processed_videos/.renders.json`. The fifth item checks the exact size and digest of `~/Downloads/PURE-Record-ID.mp4` and has no dashboard preview. The selected clip determines the caption. Check native posts and drafts first.
+
+- **Open for review** hands off the video and stops before submission. **Post to @getpurelabs** is a separate choice that can submit once after checking the caption, public visibility and own-brand disclosure. Either choice consumes the handoff when dispatched. Review cannot be followed by a second automated handoff.
+- The server locks distribution, checks the selected emulator, verifies the staged file in `DCIM/PureLabsResearch` and records the clip slug before dispatch. Re-rendering or reconnecting does not reset this record.
+- **The active Android window is unclear** means the reader could not identify one current focus entry. Check Main, foreground app, dialogs and the native screen. A different Android build or UI language can prevent recognition. Treat an ambiguous result as potentially submitted. Never clear receipts to force another attempt.
+- Running `./venv/bin/python -m autopilot.tiktok` without action flags lists local handoff states. **Opened on Main** records handoff. **Published** means TikTok showed a recognized success message. **Unconfirmed** requires native inspection. None supplies a verified public URL.
+
+### Queue, recovery and maintenance
+
+**Manage queue** shows the latest 100 entries by scheduled time. Blank time means now. Local date/time input becomes a Unix timestamp. UTC activity logs retain a separate event history. The worker polls about every two seconds and claims one due task per device. Different devices can run in parallel. A per-serial lock is shared with immediate actions and USB creative capture.
+
+- **Queued → Running → Completed** is the ordinary path. A progressive plan requeues the next day through day 14 and skips catch-up bursts. Immediate Mobile Bot actions run as background tasks outside this durable queue.
+- **Cancel** marks work cancelled. The current operation can finish before the next cancellation check. **Failed** and **Interrupted** need manual review. Startup marks leftover running queue entries interrupted. Check the app before rescheduling. The legacy **Awaiting VPN** state has a resume control but does not enable general emulator automation.
+- If ADB is missing, check USB authorization and the project environment. `mobile_bot/setup_adb.py` provisions the bundled executable during installation. For a launch failure, inspect the UTC session log and check the engine installation. Chromium can use installed Chrome if the Playwright binary is missing. Camoufox attempts the `camoucat` import first.
+- Maintain the views in `dashboard/fleet.html`, `dashboard/antidetect.html`, `dashboard/mobile.html` and `dashboard/studio.js`. Browser persistence and execution live in `antidetect/profile_manager.py`, `session_helpers.py` and `workflow_builder.py`. Device discovery, routes and execution live in `mobile_bot/device_manager.py`, `api.py`, `scheduler.py` and `social_actions.py`. Keep `autopilot/tiktok.py`, `mobile_bot/brand_share.py` and `mobile_bot/main_controls.py` in sync when changing the fixed catalog or screen checks.
+- Regression coverage includes `test_antidetect.py`, `test_private_qa.py`, `test_mobile.py`, `test_turnkey.py`, `test_hardening.py`, `test_brand_share.py`, `test_main_controls.py` and `test_tiktok.py`. Browser-isolation tests need the browser engine. The real OCR fixture uses a macOS font. Keep posting and messaging tests on simulated screens and mocked transports.
+
+## Settings and integrations
+
+Open **Settings** at [127.0.0.1:8000/settings](http://127.0.0.1:8000/settings). Select a service in the left column or use the **Service** menu on a narrow screen. A deep link such as `/settings#key-SITE_HOST` opens the relevant panel. There are **15 panels, 38 editable fields and 13 connection checks**. Most workflows need only a subset. Leave unused integrations blank.
+
+### Save, test and interpret a result
+
+1. Enter the destination and its credentials together. **Show** reveals only the text currently being typed. Saved secrets appear as empty fields with a placeholder. Leave them untouched to keep them. Use **Clear**, then save, to remove a secret. **Undo** cancels a pending clear.
+2. **Save all keys** writes all changed panels together. **Save & test** in a panel writes that panel's pending fields before probing its service. A failed probe leaves those changes saved. **Saved locally** confirms a file write.
+3. **Connection checks** takes you to setup if required fields are missing or flagged as edited. With saved fields, select an individual test or **Test All**. The latter requires a clean form, skips unconfigured accounts and runs up to two probes at once. It includes local tools. Save first, especially after changing the Ollama address. The individual connection list can still check the previously saved Ollama address.
+4. Read the detail and latency for each result. Blue indicates configuration or readiness to test, green a successful probe, red a problem, orange unsaved changes and gray optional setup. Read individual results for groups such as Verification. Probes live in the open page's memory. Saving or reloading clears prior results.
+
+The sidebar's **System health → Check** runs only Ollama, ADB, Playwright and Camoufox. Its background monitor separately uses the simulated and real device-list endpoints about every 15 seconds to show server and Android availability. A responsive dashboard alone says nothing about mail, indexing or publication.
+
+### What the files control
+
+`dashboard/settings.py::bootstrap` runs at server startup and before saving. It creates the repo-root `.env` with empty field names and `seo_engine/config.json` with the defaults from [config.example.json](seo_engine/config.example.json) plus empty UI fields. It leaves existing file contents intact, rejects symlinks at these two paths and sets their mode to `0600`. A changed example file does not migrate existing settings.
+
+[seo_engine/store.py](seo_engine/store.py) resolves settings afresh on each call. Later **nonempty** values win in this order.
+
+1. `seo_engine/config.json` — local base values and typed defaults.
+2. `data/seo-config.json` — optional local JSON overrides, useful for arrays.
+3. `.env` — values saved through Settings, read with dotenv interpolation off.
+4. The dashboard process environment — highest priority. A LaunchAgent may have different environment variables from an interactive shell. A running process needs a restart to inherit a changed launch environment.
+
+JSON keys and environment names are normalized to uppercase. Legacy aliases map `WP_SITE` → `WP_URL`, `TARGET_DOMAIN` → `IMAP_TARGET_DOMAIN`, and `GOOGLE_SERVICE_ACCOUNT_JSON` → `GOOGLE_INDEXING_JSON_PATH`. Avoid setting both spellings. Empty strings, empty lists, zero and false JSON values do not mask a lower layer. Keep lists as JSON arrays. Environment strings are not parsed into lists.
+
+**Credential handling.** The files contain plaintext. Keep them, service account files, local browser profiles, databases and backups private. Use the same owner-only permissions for manually supplied files. Avoid printing `store.settings()` because it merges the entire nonempty process environment. The dashboard returns only the allowlisted fields. It blanks values ending in `_KEY`, `_PASSWORD`, `_TOKEN`, `_ENDPOINT` or `_PROXY`, plus `WEBHOOK_URL`, `GOOGLE_INDEXING_JSON_PATH`, `PROXY_URL`, `WP_COM_CLIENT_ID` and `WP_COM_CLIENT_SECRET`. Other fields, including mailbox names and ordinary site URLs, are visible. Never put credentials in those fields.
+
+**Save contract.** `GET /api/settings` returns `groups` and `fields`. Each field carries `secret`, `configured` and `value`. `POST /api/settings` accepts a partial JSON object of string values. Use canonical names, single lines and at most 4,096 characters per value. The server strips surrounding whitespace on ordinary fields and the CapSolver key. Other secret whitespace is preserved or rejected by field validation. Writes use a process lock, temporary file, round-trip comparison, precedence checks and atomic replacement. Invalid input rejects the patch as a unit.
+
+- **Overridden** means a higher-priority setting, alias or fallback would defeat the proposed value or secret removal. Resolve the duplicate at its source. Clearing an ordinary field can expose a lower-priority value.
+- **Re-enter the credential** protects changes of WordPress site, IMAP or SMTP host and SMS provider when a saved credential could otherwise be reused. Clear the old credential first or replace it alongside the destination. Check Ghost, webhook and media endpoints manually before reusing credentials or uploading media.
+- A saved setting can affect the next queued job. Inspect active schedules and pending work before changing a production destination. Removing a local token does not revoke it at the provider.
+
+### Service directory
+
+| Panel and fields | Purpose and operating limits |
+| --- | --- |
+| Open PageRank · `OPEN_PAGERANK_API_KEY` | Use the raw key. The account test reads usage and validates quota counts. An exhausted quota can return a failed check even after successful authentication. Live authority lookups consume domain quota. An address error refers to the registered public IPv4, which can change with the VPN. A domain missing from the provider's data has no verified score. |
+| Local AI · `OLLAMA_URL`, `OLLAMA_MODEL` | Defaults to `http://localhost:11434`. The form allows loopback HTTP or HTTPS. The client normalizes a trailing `/api`. The test reads `/api/tags` and can succeed with zero models. Check the installed model name and try a private draft before relying on generation. Autopilot private drafts require plain HTTP loopback at the standard API path and an eligible installed completion model. |
+| Inbox · `IMAP_HOST`, `IMAP_USER`, `IMAP_PASSWORD`, `IMAP_TARGET_DOMAIN` | The test signs in with TLS on 993 and selects INBOX read-only. Confirmation workflows separately require an allowed exact domain. They inspect up to the newest 30 qualifying unread messages under 1,000,000 bytes using BODY.PEEK. Following a confirmation link can affect the remote account. |
+| Mail delivery · `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Enter a bare authorized sender address. Port 465 uses implicit TLS. Other ports use STARTTLS, normally 587. The test authenticates only. Actual delivery occurs through `outreach_crm/mailer.py`. Check sender authorization separately. For Gmail, the dashboard suggests `imap.gmail.com`, `smtp.gmail.com` and an app password. |
+| Indexing · `SITE_HOST`, `INDEXNOW_KEY`, `GOOGLE_INDEXING_JSON_PATH` | The host must match the public site. Use a bare DNS name, as for the mail hosts and confirmation domain. The IndexNow key takes 8–128 ASCII letters, numbers or hyphens. Serve just the key at `https://<host>/<key>.txt`. The check requires public DNS, HTTPS 200 without redirects, at most 512 bytes and exact content apart from trailing line breaks. It submits no URLs. |
+| DataForSEO · `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | The Settings test queries account data. Live paid searches, keyword metrics and backlink reports can consume credit, sometimes through multiple calls. Leave these fields blank for a free-only installation. |
+| 5sim · `SMS_API_PROVIDER`, `SMS_API_KEY` | Optional account profile check. Accepts `5sim` or `fivesim`, defaulting to `5sim`. Checks account identity and a finite balance. No number ordered. |
+| Browser proxy · `PROXY_URL`, `HARVEST_PROXY` | Separate settings for profiles that select the saved network and for the research option. The form requires an explicit port and an HTTP, HTTPS or SOCKS5 URL. Other clients may ignore proxy settings. VPN confirmation is separate. |
+| WordPress · `WP_URL`, `WP_COM_CLIENT_ID`, `WP_COM_CLIENT_SECRET`, `WP_COM_TOKEN`, `WP_USER`, `WP_APP_PASSWORD` | The HTTPS site address selects the connection method below. The probe checks identity and publishing capability without creating a post. |
+| Ghost · `GHOST_URL`, `GHOST_ADMIN_KEY` | Admin API site base and a key with an identifier followed by a colon and 64 hexadecimal characters. The publisher creates a short-lived signed token and requests published status. |
+| Telegraph · `TELEGRAPH_TOKEN` | A publish action converts the draft to supported Telegraph nodes and requests a new page. |
+| Blogger · `BLOGGER_ID`, `BLOGGER_TOKEN` | Blog ID and bearer token used for a Blogger v3 post with `isDraft=false`. |
+| Webhook · `WEBHOOK_URL`, `WEBHOOK_TOKEN` | HTTPS receiver. Sends `title`, `html`, `markdown` and `status` set to `published`. The bearer token is optional at runtime even if the panel indicator expects both fields. The receiver must return JSON containing `url` or `link`. |
+| Lip sync · `LIPSYNC_ENDPOINT`, `LIPSYNC_API_KEY` | Only remote processing uploads both video and audio to this HTTPS service. The bearer token is optional. Check privacy and charges first. The response must be an MP4, subject to a 1,000,000,000-byte cap. |
+| Verification · `CAPSOLVER_API_KEY`, `2CAPTCHA_API_KEY` | Optional balance checks only. No challenge submitted. A zero balance can still authenticate. A denied key or HTTP 401 alone cannot establish the balance. Masked CapSolver strings are rejected. |
+
+Google indexing is independent of the IndexNow probe. Supply a local path to a private service account file for `google-auth[requests]`. The backend also understands a JSON object or JSON string. It validates the account type and Google token endpoint before requesting indexing authorization. A configured path alone establishes neither file validity nor site permission. Medium uses an authorized desktop browser profile. Ghost, Blogger, Telegraph, Medium, webhook, Google indexing, proxies and the GPU endpoint have no dedicated Settings probe.
+
+### WordPress connection and recovery
+
+1. Enter the final HTTPS site base in **WordPress**. Omit admin and REST paths, query parameters and fragments. A blog hostname ending in `.wordpress.com` selects hosted mode. A custom domain selects the self-hosted connection path in this implementation.
+2. For hosted mode, use the site's root URL. In your [WordPress.com application](https://developer.wordpress.com/apps/), register the exact redirect shown by Settings. It is either `http://localhost:8000/api/settings/wordpress/callback` or `http://127.0.0.1:8000/api/settings/wordpress/callback`. Keep the same origin and browser throughout. Enter the numeric client ID and secret. Save edits in other panels first, then choose **Connect WordPress.com** and verify the intended site. An existing site token with `sites posts` access can instead be saved without a Bearer prefix.
+3. For self-hosted REST, enter the username and a dedicated application password. The test reads `/wp-json/wp/v2/users/me` at the configured base. The separate XML-RPC publisher uses username and application password credentials. The REST probe cannot verify XML-RPC.
+4. Run **Test WordPress**. Both modes require an authenticated positive ID and `publish_posts`. Check redirects, site identity, role and token if this fails. Check public visibility and subscriber delivery settings separately before publishing.
+
+Hosted OAuth uses `seo_engine/wp_oauth.py`. The start request requires the local matching Origin and explicit confirmation. The callback checks a single-use state, HttpOnly session cookie, origin, unchanged site and credential settings, token type, blog identity, returned scope when supplied and publishing permission. Up to 32 pending attempts are held in memory for ten minutes each. Restarting the process, changing origins or letting the session expire requires a fresh connection. The callback strips its query from access logging, clears the cookie and returns to Settings. A successful connection saves the token locally and triggers the capability check.
+
+### Additional configuration and maintenance
+
+These nine keys appear in the example JSON outside the Settings editor.
+
+| Keys | Expected configuration |
+| --- | --- |
+| `RSS_FEED`, `RSS_HUBS`, `RSS_HUB`, `XMLRPC_ENDPOINTS` | Same-site HTTPS feed and lists of 1–10 HTTPS notification endpoints. RSS uses the single hub fallback when its list is empty. XML-RPC update pings are separate from publishing posts. |
+| `CHECK_PROXIES` | JSON list of 1–10 HTTP or HTTPS proxy addresses for the optional first-URL connectivity comparison. |
+| `WHISPER_ENGINE`, `WHISPER_MODEL` | Defaults are `openai-whisper` and `base`. The optional `faster-whisper` path first looks for cached weights, then falls back to Whisper. |
+| `QWEN_TTS_MODEL` | Model identifier for optional local MLX speech generation. Refer to the example file for the default. |
+| `LIPSYNC_COMMAND` | Trusted local executable and arguments with `{video}`, `{audio}` and `{output}` placeholders. CLI mode launches this process with a one-hour timeout. |
+
+The separate SMS and verification adapter modules read process variables directly. The legacy adapter spelling `TWOCAPTCHA_API_KEY` differs from the Settings field `2CAPTCHA_API_KEY`. A successful dashboard probe does not establish that an adapter has configuration or is connected to a workflow. Runtime markers `PURESTUDIO_EXECUTABLE`, `PURESTUDIO_LAUNCH_AGENT` and `ADBUTILS_ADB_PATH` belong to the viewer, supervisor and device manager respectively.
+
+**Adding a service.** Update `GROUPS`, secret classification, validation and credential-destination checks in [dashboard/settings.py](dashboard/settings.py). Add matching labels, panel grouping, prerequisites and test controls in [dashboard/settings.html](dashboard/settings.html). Update defaults and the consuming module. For a probe, implement a read-only branch in `probe()` with redacted errors. `POST /api/settings/test/{service}` returns `ok`, `detail` and `latency_ms` with a 35-second outer timeout. Check `ok` even on HTTP 200. Exercise failures with mocked providers. The focused tests are `test_settings_checks.py`, `test_opr_account.py`, `test_opr_route.py`, `test_wordpress.py`, `test_wp_oauth.py` and `test_publish_indexing.py`.
+
+## Architecture
+
+The browser sends same-origin requests to Uvicorn on `127.0.0.1:8000`. [dashboard/app.py](dashboard/app.py) registers FastAPI routes, owns the process lifecycle and handles the original video jobs. Each feature module owns its validation and storage. Most database helpers open a fresh SQLite connection, return dictionaries and commit on success. Background work runs inside this process. There is no separate broker, hosted scheduler or requirement for a Node server.
+
+```mermaid
+flowchart TD
+  UI["Browser or menu bar viewer"] --> API["FastAPI and request validation"]
+  API --> Reads["Immediate reads and actions"]
+  API --> Queues["SQLite plans, queues and claims"]
+  API --> Tasks["In-process render and device tasks"]
+  Queues --> Workers["Seven background workers"]
+  Reads --> Providers["Local tools, devices and external services"]
+  Tasks --> Providers
+  Workers --> Providers
+  Providers --> Evidence["Receipts, logs, reports and files"]
+  Evidence --> UI
+```
+
+| Layer | Source | What to change there |
+| --- | --- | --- |
+| Entry and supervision | [start.sh](start.sh), [restart_dashboard.command](restart_dashboard.command), [enable_autopilot.command](enable_autopilot.command), [menubar_app.py](menubar_app.py) | Startup, working directory, power assertion, health and lifecycle. |
+| UI shell | [shell.js](dashboard/shell.js), [style.css](dashboard/style.css) | Navigation, status, keyboard shortcut, request headers, panel selection and reusable controls. |
+| Main views | [autopilot](dashboard/autopilot.html), [growth](dashboard/growth.html), [studio](dashboard/studio.html), [fleet](dashboard/fleet.html), [settings](dashboard/settings.html) | HTML and inline JavaScript. Workspaces also compose detailed editors. |
+| Detailed editors | [seo](dashboard/seo.html), [audit](dashboard/audit.html), [outreach](dashboard/outreach.html), [ads](dashboard/ads.html), [video](dashboard/video.html), [mobile](dashboard/mobile.html), [antidetect](dashboard/antidetect.html), [studio.js](dashboard/studio.js) | Complete tool forms and shared behavior. Check script tags before assuming which file handles a button. |
+| Controllers | [dashboard](dashboard/), [autopilot](autopilot/), [seo_engine](seo_engine/), [site_auditor](site_auditor/), [outreach_crm](outreach_crm/), [ad_swipe](ad_swipe/), [video_factory](video_factory/), [mobile_bot](mobile_bot/), [antidetect](antidetect/) | Pydantic inputs, routes, adapters, local storage, locks and background workers. See the [function index](#function-index). |
+| QA | [verify_routes.py](verify_routes.py) and root `test_*.py` | Integration checks, generated fixtures, provider doubles and route coverage. [PURESTUDIO_AUDIT.md](PURESTUDIO_AUDIT.md) contains earlier observations. Its original route totals and general emulator note predate newer Fleet features. |
+
+### Browser and server boundaries
+
+- Use one Uvicorn worker. Before initializing services the lifespan holds a nonblocking exclusive `data/dashboard.lock` on the checkout. Startup calls `settings.bootstrap()` and `init_db()`. Shutdown signals workers, cancels the two Autopilot tasks, waits for the others and closes managed browser contexts. Simply importing the app can create directories and the profile database.
+- Trusted Host accepts `localhost` and `127.0.0.1`. For writes, an explicit mismatched browser `Origin` is rejected. A missing Origin can still pass the general middleware. WordPress Connect and the TikTok Main action enforce stronger checks. This is a single-user service with no general login barrier. Avoid public binds, tunnels and port forwarding. Anyone with local access could read data or trigger actions.
+- The shell adds `X-Proton-VPN-Active` to local `/api/` and `/jobs` requests. Check each handler's actual `vpn`, `confirm`, `dry`, `consent` and eligibility fields. The header alone cannot authorize a job. Scheduled workers run in the server even when the browser is closed.
+- Only the seven detailed tools with `?panel=1` allow same-origin frames. Other responses deny framing. HTML, CSS and JS use cache revalidation. Embedded tools inherit the parent fetch wrapper and VPN assertion. `shell.js` maps section names and anchors to visible form groups. Test an embedded panel and the full tool after changing a form ID.
+- HTML and JavaScript edits generally need a browser reload. Python, imported configuration and dependency changes can require a controlled restart. Refreshing a page may discard unsaved editor content. A browser timeout after a write is an unknown outcome until checked.
+
+### What runs in the background
+
+The intervals below are approximate waits **after** a worker iteration. Blocking work, retries, device locks, sleep and downtime affect actual start times. Daily limits, due dates and polling intervals are different controls.
+
+| Worker and idle wait | Trigger | How to pause or recover |
+| --- | --- | --- |
+| [engine.worker](autopilot/engine.py) · 2 s | Queued Autopilot runs or daily plan due. Uses an additional `autopilot.lock`. | Switch off 24/7 for future daily runs. Review interrupted jobs before repeating. |
+| [campaigns.worker](autopilot/campaigns.py) · 60 s | Eligible enabled placement plan and hourly clock. | Turn off backlink discovery or the daily plan. Inspect the last completed check and next due time. |
+| [intel.worker](seo_engine/intel.py) · 30 s | Active search trackers due for a UTC day. | Stop individual trackers. Previously pending checks become interrupted on restart. |
+| [drip_worker](seo_engine/tiered_campaign.py) · 15 s | Due publishing schedule. Can publish and request indexing. | Cancel the schedule in Growth. An interrupted Running row goes to Review. Check publisher dashboards before rescheduling. |
+| [index_worker](seo_engine/tiered_campaign.py) · 10 s | A due notification or eligible retry. | Cancel eligible items. Interrupted Sending rows fail for manual review. Check the provider and URL before retrying. |
+| [mailer.worker](outreach_crm/mailer.py) · 30 s | Due email sequences. Can send through SMTP. | Stop sequences and record suppressions in Outreach. Interrupted Sending rows go to Review. Check Sent before any decision. |
+| [scheduler.worker](mobile_bot/scheduler.py) · 2 s | Due Android tasks, grouped by device. | Cancel eligible tasks in Fleet. Running rows left behind become Interrupted. Inspect the actual app before another action. |
+
+Video background tasks, browser workflows, manual submissions and active crawls have their own lifecycles. A remote publication or sent message cannot be recalled by cancelling local work. A simulation writes local records. A connection check may contact a real provider. PureStudio's daily task, a browser-page timer and an external scheduling service have separate owners.
+
+## Files and browser state
+
+Paths are relative to the checkout unless otherwise stated. Use the same user and working directory for the shell, viewer and LaunchAgent.
+
+| Location | Contents and handling |
+| --- | --- |
+| `.env`, `seo_engine/config.json`, `data/seo-config.json` | Private settings layers. Only [the example](seo_engine/config.example.json) belongs in Git. Credentials and private key files referenced by path may also live outside the checkout. |
+| `data/*.sqlite`, `data/browser/profiles.sqlite` | Operational state. Keep databases, possible SQLite sidecar files and associated media together. |
+| `data/browser/<id>/` | Persistent browser state, logins and workflow screenshots. Treat this folder as confidential. |
+| `data/raw_videos/`, `data/audio/`, `data/processed_videos/`, `data/ad_vault/`, `data/research_shorts/` | Inputs, reference recordings, outputs, subtitles, creative assets, receipts and educational exports. A jobs row alone cannot recreate a missing video. |
+| `data/dashboard-server.log` | Local server and worker output under the Mac launcher. May include URLs, account context or failures. Sanitize before sharing. |
+| `data/dashboard.lock`, `data/autopilot.lock`, `data/distribution.lock` | Kernel-held advisory locks. A filename remaining after exit does not prove the lock is held. Never remove a live lock to get around a busy warning. |
+| `venv/`, `assets/`, `build/PureStudio.app/` | Interpreter and generated launcher assets. The bundle references this machine's paths. Rebuild after moving. Inspect `git status` before staging generated icons. |
+| Browser storage | `localStorage["purelabs.vpn"]` persists the desktop confirmation. `sessionStorage["pure.remix"]` transfers an edit to the timeline in the same tab and is consumed by the recipient. Other in-progress fields may exist only in page memory. |
+
+## SQLite schema
+
+The inventory below describes a **fresh schema after all features have initialized**. Eight databases contain 44 application tables and two explicit indexes, apart from SQLite's automatic uniqueness indexes. Many objects appear lazily on the first request, check or worker tick. A missing unused table can be normal. Production table creation is spread across modules. There is no single migration runner.
+
+```mermaid
+flowchart LR
+  Plan["plan + growth_options + placement_plan"] --> Runs["runs"]
+  Runs -->|audit_id| Audit["audits"]
+  Audit --> Pages["pages + links"]
+  Runs -->|videos| Jobs["jobs + files"]
+  Plan --> Clock["campaign_clock"]
+  Clock --> Evidence["earned_edges + link_visits"]
+  Prospects["prospects"] --> Checks["link_checks"]
+  Checks --> Evidence
+  Prospects --> Seq["sequences"]
+  Campaigns["campaigns"] --> Drips["drips"]
+  Campaigns --> Placements["placements"]
+  Placements --> Drafts["drafts"]
+  Drafts --> Publications["publications"]
+  Publications --> Index["indexing_queue"]
+```
+
+Arrows describe application relationships or data flow. The DDL declares no foreign keys. SQLite does not enforce cross-file relationships or cascade cleanup. Keep IDs stable during migrations. Some ID fields contain opaque text. Numeric `due` values, `runs.created` and `queue.scheduled` use Unix seconds. The calendar stores `wp_calendar.due` as ISO 8601 text. SQLite `CURRENT_TIMESTAMP` is UTC. Other text fields can be ISO timestamps, dates, or provider-specific values. Compare like units and time zones.
+
+### Schedule and run ledger
+
+**`data/autopilot.sqlite`** · 5 tables
+
+| Table | Purpose and relationships | Definition |
+| --- | --- | --- |
+| `campaign_clock` | Single hourly clock. Tracks deadlines, start, finish, last note and target rotation. | [autopilot/campaigns.py](autopilot/campaigns.py) |
+| `growth_options` | Per-site authority, private drafting and change notification switches for plan 1. | [autopilot/engine.py](autopilot/engine.py) |
+| `placement_plan` | Presence of the matching target opts the active plan into citation checks. | [autopilot/engine.py](autopilot/engine.py) |
+| `plan` | Single daily plan. Keywords are a JSON array. A disabled plan has no due time. | [autopilot/engine.py](autopilot/engine.py) |
+| `runs` | Run ID and state, ordered JSON keywords, optional source, messages containing text and href, audit reference and video results. | [autopilot/engine.py](autopilot/engine.py) |
+
+<details>
+<summary>Show exact columns, defaults, keys and indexes for autopilot.sqlite</summary>
+
+```sql
+CREATE TABLE campaign_clock (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  due INTEGER,
+  started INTEGER,
+  finished INTEGER,
+  note TEXT,
+  rotation INTEGER
+);
+
+CREATE TABLE growth_options (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  target TEXT NOT NULL,
+  authority INTEGER NOT NULL,
+  drafts INTEGER NOT NULL,
+  indexnow INTEGER NOT NULL
+);
+
+CREATE TABLE placement_plan (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  target TEXT NOT NULL
+);
+
+CREATE TABLE plan (
+  id INTEGER PRIMARY KEY,
+  target TEXT,
+  keywords TEXT,
+  enabled INTEGER,
+  due INTEGER
+);
+
+CREATE TABLE runs (
+  id INTEGER PRIMARY KEY,
+  kind TEXT,
+  target TEXT,
+  keywords TEXT,
+  url TEXT,
+  state TEXT DEFAULT 'Queued',
+  created INTEGER,
+  messages TEXT DEFAULT '[]',
+  audit_id INTEGER,
+  videos TEXT DEFAULT '[]'
+);
+
+```
+
+</details>
+
+### Research, content and provider delivery
+
+**`data/seo.sqlite`** · 18 tables
+
+| Table | Purpose and relationships | Definition |
+| --- | --- | --- |
+| `audit_notifications` | Latest recorded audit notification per public URL. See page_changes.py for deduplication. | [autopilot/page_changes.py](autopilot/page_changes.py) |
+| `authority_watch` | Authority outcome by domain and UTC day. | [autopilot/authority_watch.py](autopilot/authority_watch.py) |
+| `campaigns` | Campaign topic and model. A parent for planned placements and the scheduled drip. | [seo_engine/tiered_campaign.py](seo_engine/tiered_campaign.py) |
+| `domains` | Domain opportunity per keyword, category and URL, with latest status. | [seo_engine/domain_research.py](seo_engine/domain_research.py) |
+| `drafts` | Article title, meta, Markdown body and origin. Preserve the integer ID after publication. | [seo_engine/store.py](seo_engine/store.py) |
+| `drips` | One scheduled job per campaign. Config is serialized input. Review detail when execution stops. | [seo_engine/tiered_campaign.py](seo_engine/tiered_campaign.py) |
+| `events` | SEO activity stream, including publication and provider messages. | [seo_engine/store.py](seo_engine/store.py) |
+| `harvest` | Public target URL with its discovery query. | [seo_engine/domain_research.py](seo_engine/domain_research.py) |
+| `indexing_queue` | One notification state machine per provider and URL, including retry count, due time and response detail. | [seo_engine/tiered_campaign.py](seo_engine/tiered_campaign.py) |
+| `indexnow_pending` | Outstanding sitemap changes for a site root and related crawl. Preserve until reconciled. | [autopilot/page_changes.py](autopilot/page_changes.py) |
+| `intel_cache` | Cached provider result keyed by the serialized request identity. | [seo_engine/intel.py](seo_engine/intel.py) |
+| `placements` | Plan rows. Parent references another placement, draft references drafts.id. Discovery is tracked separately. | [seo_engine/tiered_campaign.py](seo_engine/tiered_campaign.py) |
+| `positions` | One ranking observation per tracker and day. Tracker points to trackers.id. | [seo_engine/intel.py](seo_engine/intel.py) |
+| `private_drafts` | Daily local drafting claim. Reconcile with drafts before clearing any interrupted work. | [autopilot/private_drafts.py](autopilot/private_drafts.py) |
+| `publications` | One recorded public destination per draft and platform. A remote publish may precede this local receipt. | [seo_engine/store.py](seo_engine/store.py) |
+| `research` | Saved research value, deduplicated by term and result kind. | [seo_engine/store.py](seo_engine/store.py) |
+| `trackers` | Tracker identity includes engine, market and device. Active status is separate from last attempt or error. | [seo_engine/intel.py](seo_engine/intel.py) |
+| `wp_calendar` | Durable WordPress slot claim and remote post identity, scheduled UTC date and serialized receipt. | [autopilot/wp_calendar.py](autopilot/wp_calendar.py) |
+
+<details>
+<summary>Show exact columns, defaults, keys and indexes for seo.sqlite</summary>
+
+```sql
+CREATE TABLE audit_notifications (
+  url TEXT PRIMARY KEY,
+  audit INTEGER NOT NULL
+);
+
+CREATE TABLE authority_watch (
+  domain TEXT,
+  day TEXT,
+  status TEXT,
+  PRIMARY KEY(domain, day)
+);
+
+CREATE TABLE campaigns (
+  id INTEGER PRIMARY KEY,
+  keyword TEXT,
+  model TEXT
+);
+
+CREATE TABLE domains (
+  keyword TEXT,
+  kind TEXT,
+  url TEXT,
+  status TEXT,
+  checked TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(keyword,kind,url)
+);
+
+CREATE TABLE drafts (
+  id INTEGER PRIMARY KEY,
+  keyword TEXT,
+  title TEXT,
+  meta TEXT,
+  body TEXT,
+  source TEXT
+);
+
+CREATE TABLE drips (
+  campaign INTEGER PRIMARY KEY,
+  config TEXT,
+  due INTEGER,
+  state TEXT,
+  detail TEXT DEFAULT ''
+);
+
+CREATE TABLE events (
+  at TEXT DEFAULT CURRENT_TIMESTAMP,
+  action TEXT,
+  message TEXT
+);
+
+CREATE TABLE harvest (
+  url TEXT PRIMARY KEY,
+  query TEXT,
+  found TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE indexing_queue (
+  id INTEGER PRIMARY KEY,
+  provider TEXT,
+  url TEXT,
+  state TEXT DEFAULT 'Queued',
+  attempts INTEGER DEFAULT 0,
+  due INTEGER,
+  detail TEXT DEFAULT '',
+  updated TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(provider,url)
+);
+
+CREATE TABLE indexnow_pending (
+  root TEXT PRIMARY KEY,
+  audit INTEGER NOT NULL,
+  changes TEXT NOT NULL
+);
+
+CREATE TABLE intel_cache (
+  request TEXT PRIMARY KEY,
+  payload TEXT,
+  saved TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE placements (
+  id INTEGER PRIMARY KEY,
+  campaign INTEGER,
+  tier INTEGER,
+  platform TEXT,
+  parent INTEGER,
+  draft INTEGER,
+  discovery TEXT DEFAULT ''
+);
+
+CREATE TABLE positions (
+  tracker INTEGER,
+  day TEXT,
+  position INTEGER,
+  url TEXT,
+  PRIMARY KEY(tracker,day)
+);
+
+CREATE TABLE private_drafts (
+  day TEXT PRIMARY KEY,
+  topic TEXT
+);
+
+CREATE TABLE publications (
+  draft INTEGER,
+  platform TEXT,
+  url TEXT,
+  UNIQUE(draft,platform)
+);
+
+CREATE TABLE research (
+  keyword TEXT,
+  kind TEXT,
+  value TEXT,
+  UNIQUE(keyword,kind,value)
+);
+
+CREATE TABLE trackers (
+  id INTEGER PRIMARY KEY,
+  domain TEXT,
+  keyword TEXT,
+  country TEXT,
+  device TEXT,
+  active INTEGER DEFAULT 1,
+  attempted TEXT,
+  error TEXT,
+  engine TEXT NOT NULL DEFAULT 'dataforseo',
+  vpn_confirmed INTEGER DEFAULT 0,
+  UNIQUE(domain,keyword,country,device,engine)
+);
+
+CREATE TABLE wp_calendar (
+  slot TEXT PRIMARY KEY,
+  site_id INTEGER NOT NULL,
+  post_id INTEGER UNIQUE,
+  due TEXT,
+  receipt TEXT,
+  claimed TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+```
+
+</details>
+
+### Crawl snapshots
+
+**`data/audit.sqlite`** · 3 tables
+
+| Table | Purpose and relationships | Definition |
+| --- | --- | --- |
+| `audits` | One crawl with serialized options, progress, sitemap size and terminal message. | [site_auditor/report.py](site_auditor/report.py) |
+| `links` | Per-audit source to destination relation. Used to calculate incoming references. | [site_auditor/report.py](site_auditor/report.py) |
+| `pages` | Per-URL snapshot, including response, headings, metadata, outbound links, content hash, flags, issues and extracted data. | [site_auditor/report.py](site_auditor/report.py) |
+
+<details>
+<summary>Show exact columns, defaults, keys and indexes for audit.sqlite</summary>
+
+```sql
+CREATE TABLE audits (
+  id INTEGER PRIMARY KEY,
+  url TEXT,
+  created TEXT DEFAULT CURRENT_TIMESTAMP,
+  state TEXT DEFAULT 'Running',
+  options TEXT,
+  checked INTEGER DEFAULT 0,
+  sitemap_urls INTEGER DEFAULT 0,
+  message TEXT DEFAULT ''
+);
+
+CREATE TABLE links (
+  audit INTEGER,
+  target TEXT,
+  source TEXT,
+  PRIMARY KEY(audit,target,source)
+);
+
+CREATE TABLE pages (
+  audit INTEGER,
+  url TEXT,
+  depth INTEGER,
+  status INTEGER,
+  final_url TEXT,
+  redirects TEXT,
+  response_ms INTEGER,
+  title TEXT,
+  title_length INTEGER,
+  description TEXT,
+  description_length INTEGER,
+  h1 TEXT,
+  h2 TEXT,
+  canonical TEXT,
+  meta_robots TEXT,
+  internal TEXT,
+  external TEXT,
+  missing_alt TEXT,
+  json_ld TEXT,
+  content_hash TEXT,
+  in_sitemap INTEGER,
+  inlinks INTEGER,
+  orphan INTEGER,
+  duplicate INTEGER,
+  issues TEXT,
+  extracted TEXT DEFAULT '{}',
+  PRIMARY KEY(audit,url)
+);
+
+CREATE INDEX by_hash ON pages(audit,content_hash);
+
+```
+
+</details>
+
+### Publisher records and citation evidence
+
+**`data/outreach.sqlite`** · 8 tables
+
+| Table | Purpose and relationships | Definition |
+| --- | --- | --- |
+| `anchor_settings` | Local phrase and threshold for anchor distribution checks. | [outreach_crm/db.py](outreach_crm/db.py) |
+| `citations` | Business listing details and most recent text comparison. | [outreach_crm/db.py](outreach_crm/db.py) |
+| `earned_edges` | Source and target pair, current classification, timestamp and whether verification ever succeeded. | [autopilot/earned.py](autopilot/earned.py) |
+| `link_checks` | Automatic check by prospect ID, joined only while the matching report still applies. | [autopilot/link_watch.py](autopilot/link_watch.py) |
+| `link_visits` | Per-site and URL daily check claim, including the separate earned discovery budget. | [autopilot/link_watch.py](autopilot/link_watch.py) |
+| `prospects` | Unique campaign and source URL. Placement URL, target, expected text and report describe a separate verification step. | [outreach_crm/db.py](outreach_crm/db.py) |
+| `sequences` | Linked to prospects.id. Persists message bodies, interval, counter, deadline, state and detail. | [outreach_crm/db.py](outreach_crm/db.py) |
+| `suppressed` | Case-insensitive email suppression. Maintain institution-level exclusions separately. | [outreach_crm/db.py](outreach_crm/db.py) |
+
+<details>
+<summary>Show exact columns, defaults, keys and indexes for outreach.sqlite</summary>
+
+```sql
+CREATE TABLE anchor_settings (
+  id INTEGER PRIMARY KEY,
+  threshold REAL NOT NULL,
+  phrase TEXT NOT NULL
+);
+
+CREATE TABLE citations (
+  url TEXT PRIMARY KEY,
+  name TEXT,
+  address TEXT,
+  phone TEXT,
+  report TEXT DEFAULT ''
+);
+
+CREATE TABLE earned_edges (
+  source TEXT,
+  target TEXT,
+  result TEXT DEFAULT 'pending',
+  checked TEXT DEFAULT '',
+  verified INTEGER DEFAULT 0,
+  PRIMARY KEY(source,target)
+);
+
+CREATE TABLE link_checks (
+  prospect INTEGER PRIMARY KEY,
+  result TEXT,
+  checked TEXT,
+  report TEXT
+);
+
+CREATE TABLE link_visits (
+  site TEXT,
+  url TEXT,
+  day TEXT,
+  PRIMARY KEY(site,url)
+);
+
+CREATE TABLE prospects (
+  id INTEGER PRIMARY KEY,
+  campaign TEXT NOT NULL,
+  url TEXT NOT NULL,
+  email TEXT COLLATE NOCASE DEFAULT '',
+  contacts TEXT DEFAULT '',
+  stage TEXT DEFAULT 'Prospect',
+  notes TEXT DEFAULT '',
+  draft TEXT DEFAULT '',
+  placement TEXT DEFAULT '',
+  target TEXT DEFAULT '',
+  anchor TEXT DEFAULT '',
+  report TEXT DEFAULT '',
+  UNIQUE(campaign,url)
+);
+
+CREATE TABLE sequences (
+  id INTEGER PRIMARY KEY,
+  prospect INTEGER,
+  email TEXT COLLATE NOCASE,
+  subject TEXT,
+  bodies TEXT,
+  days INTEGER,
+  due INTEGER,
+  sent INTEGER DEFAULT 0,
+  state TEXT DEFAULT 'Queued',
+  detail TEXT DEFAULT ''
+);
+
+CREATE TABLE suppressed (
+  email TEXT PRIMARY KEY COLLATE NOCASE
+);
+
+CREATE UNIQUE INDEX active_email ON sequences(email) WHERE state IN ('Queued','Sending');
+
+```
+
+</details>
+
+### Swipe File
+
+**`data/ads.sqlite`** · 2 tables
+
+| Table | Purpose and relationships | Definition |
+| --- | --- | --- |
+| `ads` | Creative identity and source metadata, local media and screenshot references, organization fields, brief and timestamps. | [ad_swipe/api.py](ad_swipe/api.py) |
+| `watches` | Case-insensitive brand watch per platform with last check and count. | [ad_swipe/api.py](ad_swipe/api.py) |
+
+<details>
+<summary>Show exact columns, defaults, keys and indexes for ads.sqlite</summary>
+
+```sql
+CREATE TABLE ads (
+  id TEXT PRIMARY KEY,
+  platform TEXT,
+  brand TEXT,
+  source TEXT,
+  copy TEXT,
+  cta TEXT,
+  status TEXT,
+  landing TEXT,
+  media TEXT,
+  shot TEXT,
+  board TEXT,
+  tags TEXT,
+  brief TEXT DEFAULT '',
+  saved TEXT DEFAULT CURRENT_TIMESTAMP,
+  seen TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE watches (
+  id INTEGER PRIMARY KEY,
+  platform TEXT,
+  brand TEXT COLLATE NOCASE,
+  checked TEXT,
+  found INTEGER,
+  UNIQUE(platform, brand)
+);
+
+```
+
+</details>
+
+### Shared video job history
+
+**`data/jobs.sqlite`** · 1 table
+
+| Table | Purpose and relationships | Definition |
+| --- | --- | --- |
+| `jobs` | One row per output. Log records progress and file identifies the finished asset. The Ready row and file must both exist. | [dashboard/app.py](dashboard/app.py) |
+
+<details>
+<summary>Show exact columns, defaults, keys and indexes for jobs.sqlite</summary>
+
+```sql
+CREATE TABLE jobs (
+  id TEXT PRIMARY KEY,
+  status TEXT,
+  log TEXT,
+  file TEXT
+);
+
+```
+
+</details>
+
+### Browser state
+
+**`data/browser/profiles.sqlite`** · 3 tables
+
+| Table | Purpose and relationships | Definition |
+| --- | --- | --- |
+| `profiles` | Case-insensitive unique profile name. Includes local storage path, network configuration and potentially sensitive credentials. | [antidetect/profile_manager.py](antidetect/profile_manager.py) |
+| `sessions` | Profile name and event text in chronological log order. | [antidetect/profile_manager.py](antidetect/profile_manager.py) |
+| `workflows` | Named workflow and serialized definition shared by the browser tools. | [antidetect/workflow_builder.py](antidetect/workflow_builder.py) |
+
+<details>
+<summary>Show exact columns, defaults, keys and indexes for browser/profiles.sqlite</summary>
+
+```sql
+CREATE TABLE profiles (
+  id TEXT PRIMARY KEY,
+  profile_name TEXT COLLATE NOCASE UNIQUE,
+  user_agent TEXT,
+  viewport TEXT,
+  timezone TEXT,
+  locale TEXT,
+  storage_dir TEXT UNIQUE,
+  notes TEXT,
+  engine TEXT DEFAULT 'camoufox',
+  proxy_url TEXT,
+  proxy_username TEXT,
+  proxy_password TEXT,
+  sticky_session INTEGER DEFAULT 0,
+  network TEXT DEFAULT 'profile'
+);
+
+CREATE TABLE sessions (
+  at TEXT DEFAULT CURRENT_TIMESTAMP,
+  profile_name TEXT,
+  message TEXT
+);
+
+CREATE TABLE workflows (
+  name TEXT PRIMARY KEY,
+  payload TEXT
+);
+
+```
+
+</details>
+
+### Android state
+
+**`data/mobile.sqlite`** · 4 tables
+
+| Table | Purpose and relationships | Definition |
+| --- | --- | --- |
+| `events` | Device task log, including mode and message. | [mobile_bot/device_manager.py](mobile_bot/device_manager.py) |
+| `queue` | Job ID, scheduled timestamp, state and serialized instructions. Separate the SIM and hardware cases when reviewing. | [mobile_bot/scheduler.py](mobile_bot/scheduler.py) |
+| `research_handoffs` | Durable one-attempt claim keyed by educational clip slug. May exist even if the app never confirmed opening. | [mobile_bot/brand_share.py](mobile_bot/brand_share.py) |
+| `research_outcomes` | Last known result for the same slug. A missing outcome after a claim needs manual inspection. | [autopilot/tiktok.py](autopilot/tiktok.py) |
+
+<details>
+<summary>Show exact columns, defaults, keys and indexes for mobile.sqlite</summary>
+
+```sql
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY,
+  at TEXT DEFAULT CURRENT_TIMESTAMP,
+  task TEXT,
+  mode TEXT,
+  message TEXT
+);
+
+CREATE TABLE queue (
+  id TEXT PRIMARY KEY,
+  scheduled REAL,
+  state TEXT,
+  payload TEXT
+);
+
+CREATE TABLE research_handoffs (
+  slug TEXT PRIMARY KEY,
+  requested TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE research_outcomes (
+  slug TEXT PRIMARY KEY,
+  outcome TEXT NOT NULL
+);
+
+```
+
+</details>
+
+### Schema maintenance
+
+- The SQL above represents the resulting structures, normalized for readability. It is a reference for comparison. The initializers use create-if-absent guards. Do not run the displayed DDL against the production files.
+- The profile manager adds missing engine, proxy, sticky and network columns. The audit initializer adds `pages.extracted`. The ranking migration rebuilds legacy trackers in a transaction, preserves IDs, defaults prior entries to the paid engine and preserves the position relationship. Inspect existing tracker settings before enabling network work after an upgrade.
+- Require SQLite with JSON functions and `RETURNING` support. The workers use atomic conditional updates and sometimes `BEGIN IMMEDIATE` to claim jobs. Test upgrades with both empty databases and redacted prior-version fixtures. Adding a column to the initial CREATE statement alone leaves existing installations unchanged.
+- Use read-only database connections for diagnosis. The snippet below avoids creating empty files and prints only object names. Run it from the repository root. SQLite CLI and Python may use different SQLite versions.
+
+```bash
+./venv/bin/python - <<'PY'
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+print(sqlite3.sqlite_version)
+for db in sorted(Path("data").glob("*.sqlite")) + [Path("data/browser/profiles.sqlite")]:
+    if not db.is_file() or db.is_symlink():
+        continue
+    with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as con:
+        rows = con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+        print(db, [row[0] for row in rows])
+PY
+```
+
+## HTTP reference
+
+The table covers the 116 operations on 102 paths in this version's FastAPI contract. Open [Swagger UI](http://127.0.0.1:8000/docs), [ReDoc](http://127.0.0.1:8000/redoc) or the [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) on the same Mac. Swagger's authorization helper uses `/docs/oauth2-redirect`. These framework routes and the actual WordPress OAuth return, `GET /api/settings/wordpress/callback`, are outside the table. The latter validates the pending browser session and exchanges the authorization code. Leave it to the WordPress flow.
+
+**Read-only inspection** of an already running instance. The first line prints only API counts. The second checks page availability. Neither starts a worker. Avoid dumping a full private API response into an issue.
+
+```bash
+curl --noproxy '*' -fsS http://127.0.0.1:8000/openapi.json |
+  ./venv/bin/python -c 'import json,sys; p=json.load(sys.stdin)["paths"]; print(len(p), sum(map(len, p.values())))'
+curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/autopilot
+```
+
+**How to read the contract**
+
+- Each line links to the implementation. Replace `{…}` in a path with a URL-encoded value. Parameters marked `?` belong in the query string. A star means required. The body column refers to [request models](#request-models). Requests use JSON unless marked multipart. The two untyped Settings objects are described inline. Use Settings itself for authorization.
+- Swagger's **Try it out** operates on the actual engine. A GET can initialize storage, inspect a device, contact a service or return sensitive data. A write can affect a live account. Test against a disposable instance with isolated credentials and stub external actions.
+- The expected happy-path status is 200, except `POST /jobs` which uses 202. Read the response body for individual failures and retain the returned IDs. Successful enqueueing means further work remains. Check the appropriate state endpoint, history and provider. File routes can return bytes, HTML or attachments. Several handlers return dynamic dictionaries, so consult their return statements before changing a client.
+- Invalid input can produce 422 with field locations or 400 from application checks. A 403 may mean an origin or authorization violation. Check missing IDs and assets for 404, conflicts for 409, and browser or provider availability for 5xx responses. Look at the actual `detail` and the relevant activity log. Never replay a write solely because the client timed out.
+
+<details>
+<summary>Video jobs and files · 3 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `POST /jobs` | — | `Job` | Accept a legacy video job and return its tracking information. | [submit](dashboard/app.py#L165) |
+| `GET /jobs` | — | — | Read video job history and output states. | [jobs](dashboard/app.py#L180) |
+| `GET /videos/{key}` | `key*: string`<br>`?download: boolean = false` | — | Preview or download a completed video. | [video](dashboard/app.py#L202) |
+
+</details>
+
+<details>
+<summary>Autopilot and pages · 15 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /api/autopilot` | — | — | Read the daily plan and run history. | [status](autopilot/engine.py#L121) |
+| `GET /api/autopilot/overview` | — | — | Build the Autopilot summary and evidence panels. | [overview](autopilot/engine.py#L141) |
+| `POST /api/autopilot/schedule` | — | `Schedule` | Replace daily schedule settings and related switches. | [schedule](autopilot/engine.py#L236) |
+| `POST /api/autopilot/run` | — | `autopilot__engine__Run` | Request a manual run. | [enqueue](autopilot/engine.py#L266) |
+| `GET /autopilot` | — | — | Serve the Autopilot screen. | [home](dashboard/app.py#L213) |
+| `GET /` | — | — | Serve the same home screen. | [home](dashboard/app.py#L213) |
+| `GET /growth` | — | — | Serve Growth. | [growth](dashboard/app.py#L219) |
+| `GET /studio` | — | — | Serve Studio. | [studio_workbench](dashboard/app.py#L224) |
+| `GET /fleet` | — | — | Serve Fleet. | [fleet](dashboard/app.py#L229) |
+| `GET /video` | — | — | Serve the complete video editor. | [video_factory](dashboard/app.py#L234) |
+| `GET /shell.js` | — | — | Serve shared navigation and panel logic. | [shell](dashboard/app.py#L239) |
+| `GET /style.css` | — | — | Serve shared styles. | [style](dashboard/app.py#L244) |
+| `GET /mobile` | — | — | Serve the complete Android tool. | [mobile](dashboard/app.py#L249) |
+| `GET /antidetect` | — | — | Serve the complete browser tool. | [browser_profiles](dashboard/app.py#L254) |
+| `GET /settings` | — | — | Serve the configuration screen. | [settings_page](dashboard/app.py#L259) |
+
+</details>
+
+<details>
+<summary>Settings · 4 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /api/settings` | — | — | Read saved state, checks and masked settings. | [read](dashboard/settings.py#L75) |
+| `POST /api/settings` | — | `map[string, string]` | Persist partial changes to the allowed settings. | [save](dashboard/settings.py#L131) |
+| `POST /api/settings/test/{service}` | `service*: string` | — | Run the named connection probe. This may contact a provider. | [check](dashboard/settings.py#L398) |
+| `POST /api/settings/wordpress/connect` | — | `{"confirm":true}` | Start the local WordPress.com authorization flow. | [wordpress_connect](dashboard/settings.py#L436) |
+
+</details>
+
+<details>
+<summary>Video tools · 4 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `POST /api/video/batch-matrix` | — | `Matrix` | Validate clip combinations, enqueue renders and return job IDs. | [matrix](video_factory/api.py#L151) |
+| `GET /api/video/raw/{name}` | `name*: string` | — | Serve a local input for preview. | [preview](video_factory/api.py#L169) |
+| `GET /api/video/{key}/karaoke` | `key*: string` | — | Retrieve word-level caption output for a video. | [captions](video_factory/api.py#L176) |
+| `POST /api/video/ingest` | — | `Ingest` | Import supported source media. | [ingest](video_factory/api.py#L252) |
+
+</details>
+
+<details>
+<summary>Ad research · 9 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /ads` | — | — | Serve the full creative library. | [ads_page](dashboard/app.py#L268) |
+| `GET /api/ads` | — | — | Read watches and saved creatives. | [state](ad_swipe/api.py#L114) |
+| `POST /api/ads/watch` | — | `Watch` | Add an ad watch. Existing pairs are left intact. | [watch](ad_swipe/api.py#L122) |
+| `DELETE /api/ads/watch/{key}` | `key*: integer` | — | Remove a watch. | [forget](ad_swipe/api.py#L132) |
+| `POST /api/ads/capture` | — | `Capture` | Collect references and save available assets. | [collect](ad_swipe/api.py#L138) |
+| `GET /api/ads/{key}/asset/{kind}` | `key*: string`<br>`kind*: media/shot` | — | Return a local creative asset or screenshot. | [asset](ad_swipe/api.py#L189) |
+| `PUT /api/ads/{key}` | `key*: string` | `CreativeEdit` | Edit a saved creative's organization fields. | [organize](ad_swipe/api.py#L198) |
+| `POST /api/ads/{key}/brief` | `key*: string` | — | Generate a creative brief. | [brief](ad_swipe/api.py#L209) |
+| `POST /api/ads/{key}/remix` | `key*: string` | — | Prepare editable, transcribed cuts for the timeline. | [remix](ad_swipe/api.py#L241) |
+
+</details>
+
+<details>
+<summary>Audits and outreach · 20 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /audit` | — | — | Serve Site Audit. | [audit_page](dashboard/app.py#L276) |
+| `GET /outreach` | — | — | Serve the full Outreach workspace. | [outreach_page](dashboard/app.py#L281) |
+| `POST /api/audit` | — | `Options` | Start a crawl with the requested limits. | [start](site_auditor/api.py#L49) |
+| `GET /api/audit` | — | — | List audit runs. | [history](site_auditor/api.py#L72) |
+| `POST /api/audit/{key}/stop` | `key*: integer` | — | Request a crawl stop. | [stop](site_auditor/api.py#L86) |
+| `GET /api/audit/{key}` | `key*: integer`<br>`?issue: string = ""`<br>`?q: string = ""`<br>`?offset: integer ≥0 = 0` | — | Read an audit report with filters and pagination. | [results](site_auditor/api.py#L95) |
+| `GET /api/audit/{key}/page` | `key*: integer`<br>`?url*: string` | — | Inspect one crawled URL. | [detail](site_auditor/api.py#L100) |
+| `GET /api/audit/{key}/export.csv` | `key*: integer`<br>`?issue: string = ""`<br>`?q: string = ""` | — | Download the filtered page report. | [export](site_auditor/api.py#L109) |
+| `GET /api/audit/{key}/diff` | `key*: integer` | — | Compare with the preceding matching crawl. | [compare](site_auditor/api.py#L119) |
+| `GET /api/outreach` | — | — | Read CRM records, activity and campaign information. | [state](outreach_crm/api.py#L103) |
+| `POST /api/outreach/harvest` | — | `outreach_crm__api__Harvest` | Research and store potential publisher records. | [harvest](outreach_crm/api.py#L114) |
+| `PUT /api/outreach/prospects/{key}` | `key*: integer` | `outreach_crm__api__Edit` | Update a prospect, including review fields. | [save](outreach_crm/api.py#L147) |
+| `POST /api/outreach/prospects/{key}/draft` | `key*: integer` | `Draft` | Prepare an outreach draft for review. | [draft](outreach_crm/api.py#L179) |
+| `POST /api/outreach/prospects/{key}/sequence` | `key*: integer` | `outreach_crm__api__Sequence` | Set up a mail sequence. The mail worker can send it. | [schedule](outreach_crm/api.py#L225) |
+| `POST /api/outreach/prospects/{key}/stop` | `key*: integer` | `Stop` | Stop the sequence and optionally suppress the address. | [stop_sequence](outreach_crm/api.py#L255) |
+| `POST /api/outreach/prospects/{key}/check` | `key*: integer` | `Check` | Check the recorded public placement. | [check_link](outreach_crm/api.py#L296) |
+| `POST /api/outreach/citations` | — | `Citation` | Record or check a local citation. | [citation](outreach_crm/api.py#L313) |
+| `PUT /api/outreach/diversity` | — | `Diversity` | Save anchor diversity targets. | [save_threshold](outreach_crm/api.py#L333) |
+| `GET /api/outreach/diversity` | `?campaign: string = ""` | — | Calculate the campaign's anchor breakdown. | [anchor_shares](outreach_crm/api.py#L343) |
+| `GET /api/outreach/placements.{kind}` | `kind*: csv/html`<br>`?campaign: string = ""` | — | Export a placement report. | [export_placements](outreach_crm/api.py#L348) |
+
+</details>
+
+<details>
+<summary>Android · 11 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `POST /api/mobile/queue` | — | `mobile_bot__scheduler__Sequence` | Schedule Android work. | [enqueue](mobile_bot/scheduler.py#L42) |
+| `GET /api/mobile/queue` | — | — | Read Android jobs and states. | [listing](mobile_bot/scheduler.py#L94) |
+| `DELETE /api/mobile/queue/{key}` | `key*: string` | — | Mark an active or queued item cancelled. | [cancel](mobile_bot/scheduler.py#L111) |
+| `POST /api/mobile/queue/{key}/resume` | `key*: string` | — | Revalidate and resume an eligible device job. | [resume](mobile_bot/scheduler.py#L120) |
+| `GET /api/mobile/tiktok/main` | — | — | Inspect the approved Main clip set and prior actions. | [main_clips](mobile_bot/api.py#L39) |
+| `POST /api/mobile/tiktok/main` | — | `MainVideo` | Perform the selected, guarded Main clip action. | [share_main_clip](mobile_bot/api.py#L65) |
+| `GET /api/mobile/devices` | `?dry: boolean = true` | — | List simulated or attached devices. | [devices](mobile_bot/api.py#L96) |
+| `GET /api/mobile/devices/{serial}/network` | `serial*: string`<br>`?dry: boolean = true` | — | Check the selected device's network state. | [device_network](mobile_bot/api.py#L104) |
+| `POST /api/mobile/devices/{serial}/clone-app` | `serial*: string` | `Clone` | Request an existing app for another Android user. | [clone](mobile_bot/api.py#L118) |
+| `GET /api/mobile/logs` | — | — | Read mobile activity. | [logs](mobile_bot/api.py#L135) |
+| `POST /api/mobile/{kind}` | `kind*: rotate/warmup/outreach` | `Task` | Run a supported simulated or authorized device action. | [start](mobile_bot/api.py#L176) |
+
+</details>
+
+<details>
+<summary>Workflows · 5 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /api/workflows` | — | — | List saved browser workflows. | [listing](antidetect/workflow_builder.py#L165) |
+| `POST /api/workflows` | — | `Flow` | Save a workflow definition. | [save](antidetect/workflow_builder.py#L173) |
+| `POST /api/workflows/run` | — | `antidetect__workflow_builder__Run` | Run the selected browser workflow. | [run](antidetect/workflow_builder.py#L183) |
+| `GET /api/workflows/screens/{profile}/{name}` | `profile*: string`<br>`name*: string` | — | Return a stored workflow screenshot. | [screenshot](antidetect/workflow_builder.py#L313) |
+| `POST /api/antidetect/workflows/run-batch` | — | `Batch` | Apply a workflow across the requested profiles. | [run_batch](antidetect/workflow_builder.py#L336) |
+
+</details>
+
+<details>
+<summary>Domain tools · 6 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /api/domains` | — | — | Read domain opportunities. | [listing](seo_engine/domain_research.py#L33) |
+| `POST /api/domains` | — | `Request` | Collect domain opportunities from research. | [scan](seo_engine/domain_research.py#L101) |
+| `POST /api/domains/check` | — | `StatusRequest` | Refresh selected opportunity statuses. | [check](seo_engine/domain_research.py#L156) |
+| `GET /api/domains/harvest` | — | — | Read stored research targets. | [harvested](seo_engine/domain_research.py#L198) |
+| `POST /api/domains/harvest` | — | `seo_engine__domain_research__Harvest` | Collect and store search targets. | [harvest](seo_engine/domain_research.py#L203) |
+| `POST /api/domains/bulk` | — | `Bulk` | Run keyword expansion, registration checks or link checks. | [bulk](seo_engine/domain_research.py#L396) |
+
+</details>
+
+<details>
+<summary>Publishing and indexing · 7 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /api/campaigns` | — | — | Read campaign, placement and schedule data. | [listing](seo_engine/tiered_campaign.py#L77) |
+| `POST /api/campaigns` | — | `Plan` | Create a publishing plan. | [create](seo_engine/tiered_campaign.py#L97) |
+| `POST /api/campaigns/{key}/schedule` | `key*: integer` | `Drip` | Update scheduled campaign work. | [schedule](seo_engine/tiered_campaign.py#L125) |
+| `POST /api/campaigns/{key}/{action}` | `key*: integer`<br>`action*: generate/publish/discover` | `Confirm` | Generate content, publish or run discovery. | [advance](seo_engine/tiered_campaign.py#L158) |
+| `GET /api/seo/indexing` | — | — | Read indexing queue details. | [indexing](seo_engine/tiered_campaign.py#L344) |
+| `POST /api/seo/indexing` | — | `IndexBatch` | Add discovery requests to the queue. | [enqueue_index](seo_engine/tiered_campaign.py#L362) |
+| `POST /api/seo/indexing/{key}/{action}` | `key*: integer`<br>`action*: retry/cancel` | `Confirm` | Retry or cancel an eligible request. | [manage_index](seo_engine/tiered_campaign.py#L390) |
+
+</details>
+
+<details>
+<summary>Studio script and browser management · 13 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /studio.js` | — | — | Serve shared Studio scripts. | [studio](dashboard/app.py#L297) |
+| `GET /api/antidetect/profiles` | — | — | List browser profiles. | [profiles](antidetect/profile_manager.py#L321) |
+| `GET /api/antidetect/logs` | — | — | Read browser events. | [logs](antidetect/profile_manager.py#L326) |
+| `POST /api/antidetect/profiles` | — | `Profile` | Create a persistent profile. | [create](antidetect/profile_manager.py#L331) |
+| `POST /api/antidetect/profiles/{key}/launch` | `key*: string` | `Launch` | Launch a browser context. | [launch](antidetect/profile_manager.py#L336) |
+| `POST /api/antidetect/profiles/{key}/close` | `key*: string` | — | Close a running context. | [close](antidetect/profile_manager.py#L342) |
+| `POST /api/antidetect/profiles/{key}/check-ip` | `key*: string` | — | Check the profile's external network path. | [check_ip](antidetect/profile_manager.py#L348) |
+| `DELETE /api/antidetect/profiles/{key}` | `key*: string` | — | Delete the selected profile and associated local state. | [delete](antidetect/profile_manager.py#L384) |
+| `POST /api/antidetect/solve-captcha` | — | `Body_solve_captcha_api_antidetect_solve_captcha_post` (multipart) | Provider-backed image check. Potential external data transfer and cost. | [solve_captcha](antidetect/profile_manager.py#L390) |
+| `POST /api/antidetect/profiles/{key}/preferences` | `key*: string` | `Preferences` | Change profile preferences. | [preferences](antidetect/profile_manager.py#L421) |
+| `POST /api/antidetect/profiles/{key}/cookies/export` | `key*: string` | `Snapshot` | Export sensitive profile session data. | [export_snapshot](antidetect/profile_manager.py#L487) |
+| `POST /api/antidetect/profiles/{key}/cookies/import` | `key*: string` | `Snapshot` | Load session data into the profile. | [import_snapshot](antidetect/profile_manager.py#L518) |
+| `POST /api/antidetect/profiles/{key}/network` | `key*: string` | `Network` | Edit the stored profile network configuration. | [bind_network](antidetect/profile_manager.py#L561) |
+
+</details>
+
+<details>
+<summary>SEO and intelligence · 16 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /seo` | — | — | Serve the full SEO workspace. | [seo](dashboard/app.py#L305) |
+| `GET /api/seo/logs` | — | — | Read the latest 100 SEO events. | [logs](seo_engine/api.py#L65) |
+| `GET /api/seo/state` | — | — | Read draft summaries, topics, models and publishing status. | [state](seo_engine/api.py#L70) |
+| `GET /api/seo/research` | `?keyword*: string` | — | Read up to 500 saved results for a keyword. | [results](seo_engine/api.py#L86) |
+| `POST /api/seo/research` | — | `Topic` | Run keyword research. | [collect](seo_engine/api.py#L94) |
+| `POST /api/seo/drafts` | — | `Topic` | Create a draft. | [generate](seo_engine/api.py#L107) |
+| `GET /api/seo/drafts/{key}` | `key*: integer` | — | Retrieve the stored article. | [draft](seo_engine/api.py#L112) |
+| `PUT /api/seo/drafts/{key}` | `key*: integer` | `seo_engine__api__Edit` | Save revised article fields. | [edit](seo_engine/api.py#L120) |
+| `GET /api/seo/drafts/{key}/export/{kind}` | `key*: integer`<br>`kind*: html/md` | — | Download the draft as HTML or Markdown. | [download](seo_engine/api.py#L135) |
+| `POST /api/seo/drafts/{key}/publish/{platform}` | `key*: integer`<br>`platform*: medium/wordpress/wordpress_xmlrpc/ghost/webhook/blogger/telegraph` | `Publication` | Submit a draft to the chosen publication adapter. | [publish](seo_engine/api.py#L169) |
+| `POST /api/seo/notify/{kind}` | `kind*: indexnow/rss/xmlrpc` | `Submission` | Request an immediate discovery notification. | [notify](seo_engine/api.py#L206) |
+| `POST /api/seo/confirmation` | — | `MailCheck` | Inspect mailbox confirmation links or attempt verification. | [confirmation](seo_engine/api.py#L220) |
+| `POST /api/seo/intel` | — | `Query` | Run the selected search intelligence report. | [search](seo_engine/intel.py#L293) |
+| `GET /api/seo/intel/ranks` | — | — | Read saved rank trackers and observations. | [tracking](seo_engine/intel.py#L372) |
+| `DELETE /api/seo/intel/ranks/{key}` | `key*: integer` | — | Pause tracking and clear VPN confirmation. History remains. | [pause](seo_engine/intel.py#L385) |
+| `POST /api/seo/intel/optimizer` | — | `OptimizerRequest` | Analyze text and term coverage. | [optimize](seo_engine/intel.py#L646) |
+
+</details>
+
+<details>
+<summary>Media and composition · 3 operations</summary>
+
+| Method and path | Parameters | Body | Result or action | Handler |
+| --- | --- | --- | --- | --- |
+| `GET /api/video/files` | — | — | List local source and audio choices. | [media](dashboard/app.py#L329) |
+| `POST /api/video/compose` | — | `Composition` | Validate and enqueue timeline work. | [enqueue_video](dashboard/app.py#L374) |
+| `GET /videos/{key}/captions` | `key*: string` | — | Retrieve a video's subtitle file. | [subtitles](dashboard/app.py#L411) |
+
+</details>
+
+## Request models
+
+All 51 schemas in the OpenAPI components are listed here, including nested types, upload data and the two validation error shapes. A star marks required fields. A field without a star or an explicit default may use a default factory or be populated in application code. Values separated by slashes are enumerated choices. Double underscores in schema identifiers distinguish classes with the same name in separate modules. Use the canonical OpenAPI schema for code generation.
+
+**Read the validators too.** Cross-field rules, platform constraints, business limits and user confirmations are enforced in handlers and Pydantic validators. A well-formed request can still be refused. Do not reuse values from a previous device, site or provider.
+
+<details>
+<summary>Models A–D · 14 schemas</summary>
+
+| Schema | Fields, types, limits and defaults |
+| --- | --- |
+| `Batch` | `name*: string`<br>`profiles*: list[string] count≥1 count≤20`<br>`concurrency: integer ≥1.0 ≤6.0 = 3`<br>`csv_data: string length≤500000 = ""`<br>`vpn: boolean = false` |
+| `Body_solve_captcha_api_antidetect_solve_captcha_post` | `file*: binary upload` |
+| `Bulk` | `tool*: keywords/links/rdap`<br>`items*: list[string] count≥1 count≤30`<br>`depth: integer ≥0.0 ≤3.0 = 1`<br>`limit: integer ≥1.0 ≤100.0 = 30`<br>`anchor: string length≤200 = ""`<br>`target: uri length≥1 length≤2083 or null`<br>`vpn: boolean = false` |
+| `Capture` | `board: string length≤80 = "Inbox"`<br>`tags: string length≤300 = ""`<br>`platform*: Meta/TikTok`<br>`query*: string length≥1 length≤2048`<br>`serial: string length≤150 = ""`<br>`vpn: boolean = false`<br>`limit: integer ≥1.0 ≤12.0 = 3` |
+| `Check` | `vpn: boolean = false` |
+| `Citation` | `vpn: boolean = false`<br>`url*: uri length≥1 length≤2083`<br>`name*: string length≥1 length≤200`<br>`address*: string length≥1 length≤500`<br>`phone*: string length≥7 length≤40 pattern ^[0-9+ ().-]+$` |
+| `Clip` | `source*: string length≥1 length≤255`<br>`start: number ≥0.0 = 0`<br>`end: number >0.0 or null` |
+| `Clone` | `profile_id*: integer >0.0`<br>`package*: com.instagram.android/com.zhiliaoapp.musically`<br>`dry: boolean = false` |
+| `Composition` | `source: string = ""`<br>`batch: boolean = false`<br>`music: string = ""`<br>`transcript: string length≤8000 = ""`<br>`audio: string = ""`<br>`narration: string length≤8000 = ""`<br>`mode: edge/voice_clone/local = "edge"`<br>`reference: string = ""`<br>`reference_text: string length≤1500 = ""`<br>`lipsync_avatar: /cli/remote = ""`<br>`consent: boolean = false`<br>`voice: string pattern ^[A-Za-z0-9-]{3,75}$ = "en-US-AriaNeural"` |
+| `Confirm` | `confirm: boolean = false`<br>`vpn: boolean = false`<br>`profile: string = ""` |
+| `CreativeEdit` | `board: string length≤80 = "Inbox"`<br>`tags: string length≤300 = ""`<br>`brief: string length≤24000 or null` |
+| `Diversity` | `threshold*: number ≥0.0 ≤100.0`<br>`phrase: string length≤250 = ""` |
+| `Draft` | `kind*: Guest post/Niche edit`<br>`brief*: string length≥1 length≤8000` |
+| `Drip` | `confirm: boolean = false`<br>`vpn: boolean = false`<br>`profile: string = ""`<br>`interval_minutes: integer ≥1.0 ≤43200.0 = 60`<br>`start_minutes: integer ≥0.0 ≤43200.0 = 0`<br>`providers: list[indexnow/google] count≥1 count≤2 = ["indexnow"]`<br>`eligible: boolean = false`<br>`cancel: boolean = false` |
+
+</details>
+
+<details>
+<summary>Models E–N · 11 schemas</summary>
+
+| Schema | Fields, types, limits and defaults |
+| --- | --- |
+| `Extractor` | `name*: string length≥1 length≤50 pattern ^[\w][\w .-]*$`<br>`kind*: css/xpath/regex`<br>`expression*: string length≥1 length≤300`<br>`attribute: string length≤80 = ""` |
+| `Flow` | `name*: string length≥1 length≤80 pattern \S`<br>`steps*: list[Step] count≥1 count≤80` |
+| `HTTPValidationError` | `detail: list[ValidationError]` |
+| `IndexBatch` | `provider*: indexnow/google`<br>`urls*: list[uri] count≥1 count≤1000`<br>`eligible: boolean = false`<br>`confirm: boolean = false` |
+| `Ingest` | `source: string length≤255 = ""`<br>`url: uri length≥1 length≤2083 or null`<br>`ad_id: string length≤128 = ""`<br>`vpn: boolean = false` |
+| `Job` | `variants: integer ≥1.0 ≤5.0 = 1`<br>`speed_shift: boolean = true`<br>`pitch_shift: boolean = true`<br>`color: boolean = true`<br>`grain: boolean = true`<br>`url*: uri length≥1 length≤2083`<br>`vpn*: boolean` |
+| `Launch` | `url: uri length≥1 length≤2083 or null`<br>`vpn_confirmed: boolean = false`<br>`geoip: boolean = false` |
+| `MailCheck` | `recipient*: string length≤254 pattern ^[^@\s]+@[^@\s]+$`<br>`attempts: integer ≥1.0 ≤6.0 = 3`<br>`verify: boolean = false`<br>`vpn: boolean = false` |
+| `MainVideo` | `serial*: string pattern ^emulator-[0-9]{1,8}$`<br>`number*: integer ≥1.0 ≤5.0`<br>`slug*: string length≤100`<br>`action*: prepare/post`<br>`handle*: '@getpurelabs'` |
+| `Matrix` | `hooks: list[Clip] count≤24`<br>`body*: list[Clip] count≥1 count≤30`<br>`cta: Clip or null`<br>`voice_tracks: list[string] count≤24`<br>`variants: integer ≥1.0 ≤100.0 or null`<br>`music: string = ""`<br>`karaoke: boolean = true`<br>`transcript: string length≤8000 = ""`<br>`narration: string length≤8000 = ""`<br>`mode: voice_clone/edge/local = "local"`<br>`voice: string pattern ^[A-Za-z0-9-]{3,75}$ = "en-US-AriaNeural"`<br>`reference: string = ""`<br>`reference_text: string length≤1500 = ""`<br>`lipsync_avatar: /cli/remote = ""`<br>`consent: boolean = false` |
+| `Network` | `mode*: phone/settings/profile`<br>`serial: string length≤150 = ""` |
+
+</details>
+
+<details>
+<summary>Models O–Z · 18 schemas</summary>
+
+| Schema | Fields, types, limits and defaults |
+| --- | --- |
+| `OptimizerRequest` | `keyword*: string length≥1 length≤140`<br>`draft*: string length≥1 length≤101000`<br>`country: US/CA = "US"`<br>`device: desktop/mobile = "desktop"`<br>`source: offline/saved_urls/live = "offline"`<br>`engine: dataforseo/duckduckgo/bing = "dataforseo"`<br>`confirm: boolean = false`<br>`vpn: boolean = false` |
+| `Options` | `url*: string length≥8 length≤4096`<br>`max_urls: integer ≥1.0 ≤5000.0 = 100`<br>`max_depth: integer ≥0.0 ≤30.0 = 3`<br>`sitemap: string length≤4096 = ""`<br>`render_js: boolean = false`<br>`vpn: boolean = false`<br>`extractors: list[Extractor] count≤10` |
+| `Plan` | `keyword*: string length≥1 length≤120`<br>`model: string = ""`<br>`primary*: list[blogger/medium/telegraph/wordpress/wordpress_xmlrpc/ghost/webhook] count≥1 count≤4`<br>`supporting*: list[blogger/medium/telegraph/wordpress/wordpress_xmlrpc/ghost/webhook] count≥1 count≤4` |
+| `Preferences` | `values: map[string, string] or null` |
+| `Profile` | `profile_name*: string length≥1 length≤80`<br>`engine: camoufox/chromium = "camoufox"`<br>`user_agent: string length≤512 pattern ^[ -~]*$ = ""`<br>`viewport: string pattern ^[1-9]\d{2,3}x[1-9]\d{2,3}$ = "1280x800"`<br>`timezone: string = "America/Toronto"`<br>`locale: string pattern ^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,3}$ = "en-CA"`<br>`notes: string length≤1500 = ""`<br>`proxy_url: string length≤255 = ""`<br>`proxy_username: string length≤128 = ""`<br>`proxy_password: string length≤128 = ""`<br>`sticky_session: boolean = false` |
+| `Publication` | `confirm: boolean = false`<br>`vpn: boolean = false`<br>`profile: string = ""`<br>`url: string = ""`<br>`anchor: string length≤200 pattern ^[^\n\r]*$ = ""`<br>`target: string length≤2048 = ""`<br>`recipient: string length≤254 pattern ^(?:[^@\s]+@[^@\s]+)?$ = ""`<br>`indexnow: boolean = false` |
+| `Query` | `tool*: keywords/domain/gap/intersect/rank`<br>`domain: string = ""`<br>`keyword: string length≤140 = ""`<br>`competitors: list[string] count≤3`<br>`country: US/CA = "US"`<br>`device: desktop/mobile = "desktop"`<br>`confirm: boolean = false`<br>`vpn: boolean = false`<br>`include_links: boolean = false`<br>`engine: dataforseo/duckduckgo/bing or 'openpagerank' = "dataforseo"` |
+| `Request` | `keyword*: string length≥1 length≤120`<br>`page: string = ""`<br>`vpn: boolean = false`<br>`limit: integer ≥1.0 ≤30.0 = 8` |
+| `Schedule` | `target: string = "getpurelabs.com"`<br>`keywords: list[string] count≥1 count≤10`<br>`vpn: boolean = false`<br>`enabled*: boolean`<br>`authority: boolean = false`<br>`drafts: boolean = false`<br>`indexnow: boolean = false`<br>`placements: boolean = false` |
+| `Snapshot` | `format: json/netscape = "json"`<br>`values: map[string, string]`<br>`localStorage: map[string, string]`<br>`netscape: string length≤4096 = ""` |
+| `StatusRequest` | `urls*: list[string] count≥1 count≤30`<br>`proxies: boolean = false`<br>`vpn: boolean = false` |
+| `Step` | `action*: open/wait/click/type/scroll/screenshot/solve_captcha/if_selector_exists/retry/sms_otp/manual_challenge`<br>`else_goto_step: integer ≥1.0 ≤81.0 or null`<br>`max_retries: integer ≥0.0 ≤5.0 = 0`<br>`backoff_seconds: number ≥0.0 ≤60.0 = 1`<br>`value: string length≤4096 = ""`<br>`selector: string length≤600 = ""` |
+| `Stop` | `suppress: boolean = false` |
+| `Submission` | `confirm: boolean = false`<br>`vpn: boolean = false`<br>`profile: string = ""`<br>`url: string = ""`<br>`anchor: string length≤200 pattern ^[^\n\r]*$ = ""`<br>`target: string length≤2048 = ""`<br>`recipient: string length≤254 pattern ^(?:[^@\s]+@[^@\s]+)?$ = ""` |
+| `Task` | `dry: boolean = true`<br>`serial: string = "SIM"`<br>`confirm: boolean = false`<br>`profile_user_id: integer ≥0.0 = 0`<br>`platform: instagram/tiktok = "instagram"`<br>`story: boolean = true`<br>`duration_minutes: number ≥0.16666666666666666 ≤60.0 = 1`<br>`niche: string length≤150 = "fitness,wellness"`<br>`source: followers/commenters = "followers"`<br>`target_username: string pattern ^@?[A-Za-z0-9_][A-Za-z0-9_.]{0,29}$ = "demo"`<br>`spintax_dm_template: string length≥1 length≤600 = "{Hi&#124;Hello}! Visit getpurelabs.com"`<br>`max_actions: integer ≥1.0 ≤20.0 = 1` |
+| `Topic` | `keyword*: string length≥1 length≤140`<br>`model: string = ""`<br>`sitemap: string = ""`<br>`vpn: boolean = false`<br>`minimum: number = 3`<br>`maximum: number = 7` |
+| `ValidationError` | `loc*: list[string or integer]`<br>`msg*: string`<br>`type*: string`<br>`input: any`<br>`ctx: object` |
+| `Watch` | `platform*: Meta/TikTok`<br>`brand*: string length≥1 length≤120 pattern ^[^:/]+$` |
+
+</details>
+
+<details>
+<summary>Module-qualified names · 8 schemas</summary>
+
+| Schema | Fields, types, limits and defaults |
+| --- | --- |
+| `antidetect__workflow_builder__Run` | `csv_data: string length≤500000 = ""`<br>`name*: string`<br>`profile*: string`<br>`vpn: boolean = false` |
+| `autopilot__engine__Run` | `target: string = "getpurelabs.com"`<br>`keywords: list[string] count≥1 count≤10`<br>`vpn: boolean = false`<br>`kind*: daily/videos/fixer`<br>`url: uri length≥1 length≤2083 or null` |
+| `mobile_bot__scheduler__Sequence` | `dry: boolean = true`<br>`serial: string = "SIM"`<br>`confirm: boolean = false`<br>`profile_user_id: integer ≥0.0 = 0`<br>`platform: instagram/tiktok = "instagram"`<br>`story: boolean = true`<br>`duration_minutes: number ≥0.16666666666666666 ≤60.0 = 1`<br>`niche: string length≤150 = "fitness,wellness"`<br>`source: followers/commenters = "followers"`<br>`target_username: string pattern ^@?[A-Za-z0-9_][A-Za-z0-9_.]{0,29}$ = "demo"`<br>`spintax_dm_template: string length≥1 length≤600 = "{Hi&#124;Hello}! Visit getpurelabs.com"`<br>`max_actions: integer ≥1.0 ≤20.0 = 1`<br>`profiles*: list[integer] count≥1 count≤30`<br>`kind*: latest/warmup/outreach/progressive_warmup/publish_video`<br>`video: string length≤255 = ""`<br>`caption: string length≤1800 = ""`<br>`hashtags: string length≤300 = ""`<br>`day: integer ≥1.0 ≤14.0 = 1`<br>`contacts: list[string] count≤28`<br>`scheduled: number = 0`<br>`cycle: boolean = true`<br>`comment: string length≤250 = ""` |
+| `outreach_crm__api__Edit` | `email: string length≤254 = ""`<br>`stage*: Prospect/Contacted/Negotiating/Content Drafted/Live`<br>`notes: string length≤4000 = ""`<br>`draft: string length≤100000 = ""`<br>`placement: uri length≥1 length≤2083 or '' = ""`<br>`target: uri length≥1 length≤2083 or '' = ""`<br>`anchor: string length≤250 = ""` |
+| `outreach_crm__api__Harvest` | `campaign*: string length≥1 length≤200`<br>`urls: list[uri] count≤20`<br>`limit: integer ≥1.0 ≤20.0 = 5`<br>`vpn: boolean = false` |
+| `outreach_crm__api__Sequence` | `email*: string length≥1 length≤200`<br>`subject*: string length≥1 length≤180 pattern ^[^\n\r]+$`<br>`messages*: list[string] count≥1 count≤3`<br>`days: integer ≥1.0 ≤60.0 = 4`<br>`consent: boolean = false`<br>`confirm: boolean = false` |
+| `seo_engine__api__Edit` | `title*: string length≥1 length≤200 pattern ^[^\r\n]+$`<br>`meta*: string length≥1 length≤200`<br>`body*: string length≥1 length≤100000` |
+| `seo_engine__domain_research__Harvest` | `queries*: list[string] count≥1 count≤10`<br>`limit: integer ≥1.0 ≤100.0 = 20`<br>`use_proxy: boolean = false`<br>`vpn: boolean = false` |
+
+</details>
+
+## Function index
+
+Use this as a source map after locating a feature above. Each symbol opens its definition. The 618 entries cover module-level Python functions, classes and directly declared methods across the 63 modules with definitions. Test cases, nested helpers, imported functions and generated methods are excluded. Line links refer to the documented revision. After a refactor, search the linked file by symbol if line numbers move.
+
+Two files also carry important data without defining functions. [autopilot/editorial.py](autopilot/editorial.py) holds the approved article and caption records. [video_factory/__init__.py](video_factory/__init__.py) defines the shared `DATA` root. Review the editorial records, scheduling code and idempotency tests together before changing a slug.
+
+<details>
+<summary>Root · 9 definitions</summary>
+
+**[build_purestudio.py](build_purestudio.py)** · Create icons, compile the desktop helpers and assemble the app bundle.
+
+[`logo`](build_purestudio.py#L21)
+
+**[menubar_app.py](menubar_app.py)** · Connect the menu bar, engine launcher and embedded viewer.
+
+[`PureLabsMenuBarApp`](menubar_app.py#L16) · [`PureLabsMenuBarApp.__init__`](menubar_app.py#L17) · [`PureLabsMenuBarApp._engine`](menubar_app.py#L31) · [`PureLabsMenuBarApp.start_server`](menubar_app.py#L43) · [`PureLabsMenuBarApp.restart_server`](menubar_app.py#L47) · [`PureLabsMenuBarApp.open_studio`](menubar_app.py#L51) · [`PureLabsMenuBarApp.quit_app`](menubar_app.py#L55)
+
+**[verify_routes.py](verify_routes.py)** · Compare exercised method and path pairs with the FastAPI contract.
+
+[`main`](verify_routes.py#L8)
+
+</details>
+
+<details>
+<summary>dashboard · 45 definitions</summary>
+
+**[dashboard/app.py](dashboard/app.py)** · Lifecycle, origin checks, page routes, file serving and video job persistence.
+
+[`lifespan`](dashboard/app.py#L31) · [`run_workers`](dashboard/app.py#L44) · [`local_writes`](dashboard/app.py#L80) · [`query`](dashboard/app.py#L111) · [`init_db`](dashboard/app.py#L117) · [`update`](dashboard/app.py#L126) · [`run`](dashboard/app.py#L136) · [`Job`](dashboard/app.py#L155) · [`submit`](dashboard/app.py#L166) · [`jobs`](dashboard/app.py#L181) · [`video`](dashboard/app.py#L203) · [`home`](dashboard/app.py#L215) · [`growth`](dashboard/app.py#L220) · [`studio_workbench`](dashboard/app.py#L225) · [`fleet`](dashboard/app.py#L230) · [`video_factory`](dashboard/app.py#L235) · [`shell`](dashboard/app.py#L240) · [`style`](dashboard/app.py#L245) · [`mobile`](dashboard/app.py#L250) · [`browser_profiles`](dashboard/app.py#L255) · [`settings_page`](dashboard/app.py#L260) · [`ads_page`](dashboard/app.py#L269) · [`audit_page`](dashboard/app.py#L277) · [`outreach_page`](dashboard/app.py#L282) · [`studio`](dashboard/app.py#L298) · [`seo`](dashboard/app.py#L306) · [`Composition`](dashboard/app.py#L314) · [`media`](dashboard/app.py#L330) · [`batch_process`](dashboard/app.py#L337) · [`enqueue_video`](dashboard/app.py#L375) · [`subtitles`](dashboard/app.py#L412)
+
+**[dashboard/settings.py](dashboard/settings.py)** · Public settings view, input validation, credential files and service checks.
+
+[`bootstrap`](dashboard/settings.py#L50) · [`read`](dashboard/settings.py#L76) · [`protect_credentials`](dashboard/settings.py#L92) · [`capsolver_input_error`](dashboard/settings.py#L123) · [`save`](dashboard/settings.py#L132) · [`test_mail`](dashboard/settings.py#L206) · [`test_wordpress`](dashboard/settings.py#L241) · [`check_account`](dashboard/settings.py#L301) · [`probe`](dashboard/settings.py#L348) · [`check`](dashboard/settings.py#L399) · [`hide_callback_query`](dashboard/settings.py#L422) · [`wordpress_connect`](dashboard/settings.py#L437) · [`finish_wordpress`](dashboard/settings.py#L455) · [`wordpress_callback`](dashboard/settings.py#L483)
+
+</details>
+
+<details>
+<summary>autopilot · 121 definitions</summary>
+
+**[autopilot/authority_watch.py](autopilot/authority_watch.py)** · Save daily authority results and distinguish absent data from a failed request.
+
+[`check`](autopilot/authority_watch.py#L12)
+
+**[autopilot/bot_access.py](autopilot/bot_access.py)** · Evaluate crawler permissions against robots rules.
+
+[`_pages`](autopilot/bot_access.py#L21) · [`_policy`](autopilot/bot_access.py#L37) · [`check`](autopilot/bot_access.py#L48)
+
+**[autopilot/campaigns.py](autopilot/campaigns.py)** · Claim hourly checks, rotate targets and summarize results.
+
+[`_eligible`](autopilot/campaigns.py#L40) · [`_enabled`](autopilot/campaigns.py#L46) · [`_clock`](autopilot/campaigns.py#L52) · [`_claim`](autopilot/campaigns.py#L59) · [`overview`](autopilot/campaigns.py#L74) · [`targets`](autopilot/campaigns.py#L82) · [`run_due`](autopilot/campaigns.py#L97) · [`worker`](autopilot/campaigns.py#L143)
+
+**[autopilot/distribution.py](autopilot/distribution.py)** · Coordinate the fixed editorial calendar, receipts and handoff of approved videos.
+
+[`enable_links`](autopilot/distribution.py#L19) · [`record_published`](autopilot/distribution.py#L29) · [`register_clips`](autopilot/distribution.py#L42) · [`setup`](autopilot/distribution.py#L57) · [`main`](autopilot/distribution.py#L99)
+
+**[autopilot/earned.py](autopilot/earned.py)** · Maintain verified referring edges and query the citation graph.
+
+[`_init`](autopilot/earned.py#L39) · [`_page`](autopilot/earned.py#L47) · [`_domain`](autopilot/earned.py#L56) · [`_direct`](autopilot/earned.py#L60) · [`_matches`](autopilot/earned.py#L64) · [`_observations`](autopilot/earned.py#L69) · [`_fresh`](autopilot/earned.py#L93) · [`_referrers`](autopilot/earned.py#L100) · [`_paths`](autopilot/earned.py#L123) · [`summary`](autopilot/earned.py#L190) · [`register`](autopilot/earned.py#L194) · [`_claim`](autopilot/earned.py#L226) · [`_read`](autopilot/earned.py#L238) · [`_result`](autopilot/earned.py#L253) · [`check`](autopilot/earned.py#L265)
+
+**[autopilot/engine.py](autopilot/engine.py)** · Store the plan, claim runs, coordinate steps and build dashboard state.
+
+[`Plan`](autopilot/engine.py#L40) · [`Plan.domain`](autopilot/engine.py#L49) · [`Plan.terms`](autopilot/engine.py#L54) · [`Schedule`](autopilot/engine.py#L60) · [`Run`](autopilot/engine.py#L68) · [`database`](autopilot/engine.py#L74) · [`options`](autopilot/engine.py#L99) · [`active`](autopilot/engine.py#L108) · [`status`](autopilot/engine.py#L122) · [`overview`](autopilot/engine.py#L142) · [`insert`](autopilot/engine.py#L206) · [`start_pure_growth`](autopilot/engine.py#L213) · [`schedule`](autopilot/engine.py#L237) · [`enqueue`](autopilot/engine.py#L267) · [`log`](autopilot/engine.py#L293) · [`research`](autopilot/engine.py#L301) · [`research_term`](autopilot/engine.py#L327) · [`fixes`](autopilot/engine.py#L383) · [`audit_site`](autopilot/engine.py#L415) · [`daily_step`](autopilot/engine.py#L503) · [`videos`](autopilot/engine.py#L519) · [`claim`](autopilot/engine.py#L553) · [`tick`](autopilot/engine.py#L581) · [`recover`](autopilot/engine.py#L638) · [`worker`](autopilot/engine.py#L653)
+
+**[autopilot/link_watch.py](autopilot/link_watch.py)** · Revisit saved placements and reconcile their verification evidence.
+
+[`_init`](autopilot/link_watch.py#L35) · [`_public`](autopilot/link_watch.py#L45) · [`_records`](autopilot/link_watch.py#L58) · [`summary`](autopilot/link_watch.py#L80) · [`_claim`](autopilot/link_watch.py#L103) · [`_fetch`](autopilot/link_watch.py#L114) · [`_inspect`](autopilot/link_watch.py#L125) · [`_result`](autopilot/link_watch.py#L159) · [`_record`](autopilot/link_watch.py#L175) · [`check`](autopilot/link_watch.py#L192)
+
+**[autopilot/page_changes.py](autopilot/page_changes.py)** · Compare public audit snapshots, queue changes and reconcile notifications.
+
+[`delivery_summary`](autopilot/page_changes.py#L22) · [`_eligible`](autopilot/page_changes.py#L61) · [`_signature`](autopilot/page_changes.py#L79) · [`_candidates`](autopilot/page_changes.py#L88) · [`_stage`](autopilot/page_changes.py#L156) · [`_discard`](autopilot/page_changes.py#L184) · [`_queue`](autopilot/page_changes.py#L194) · [`check`](autopilot/page_changes.py#L228)
+
+**[autopilot/private_drafts.py](autopilot/private_drafts.py)** · Turn eligible observations into private, deduplicated drafts.
+
+[`_words`](autopilot/private_drafts.py#L106) · [`_duplicate`](autopilot/private_drafts.py#L113) · [`_known`](autopilot/private_drafts.py#L123) · [`_available`](autopilot/private_drafts.py#L130) · [`remaining`](autopilot/private_drafts.py#L149) · [`_local_url`](autopilot/private_drafts.py#L159) · [`_installed`](autopilot/private_drafts.py#L169) · [`_select`](autopilot/private_drafts.py#L178) · [`_compose`](autopilot/private_drafts.py#L195) · [`_save`](autopilot/private_drafts.py#L225) · [`check`](autopilot/private_drafts.py#L245)
+
+**[autopilot/proposals.py](autopilot/proposals.py)** · Rank local page analysis for the activity log.
+
+[`collect`](autopilot/proposals.py#L11)
+
+**[autopilot/referral_search.py](autopilot/referral_search.py)** · Discover potential references and group publishing domains.
+
+[`publisher`](autopilot/referral_search.py#L19) · [`_page`](autopilot/referral_search.py#L30) · [`discover`](autopilot/referral_search.py#L39)
+
+**[autopilot/research_shorts.py](autopilot/research_shorts.py)** · Build the approved educational video assets and captions.
+
+[`Scene`](autopilot/research_shorts.py#L24) · [`_font`](autopilot/research_shorts.py#L87) · [`_text`](autopilot/research_shorts.py#L97) · [`_ease`](autopilot/research_shorts.py#L106) · [`_mark`](autopilot/research_shorts.py#L111) · [`_table`](autopilot/research_shorts.py#L117) · [`_figure`](autopilot/research_shorts.py#L133) · [`_frame`](autopilot/research_shorts.py#L209) · [`_encoder`](autopilot/research_shorts.py#L242) · [`_render`](autopilot/research_shorts.py#L253) · [`_digest`](autopilot/research_shorts.py#L273) · [`render_all`](autopilot/research_shorts.py#L278)
+
+**[autopilot/tiktok.py](autopilot/tiktok.py)** · Resolve Main clips and protect single attempts with claims and receipts.
+
+[`_asset`](autopilot/tiktok.py#L24) · [`status`](autopilot/tiktok.py#L39) · [`_record`](autopilot/tiktok.py#L49) · [`run`](autopilot/tiktok.py#L54) · [`main`](autopilot/tiktok.py#L79)
+
+**[autopilot/wp_calendar.py](autopilot/wp_calendar.py)** · Reconcile approved WordPress.com articles with the remote calendar.
+
+[`CalendarError`](autopilot/wp_calendar.py#L40) · [`_body`](autopilot/wp_calendar.py#L44) · [`_normalized`](autopilot/wp_calendar.py#L48) · [`_field`](autopilot/wp_calendar.py#L58) · [`_stamp`](autopilot/wp_calendar.py#L63) · [`_verify`](autopilot/wp_calendar.py#L68) · [`_read`](autopilot/wp_calendar.py#L94) · [`_preflight`](autopilot/wp_calendar.py#L101) · [`_public_story`](autopilot/wp_calendar.py#L116) · [`_find`](autopilot/wp_calendar.py#L126) · [`_create`](autopilot/wp_calendar.py#L147) · [`_record`](autopilot/wp_calendar.py#L168) · [`enroll`](autopilot/wp_calendar.py#L185) · [`main`](autopilot/wp_calendar.py#L235)
+
+</details>
+
+<details>
+<summary>seo_engine · 128 definitions</summary>
+
+**[seo_engine/api.py](seo_engine/api.py)** · Orchestrate research, draft editing, rendering, publishing and confirmation.
+
+[`Topic`](seo_engine/api.py#L20) · [`Edit`](seo_engine/api.py#L30) · [`Submission`](seo_engine/api.py#L37) · [`Publication`](seo_engine/api.py#L47) · [`run`](seo_engine/api.py#L51) · [`logs`](seo_engine/api.py#L66) · [`state`](seo_engine/api.py#L71) · [`results`](seo_engine/api.py#L87) · [`collect`](seo_engine/api.py#L95) · [`generate`](seo_engine/api.py#L108) · [`draft`](seo_engine/api.py#L113) · [`edit`](seo_engine/api.py#L121) · [`download`](seo_engine/api.py#L136) · [`queue_publication`](seo_engine/api.py#L148) · [`publish`](seo_engine/api.py#L170) · [`notify`](seo_engine/api.py#L207) · [`MailCheck`](seo_engine/api.py#L213) · [`confirmation`](seo_engine/api.py#L221)
+
+**[seo_engine/authority.py](seo_engine/authority.py)** · Look up authority metrics and interpret provider status.
+
+[`_headers`](seo_engine/authority.py#L13) · [`_payload`](seo_engine/authority.py#L20) · [`test_key`](seo_engine/authority.py#L53) · [`_score`](seo_engine/authority.py#L82) · [`_count`](seo_engine/authority.py#L88) · [`report`](seo_engine/authority.py#L94)
+
+**[seo_engine/content_generator.py](seo_engine/content_generator.py)** · Access local text generation, parse content and build drafts.
+
+[`ollama_url`](seo_engine/content_generator.py#L10) · [`schema`](seo_engine/content_generator.py#L19) · [`models`](seo_engine/content_generator.py#L28) · [`template`](seo_engine/content_generator.py#L41) · [`generate`](seo_engine/content_generator.py#L64)
+
+**[seo_engine/domain_research.py](seo_engine/domain_research.py)** · Analyze domains, store research targets and run batch lookups.
+
+[`Request`](seo_engine/domain_research.py#L21) · [`init`](seo_engine/domain_research.py#L28) · [`listing`](seo_engine/domain_research.py#L34) · [`links`](seo_engine/domain_research.py#L39) · [`inspect`](seo_engine/domain_research.py#L60) · [`scan`](seo_engine/domain_research.py#L102) · [`StatusRequest`](seo_engine/domain_research.py#L150) · [`check`](seo_engine/domain_research.py#L157) · [`Harvest`](seo_engine/domain_research.py#L185) · [`targets`](seo_engine/domain_research.py#L192) · [`harvested`](seo_engine/domain_research.py#L199) · [`harvest`](seo_engine/domain_research.py#L204) · [`Bulk`](seo_engine/domain_research.py#L244) · [`expand`](seo_engine/domain_research.py#L254) · [`check_chain`](seo_engine/domain_research.py#L276) · [`rdap`](seo_engine/domain_research.py#L340) · [`bulk`](seo_engine/domain_research.py#L397) · [`organic_target`](seo_engine/domain_research.py#L419) · [`parse_organic`](seo_engine/domain_research.py#L455) · [`public_search_client`](seo_engine/domain_research.py#L487) · [`free_serp`](seo_engine/domain_research.py#L503) · [`free_keywords`](seo_engine/domain_research.py#L516)
+
+**[seo_engine/indexnow.py](seo_engine/indexnow.py)** · Prepare and validate IndexNow requests.
+
+[`valid_host`](seo_engine/indexnow.py#L11) · [`verify_key`](seo_engine/indexnow.py#L26)
+
+**[seo_engine/intel.py](seo_engine/intel.py)** · Search reports, ranking, caching and optimization.
+
+[`init`](seo_engine/intel.py#L24) · [`credentials`](seo_engine/intel.py#L50) · [`Query`](seo_engine/intel.py#L61) · [`Query.validate_query`](seo_engine/intel.py#L77) · [`domain_name`](seo_engine/intel.py#L95) · [`call`](seo_engine/intel.py#L104) · [`client`](seo_engine/intel.py#L117) · [`organic`](seo_engine/intel.py#L126) · [`metrics`](seo_engine/intel.py#L144) · [`report`](seo_engine/intel.py#L156) · [`saved_report`](seo_engine/intel.py#L284) · [`search`](seo_engine/intel.py#L294) · [`tracking`](seo_engine/intel.py#L373) · [`pause`](seo_engine/intel.py#L386) · [`rank_tick`](seo_engine/intel.py#L392) · [`worker`](seo_engine/intel.py#L454) · [`OptimizerRequest`](seo_engine/intel.py#L469) · [`content_profile`](seo_engine/intel.py#L496) · [`optimizer_pages`](seo_engine/intel.py#L540) · [`optimizer_report`](seo_engine/intel.py#L586) · [`optimize`](seo_engine/intel.py#L647)
+
+**[seo_engine/keyword_research.py](seo_engine/keyword_research.py)** · Collect keyword and result data.
+
+[`public_host`](seo_engine/keyword_research.py#L13) · [`fetch`](seo_engine/keyword_research.py#L23) · [`questions`](seo_engine/keyword_research.py#L37) · [`research`](seo_engine/keyword_research.py#L43)
+
+**[seo_engine/store.py](seo_engine/store.py)** · Read configuration and maintain SEO data and events.
+
+[`settings`](seo_engine/store.py#L20) · [`setting`](seo_engine/store.py#L35) · [`query`](seo_engine/store.py#L39) · [`init`](seo_engine/store.py#L45) · [`log`](seo_engine/store.py#L56) · [`draft`](seo_engine/store.py#L60)
+
+**[seo_engine/syndicator.py](seo_engine/syndicator.py)** · Serialize articles for destination services and process mail or discovery responses.
+
+[`requirements`](seo_engine/syndicator.py#L42) · [`required`](seo_engine/syndicator.py#L48) · [`export`](seo_engine/syndicator.py#L59) · [`nodes`](seo_engine/syndicator.py#L76) · [`ghost_token`](seo_engine/syndicator.py#L96) · [`endpoint`](seo_engine/syndicator.py#L112) · [`inject_anchor`](seo_engine/syndicator.py#L125) · [`api_publish`](seo_engine/syndicator.py#L147) · [`medium`](seo_engine/syndicator.py#L251) · [`publish`](seo_engine/syndicator.py#L308) · [`notify`](seo_engine/syndicator.py#L334) · [`confirmation_links`](seo_engine/syndicator.py#L417) · [`poll_mail`](seo_engine/syndicator.py#L475) · [`poll_confirmation`](seo_engine/syndicator.py#L500) · [`verify_confirmation`](seo_engine/syndicator.py#L510)
+
+**[seo_engine/tiered_campaign.py](seo_engine/tiered_campaign.py)** · Plan dependencies and run publication and indexing queues.
+
+[`Plan`](seo_engine/tiered_campaign.py#L32) · [`Confirm`](seo_engine/tiered_campaign.py#L39) · [`Drip`](seo_engine/tiered_campaign.py#L45) · [`init`](seo_engine/tiered_campaign.py#L55) · [`placements`](seo_engine/tiered_campaign.py#L65) · [`listing`](seo_engine/tiered_campaign.py#L78) · [`create`](seo_engine/tiered_campaign.py#L98) · [`schedule`](seo_engine/tiered_campaign.py#L126) · [`advance`](seo_engine/tiered_campaign.py#L159) · [`drip_tick`](seo_engine/tiered_campaign.py#L232) · [`drip_worker`](seo_engine/tiered_campaign.py#L309) · [`IndexBatch`](seo_engine/tiered_campaign.py#L330) · [`init_index`](seo_engine/tiered_campaign.py#L337) · [`indexing`](seo_engine/tiered_campaign.py#L345) · [`site_url`](seo_engine/tiered_campaign.py#L351) · [`enqueue_index`](seo_engine/tiered_campaign.py#L363) · [`manage_index`](seo_engine/tiered_campaign.py#L391) · [`google_token`](seo_engine/tiered_campaign.py#L414) · [`notify_batch`](seo_engine/tiered_campaign.py#L449) · [`index_tick`](seo_engine/tiered_campaign.py#L483) · [`index_worker`](seo_engine/tiered_campaign.py#L524)
+
+**[seo_engine/wordpress.py](seo_engine/wordpress.py)** · Handle site-specific WordPress connection details.
+
+[`hosted`](seo_engine/wordpress.py#L11) · [`valid_base`](seo_engine/wordpress.py#L18) · [`connection`](seo_engine/wordpress.py#L41)
+
+**[seo_engine/wp_oauth.py](seo_engine/wp_oauth.py)** · Validate local authorization and exchange the pending session for access.
+
+[`Attempt`](seo_engine/wp_oauth.py#L25) · [`fingerprint`](seo_engine/wp_oauth.py#L37) · [`begin`](seo_engine/wp_oauth.py#L42) · [`consume`](seo_engine/wp_oauth.py#L69) · [`exchange`](seo_engine/wp_oauth.py#L79)
+
+</details>
+
+<details>
+<summary>site_auditor · 46 definitions</summary>
+
+**[site_auditor/api.py](site_auditor/api.py)** · Manage asynchronous crawls, report filters, exports and comparison requests.
+
+[`lifespan`](site_auditor/api.py#L16) · [`Options`](site_auditor/api.py#L31) · [`Options.unique_names`](site_auditor/api.py#L43) · [`start`](site_auditor/api.py#L50) · [`history`](site_auditor/api.py#L73) · [`lookup`](site_auditor/api.py#L78) · [`stop`](site_auditor/api.py#L87) · [`results`](site_auditor/api.py#L96) · [`detail`](site_auditor/api.py#L101) · [`export`](site_auditor/api.py#L110) · [`compare`](site_auditor/api.py#L120)
+
+**[site_auditor/crawler.py](site_auditor/crawler.py)** · Discover pages, enforce crawl boundaries and record responses.
+
+[`normalize`](site_auditor/crawler.py#L43) · [`validate`](site_auditor/crawler.py#L56) · [`same_site`](site_auditor/crawler.py#L69) · [`_check_html_privacy`](site_auditor/crawler.py#L73) · [`extract`](site_auditor/crawler.py#L92) · [`Blocked`](site_auditor/crawler.py#L151) · [`Crawler`](site_auditor/crawler.py#L155) · [`Crawler.__init__`](site_auditor/crawler.py#L156) · [`Crawler.request`](site_auditor/crawler.py#L168) · [`Crawler.rules`](site_auditor/crawler.py#L190) · [`Crawler.fetch`](site_auditor/crawler.py#L208) · [`Crawler.compare`](site_auditor/crawler.py#L238) · [`Crawler.render`](site_auditor/crawler.py#L286) · [`Crawler.visit`](site_auditor/crawler.py#L328) · [`Crawler.crawl`](site_auditor/crawler.py#L361) · [`Crawler.run`](site_auditor/crawler.py#L408)
+
+**[site_auditor/extractors.py](site_auditor/extractors.py)** · Extract requested structured fields from pages.
+
+[`Extractor`](site_auditor/extractors.py#L12) · [`Extractor.validate_rule`](site_auditor/extractors.py#L20) · [`value`](site_auditor/extractors.py#L43) · [`extract`](site_auditor/extractors.py#L51)
+
+**[site_auditor/report.py](site_auditor/report.py)** · Store crawl evidence, classify issues and assemble reports.
+
+[`Page`](site_auditor/report.py#L14) · [`database`](site_auditor/report.py#L46) · [`init`](site_auditor/report.py#L52) · [`query`](site_auditor/report.py#L77) · [`start`](site_auditor/report.py#L82) · [`save`](site_auditor/report.py#L90) · [`finish`](site_auditor/report.py#L116) · [`filters`](site_auditor/report.py#L159) · [`results`](site_auditor/report.py#L170) · [`detail`](site_auditor/report.py#L189) · [`csv_rows`](site_auditor/report.py#L215) · [`diff`](site_auditor/report.py#L252)
+
+**[site_auditor/robots.py](site_auditor/robots.py)** · Interpret crawler rules and sitemap hints.
+
+[`Robots`](site_auditor/robots.py#L9) · [`Robots.__init__`](site_auditor/robots.py#L10) · [`Robots.allows`](site_auditor/robots.py#L42)
+
+</details>
+
+<details>
+<summary>outreach_crm · 43 definitions</summary>
+
+**[outreach_crm/api.py](outreach_crm/api.py)** · Validate prospect edits, drafts, sequences and verification requests.
+
+[`Form`](outreach_crm/api.py#L27) · [`Harvest`](outreach_crm/api.py#L31) · [`Edit`](outreach_crm/api.py#L38) · [`Edit.validate_email`](outreach_crm/api.py#L49) · [`Draft`](outreach_crm/api.py#L55) · [`Sequence`](outreach_crm/api.py#L60) · [`Stop`](outreach_crm/api.py#L69) · [`Check`](outreach_crm/api.py#L73) · [`Citation`](outreach_crm/api.py#L77) · [`Citation.digits`](outreach_crm/api.py#L85) · [`prospect`](outreach_crm/api.py#L91) · [`check_vpn`](outreach_crm/api.py#L98) · [`state`](outreach_crm/api.py#L104) · [`harvest`](outreach_crm/api.py#L115) · [`save`](outreach_crm/api.py#L148) · [`draft`](outreach_crm/api.py#L180) · [`schedule`](outreach_crm/api.py#L226) · [`stop_sequence`](outreach_crm/api.py#L256) · [`require_ok`](outreach_crm/api.py#L272) · [`report`](outreach_crm/api.py#L279) · [`check_link`](outreach_crm/api.py#L297) · [`citation`](outreach_crm/api.py#L314) · [`Diversity`](outreach_crm/api.py#L328) · [`save_threshold`](outreach_crm/api.py#L334) · [`anchor_shares`](outreach_crm/api.py#L344) · [`export_placements`](outreach_crm/api.py#L349)
+
+**[outreach_crm/db.py](outreach_crm/db.py)** · Create the CRM database and supply transaction helpers.
+
+[`connection`](outreach_crm/db.py#L10) · [`query`](outreach_crm/db.py#L35)
+
+**[outreach_crm/mailer.py](outreach_crm/mailer.py)** · Claim eligible messages, check suppression and record SMTP outcomes.
+
+[`config`](outreach_crm/mailer.py#L22) · [`deliver`](outreach_crm/mailer.py#L33) · [`tick`](outreach_crm/mailer.py#L53) · [`worker`](outreach_crm/mailer.py#L90)
+
+**[outreach_crm/placements.py](outreach_crm/placements.py)** · Report confirmed placements and anchor diversity.
+
+[`normalized`](outreach_crm/placements.py#L14) · [`live`](outreach_crm/placements.py#L18) · [`settings`](outreach_crm/placements.py#L28) · [`summary`](outreach_crm/placements.py#L33) · [`export`](outreach_crm/placements.py#L60)
+
+**[outreach_crm/research.py](outreach_crm/research.py)** · Analyze publisher pages, placement evidence and citation details.
+
+[`discover`](outreach_crm/research.py#L18) · [`page`](outreach_crm/research.py#L25) · [`emails`](outreach_crm/research.py#L34) · [`contacts`](outreach_crm/research.py#L45) · [`placement`](outreach_crm/research.py#L65) · [`citation`](outreach_crm/research.py#L90)
+
+</details>
+
+<details>
+<summary>ad_swipe · 26 definitions</summary>
+
+**[ad_swipe/api.py](ad_swipe/api.py)** · Manage watches, saved references, assets, briefs and remix preparation.
+
+[`query`](ad_swipe/api.py#L27) · [`Organize`](ad_swipe/api.py#L44) · [`CreativeEdit`](ad_swipe/api.py#L50) · [`Watch`](ad_swipe/api.py#L54) · [`Capture`](ad_swipe/api.py#L60) · [`labels`](ad_swipe/api.py#L68) · [`save`](ad_swipe/api.py#L73) · [`state`](ad_swipe/api.py#L115) · [`watch`](ad_swipe/api.py#L123) · [`forget`](ad_swipe/api.py#L133) · [`collect`](ad_swipe/api.py#L139) · [`find`](ad_swipe/api.py#L182) · [`asset`](ad_swipe/api.py#L190) · [`organize`](ad_swipe/api.py#L199) · [`brief`](ad_swipe/api.py#L210) · [`remix`](ad_swipe/api.py#L242)
+
+**[ad_swipe/capture.py](ad_swipe/capture.py)** · Capture reference metadata and local media.
+
+[`source_url`](ad_swipe/capture.py#L19) · [`public_url`](ad_swipe/capture.py#L52) · [`pause`](ad_swipe/capture.py#L82) · [`phone`](ad_swipe/capture.py#L86) · [`session`](ad_swipe/capture.py#L98) · [`visit`](ad_swipe/capture.py#L143) · [`meta_media`](ad_swipe/capture.py#L177) · [`android_media`](ad_swipe/capture.py#L197) · [`extension`](ad_swipe/capture.py#L232) · [`collect`](ad_swipe/capture.py#L248)
+
+</details>
+
+<details>
+<summary>video_factory · 37 definitions</summary>
+
+**[video_factory/api.py](video_factory/api.py)** · Prepare media ingest and matrix jobs, previews and subtitle downloads.
+
+[`Clip`](video_factory/api.py#L27) · [`Clip.from_name`](video_factory/api.py#L35) · [`Clip.trim`](video_factory/api.py#L39) · [`Matrix`](video_factory/api.py#L45) · [`Matrix.single_clips`](video_factory/api.py#L75) · [`plan`](video_factory/api.py#L83) · [`process`](video_factory/api.py#L120) · [`matrix`](video_factory/api.py#L152) · [`preview`](video_factory/api.py#L170) · [`captions`](video_factory/api.py#L177) · [`Ingest`](video_factory/api.py#L193) · [`Ingest.single_source`](video_factory/api.py#L201) · [`validate_source_url`](video_factory/api.py#L207) · [`imported_video`](video_factory/api.py#L229) · [`ingest`](video_factory/api.py#L253)
+
+**[video_factory/caption_and_compose.py](video_factory/caption_and_compose.py)** · Select media, produce audio and captions, and run the render pipeline.
+
+[`files`](video_factory/caption_and_compose.py#L23) · [`ffmpeg`](video_factory/caption_and_compose.py#L36) · [`recognize`](video_factory/caption_and_compose.py#L49) · [`stamp`](video_factory/caption_and_compose.py#L67) · [`word_timings`](video_factory/caption_and_compose.py#L74) · [`groups`](video_factory/caption_and_compose.py#L98) · [`subtitles`](video_factory/caption_and_compose.py#L107) · [`transcribe`](video_factory/caption_and_compose.py#L119) · [`duck_music`](video_factory/caption_and_compose.py#L124) · [`lipsync_avatar`](video_factory/caption_and_compose.py#L133) · [`compose`](video_factory/caption_and_compose.py#L183)
+
+**[video_factory/scraper.py](video_factory/scraper.py)** · Handle supported source downloads and file selection.
+
+[`download`](video_factory/scraper.py#L11)
+
+**[video_factory/timeline.py](video_factory/timeline.py)** · Validate the edit specification and construct timeline operations.
+
+[`ass_time`](video_factory/timeline.py#L26) · [`karaoke`](video_factory/timeline.py#L33) · [`join`](video_factory/timeline.py#L61) · [`grade`](video_factory/timeline.py#L115) · [`render`](video_factory/timeline.py#L127)
+
+**[video_factory/tts_captions.py](video_factory/tts_captions.py)** · Coordinate speech providers, timing and subtitle generation.
+
+[`local_voice`](video_factory/tts_captions.py#L12) · [`voiceover`](video_factory/tts_captions.py#L53)
+
+**[video_factory/uniqueizer.py](video_factory/uniqueizer.py)** · Apply optional video, color and audio transformations.
+
+[`process`](video_factory/uniqueizer.py#L12)
+
+**[video_factory/whisper_worker.py](video_factory/whisper_worker.py)** · Perform isolated speech recognition.
+
+[`transcribe`](video_factory/whisper_worker.py#L8) · [`main`](video_factory/whisper_worker.py#L45)
+
+</details>
+
+<details>
+<summary>antidetect · 58 definitions</summary>
+
+**[antidetect/captcha_adapter.py](antidetect/captcha_adapter.py)** · Optional external image service integration.
+
+[`_decode_image`](antidetect/captcha_adapter.py#L13) · [`resolve_captcha`](antidetect/captcha_adapter.py#L21)
+
+**[antidetect/profile_manager.py](antidetect/profile_manager.py)** · Store browser profiles and control their lifecycle.
+
+[`Profile`](antidetect/profile_manager.py#L35) · [`Profile.check_zone`](antidetect/profile_manager.py#L51) · [`Launch`](antidetect/profile_manager.py#L59) · [`Profiles`](antidetect/profile_manager.py#L65) · [`Profiles.__init__`](antidetect/profile_manager.py#L66) · [`Profiles.sql`](antidetect/profile_manager.py#L93) · [`Profiles.log`](antidetect/profile_manager.py#L98) · [`Profiles.get`](antidetect/profile_manager.py#L105) · [`Profiles.create`](antidetect/profile_manager.py#L121) · [`Profiles.listing`](antidetect/profile_manager.py#L149) · [`Profiles.delete`](antidetect/profile_manager.py#L155) · [`Profiles.stop_unused_bridge`](antidetect/profile_manager.py#L167) · [`Profiles.network_config`](antidetect/profile_manager.py#L171) · [`Profiles.launch`](antidetect/profile_manager.py#L200) · [`Profiles.close`](antidetect/profile_manager.py#L288) · [`Profiles.shutdown`](antidetect/profile_manager.py#L298) · [`public_profile`](antidetect/profile_manager.py#L311) · [`profiles`](antidetect/profile_manager.py#L322) · [`logs`](antidetect/profile_manager.py#L327) · [`create`](antidetect/profile_manager.py#L332) · [`launch`](antidetect/profile_manager.py#L337) · [`close`](antidetect/profile_manager.py#L343) · [`check_ip`](antidetect/profile_manager.py#L349) · [`delete`](antidetect/profile_manager.py#L385) · [`solve_captcha`](antidetect/profile_manager.py#L391) · [`Preferences`](antidetect/profile_manager.py#L402) · [`Preferences.validate_values`](antidetect/profile_manager.py#L408) · [`preferences`](antidetect/profile_manager.py#L422) · [`Snapshot`](antidetect/profile_manager.py#L458) · [`storefront`](antidetect/profile_manager.py#L465) · [`portable`](antidetect/profile_manager.py#L476) · [`export_snapshot`](antidetect/profile_manager.py#L488) · [`import_snapshot`](antidetect/profile_manager.py#L519) · [`Network`](antidetect/profile_manager.py#L556) · [`bind_network`](antidetect/profile_manager.py#L562)
+
+**[antidetect/session_helpers.py](antidetect/session_helpers.py)** · Provide navigation, manual review and image recognition helpers.
+
+[`_get_ocr`](antidetect/session_helpers.py#L14) · [`solve_image_captcha`](antidetect/session_helpers.py#L20) · [`step_delay`](antidetect/session_helpers.py#L33) · [`smooth_scroll`](antidetect/session_helpers.py#L39) · [`destination`](antidetect/session_helpers.py#L43) · [`navigate`](antidetect/session_helpers.py#L50) · [`manual_check`](antidetect/session_helpers.py#L65)
+
+**[antidetect/workflow_builder.py](antidetect/workflow_builder.py)** · Represent and execute browser tasks with logs and screenshots.
+
+[`Step`](antidetect/workflow_builder.py#L21) · [`Step.aliases`](antidetect/workflow_builder.py#L43) · [`Step.valid`](antidetect/workflow_builder.py#L56) · [`Flow`](antidetect/workflow_builder.py#L85) · [`Flow.check_targets`](antidetect/workflow_builder.py#L90) · [`datasets`](antidetect/workflow_builder.py#L111) · [`Run`](antidetect/workflow_builder.py#L152) · [`sql`](antidetect/workflow_builder.py#L159) · [`listing`](antidetect/workflow_builder.py#L166) · [`save`](antidetect/workflow_builder.py#L174) · [`run`](antidetect/workflow_builder.py#L184) · [`screenshot`](antidetect/workflow_builder.py#L314) · [`Batch`](antidetect/workflow_builder.py#L328) · [`run_batch`](antidetect/workflow_builder.py#L337)
+
+</details>
+
+<details>
+<summary>mobile_bot · 105 definitions</summary>
+
+**[mobile_bot/api.py](mobile_bot/api.py)** · Expose device controls, checks and the dedicated Main action.
+
+[`Task`](mobile_bot/api.py#L13) · [`MainVideo`](mobile_bot/api.py#L30) · [`main_clips`](mobile_bot/api.py#L40) · [`share_main_clip`](mobile_bot/api.py#L66) · [`devices`](mobile_bot/api.py#L97) · [`device_network`](mobile_bot/api.py#L105) · [`Clone`](mobile_bot/api.py#L112) · [`clone`](mobile_bot/api.py#L119) · [`logs`](mobile_bot/api.py#L136) · [`execute`](mobile_bot/api.py#L141) · [`start`](mobile_bot/api.py#L177)
+
+**[mobile_bot/brand_share.py](mobile_bot/brand_share.py)** · Stage approved assets and verify the selected Android destination.
+
+[`BrandShareError`](mobile_bot/brand_share.py#L24) · [`_clip`](mobile_bot/brand_share.py#L28) · [`_require_main`](mobile_bot/brand_share.py#L46) · [`_main`](mobile_bot/brand_share.py#L52) · [`_stage`](mobile_bot/brand_share.py#L79) · [`_media_uri`](mobile_bot/brand_share.py#L101) · [`stage_main`](mobile_bot/brand_share.py#L117) · [`_claim`](mobile_bot/brand_share.py#L128) · [`share_main`](mobile_bot/brand_share.py#L138) · [`_dispatch`](mobile_bot/brand_share.py#L149)
+
+**[mobile_bot/device_manager.py](mobile_bot/device_manager.py)** · Enumerate and select devices and users and check connectivity.
+
+[`events`](mobile_bot/device_manager.py#L17) · [`profiles`](mobile_bot/device_manager.py#L36) · [`shell`](mobile_bot/device_manager.py#L46) · [`usb_devices`](mobile_bot/device_manager.py#L55) · [`devices`](mobile_bot/device_manager.py#L63) · [`connect`](mobile_bot/device_manager.py#L104) · [`cellular`](mobile_bot/device_manager.py#L115) · [`network_info`](mobile_bot/device_manager.py#L130) · [`rotate`](mobile_bot/device_manager.py#L187) · [`device_lock`](mobile_bot/device_manager.py#L218) · [`active_devices`](mobile_bot/device_manager.py#L223) · [`clone_app`](mobile_bot/device_manager.py#L228) · [`tether_interface`](mobile_bot/device_manager.py#L250)
+
+**[mobile_bot/main_controls.py](mobile_bot/main_controls.py)** · Inspect Android UI state and enforce account and action requirements.
+
+[`ControlError`](mobile_bot/main_controls.py#L25) · [`_labels`](mobile_bot/main_controls.py#L29) · [`_point`](mobile_bot/main_controls.py#L33) · [`_one`](mobile_bot/main_controls.py#L41) · [`_button`](mobile_bot/main_controls.py#L47) · [`Controls`](mobile_bot/main_controls.py#L55) · [`Controls.__init__`](mobile_bot/main_controls.py#L56) · [`Controls._run`](mobile_bot/main_controls.py#L63) · [`Controls._focus`](mobile_bot/main_controls.py#L69) · [`Controls.check_session`](mobile_bot/main_controls.py#L88) · [`Controls._pid`](mobile_bot/main_controls.py#L93) · [`Controls._screen`](mobile_bot/main_controls.py#L99) · [`Controls._tap`](mobile_bot/main_controls.py#L124) · [`Controls.verify_profile`](mobile_bot/main_controls.py#L128) · [`Controls._editor`](mobile_bot/main_controls.py#L146) · [`Controls._ready`](mobile_bot/main_controls.py#L153) · [`Controls.prepare`](mobile_bot/main_controls.py#L165) · [`Controls.post`](mobile_bot/main_controls.py#L200)
+
+**[mobile_bot/scheduler.py](mobile_bot/scheduler.py)** · Persist, claim, cancel and recover device work.
+
+[`Sequence`](mobile_bot/scheduler.py#L19) · [`query`](mobile_bot/scheduler.py#L34) · [`enqueue`](mobile_bot/scheduler.py#L43) · [`listing`](mobile_bot/scheduler.py#L95) · [`cancel`](mobile_bot/scheduler.py#L112) · [`resume`](mobile_bot/scheduler.py#L121) · [`due_devices`](mobile_bot/scheduler.py#L130) · [`tick`](mobile_bot/scheduler.py#L141) · [`worker`](mobile_bot/scheduler.py#L221)
+
+**[mobile_bot/setup_adb.py](mobile_bot/setup_adb.py)** · Install and check the macOS Android debugging client.
+
+[`install`](mobile_bot/setup_adb.py#L15)
+
+**[mobile_bot/sms_otp_adapter.py](mobile_bot/sms_otp_adapter.py)** · Optional third-party telephone verification integration.
+
+[`_resolve_creds`](mobile_bot/sms_otp_adapter.py#L12) · [`_extract_code`](mobile_bot/sms_otp_adapter.py#L16) · [`request_number`](mobile_bot/sms_otp_adapter.py#L21) · [`poll_otp`](mobile_bot/sms_otp_adapter.py#L40)
+
+**[mobile_bot/social_actions.py](mobile_bot/social_actions.py)** · Represent supported app tasks and their simulation boundaries.
+
+[`expand`](mobile_bot/social_actions.py#L20) · [`spin`](mobile_bot/social_actions.py#L30) · [`curve`](mobile_bot/social_actions.py#L39) · [`AdbUI`](mobile_bot/social_actions.py#L47) · [`AdbUI.__init__`](mobile_bot/social_actions.py#L48) · [`AdbUI.driver_or_none`](mobile_bot/social_actions.py#L53) · [`AdbUI.window_size`](mobile_bot/social_actions.py#L61) · [`AdbUI.dump_hierarchy`](mobile_bot/social_actions.py#L67) · [`AdbUI.double_tap`](mobile_bot/social_actions.py#L87) · [`AdbUI.find_node`](mobile_bot/social_actions.py#L92) · [`AdbUI.center`](mobile_bot/social_actions.py#L114) · [`AdbUI.click_node`](mobile_bot/social_actions.py#L120) · [`AdbUI.swipe_points`](mobile_bot/social_actions.py#L127) · [`AdbUI.type_text`](mobile_bot/social_actions.py#L147) · [`Session`](mobile_bot/social_actions.py#L155) · [`Session.__init__`](mobile_bot/social_actions.py#L156) · [`Session.pause`](mobile_bot/social_actions.py#L170) · [`Session.check`](mobile_bot/social_actions.py#L176) · [`Session.launch`](mobile_bot/social_actions.py#L184) · [`Session.has_handle`](mobile_bot/social_actions.py#L242) · [`Session.tap`](mobile_bot/social_actions.py#L248) · [`Session.like`](mobile_bot/social_actions.py#L262) · [`Session.swipe`](mobile_bot/social_actions.py#L283) · [`Session.candidates`](mobile_bot/social_actions.py#L293) · [`Session.message`](mobile_bot/social_actions.py#L333) · [`warmup_feed`](mobile_bot/social_actions.py#L360) · [`competitor_outreach`](mobile_bot/social_actions.py#L416) · [`latest_post`](mobile_bot/social_actions.py#L439) · [`video_path`](mobile_bot/social_actions.py#L473) · [`publish_video`](mobile_bot/social_actions.py#L486) · [`sequence`](mobile_bot/social_actions.py#L594)
+
+**[mobile_bot/tether.py](mobile_bot/tether.py)** · Manage the loopback bridge for authorized web checks over a USB tether.
+
+[`pipe`](mobile_bot/tether.py#L13) · [`dial`](mobile_bot/tether.py#L19) · [`Bridge`](mobile_bot/tether.py#L45) · [`Bridge.__init__`](mobile_bot/tether.py#L46) · [`Bridge.start`](mobile_bot/tether.py#L53) · [`Bridge.monitor`](mobile_bot/tether.py#L64) · [`Bridge.stop`](mobile_bot/tether.py#L78) · [`Bridge.handle`](mobile_bot/tether.py#L87)
+
+</details>
+
+### Browser-side code
+
+HTML files contain much of the UI logic. Start at the field or button, trace its handler to the request wrapper and match its URL to the HTTP reference. Check [shared styles](dashboard/style.css) before adding view-specific CSS. The map lists named JavaScript function declarations. Arrow functions, event callbacks, variables and anonymous wrappers are easiest to find by searching the file for the element ID or endpoint.
+
+<details>
+<summary>Dashboard scripts, inline functions and creative extraction</summary>
+
+| Source | Named functions |
+| --- | --- |
+| [ad_swipe/extract.js](ad_swipe/extract.js) | Inline or anonymous script |
+| [dashboard/ads.html](dashboard/ads.html) | `api` · `run` · `options` · `card` · `render` · `refresh` · `capture` · `library` |
+| [dashboard/antidetect.html](dashboard/antidetect.html) | `api` · `show` · `refresh` · `error` · `action` · `phones` |
+| [dashboard/audit.html](dashboard/audit.html) | `addRule` · `rules` · `showDiff` · `loadDiff` · `switchTab` · `showError` · `request` · `inspect` · `pageRow` · `refresh` · `historyList` |
+| [dashboard/autopilot.html](dashboard/autopilot.html) | `api` · `showActivity` · `logLines` · `stage` · `runTable` · `renderCampaign` · `anchor` · `metrics` · `display` · `controls` · `refresh` · `error` · `schedule` · `poll` |
+| [dashboard/fleet.html](dashboard/fleet.html) | `tell` · `request` · `run` · `node` · `profileBadges` · `connectionDetails` · `rosterRow` · `roster` · `historyRow` · `warmProgress` · `renderWarmups` · `renderHistory` · `activity` · `showBrowser` · `routeOptions` · `createProfile` · `mainReady` · `selectedMain` · `mainPreview` · `mainPanel` · `sendMain` · `deviceControls` · `showDevice` · `taskView` · `preview` · `refresh` · `reload` · `navigate` |
+| [dashboard/growth.html](dashboard/growth.html) | `showPinned` · `unpin` · `status` · `api` · `vpn` · `node` · `action` · `cell` · `link` · `rows` · `counts` · `progressBars` · `date` · `workspace` · `perform` · `submit` · `searchParams` · `searchMode` · `find` · `domainOverview` · `linkTable` · `resetDomainReport` · `plotRank` · `ranks` · `classifyIssue` · `crawl` · `outreach` · `funnel` · `showPipeline` · `indexing` · `manage` · `defaults` · `latestPublication` · `refresh` |
+| [dashboard/mobile.html](dashboard/mobile.html) | `api` · `updateNetwork` · `clones` · `selectDevice` · `refresh` · `logs` · `run` · `show` · `preview` · `clips` |
+| [dashboard/outreach.html](dashboard/outreach.html) | `api` · `button` · `pipeline` · `select` · `historyForActive` · `diversity` · `refresh` · `bind` · `record` · `save` |
+| [dashboard/seo.html](dashboard/seo.html) | `request` · `row` · `action` · `run` · `api` · `logs` · `configure` · `refresh` · `displayDraft` · `load` · `save` · `show` · `vpn` · `table` · `ranks` · `selectTool` · `analyzeDraft` · `lookup` · `harvest` · `seoRequest` · `showDrip` · `loadDrip` |
+| [dashboard/settings.html](dashboard/settings.html) | `request` · `usingWordPressCom` · `needs` · `setup` · `connectionRows` · `probe` · `next` · `update` · `save` · `check` · `show` · `focus` · `getWP` · `mode` |
+| [dashboard/shell.js](dashboard/shell.js) | `storageWarning` · `restore` · `read` · `status` · `focusTool` · `reveal` · `monitor` · `activity` · `renderFeed` · `pill` · `delta` · `drawer` · `chart` · `svg` · `highlight` · `table` · `draw` · `toggle` |
+| [dashboard/studio.html](dashboard/studio.html) | `message` · `api` · `action` · `tool` · `link` · `perform` · `options` · `show` · `showAd` · `node` · `group` · `labels` · `adMedia` · `savedCard` · `useVideo` · `renderSaved` · `filters` · `clearSaved` · `library` · `saveCreative` · `dialogField` · `drawerFor` · `organize` · `creativeBrief` · `generate` · `jobLinks` · `inspectJob` · `historyRows` · `track` · `spyder` · `list` · `checkBrand` · `files` · `phones` · `infer` · `sourceChanged` · `buttonText` · `clip` · `selection` · `editor` · `previewSource` · `view` · `switchTo` · `transcribe` · `capture` · `showJob` · `render` |
+| [dashboard/studio.js](dashboard/studio.js) | `api` · `bind` · `tick` · `video` · `files` · `workflows` · `graph` · `focus` · `batchProfiles` · `add` · `change` · `reload` · `mobile` · `options` · `load` · `seo` · `domains` · `render` · `guide` · `updateHint` |
+| [dashboard/video.html](dashboard/video.html) | `refresh` · `update` · `add` · `load` |
+
+</details>
+
+## Backup and restore
+
+A usable recovery point contains the code revision, the databases **and** their dependent files. Treat an archive as access to the accounts. Keep it on encrypted storage outside the checkout and out of general file sharing. Do not send it to support or attach it to an issue.
+
+### Before a release or a move
+
+1. Record the current commit, interpreter version, launch mode, site host and required network. Record any uncommitted changes privately and resolve them before changing branches. Check for external files referenced by Settings and confirm the intended backup location has enough free space.
+2. Inspect [all seven workers](#what-runs-in-the-background), current browser sessions, manual tasks, crawls and renders. Pause only the work you intend to pause, record the prior configuration and wait for in-flight operations to finish. Confirm any remote schedules separately. Closing a page leaves the server running.
+3. Quit the menu app and stop the engine with `/bin/bash ./restart_dashboard.command --stop`. Confirm the listener is gone and no independent CLI job still uses this checkout. A login can restart a configured agent. Use the disable option before moving the installation. Avoid copying an active SQLite database as a single file.
+4. From the stopped checkout the following example creates a private snapshot. It includes all existing SQLite companion files by copying `data/` together. It does not include external Google credential files, referenced files in Downloads, device storage, the macOS service or locally installed models. Back up those dependencies separately where appropriate. The example protects permissions but does not encrypt files.
+
+```bash
+(
+  set -eu
+  umask 077
+  test -d data
+  if /usr/sbin/lsof -nP -iTCP:8000 -sTCP:LISTEN >/dev/null; then
+    echo "A listener is still active. Verify shutdown before copying." >&2
+    exit 1
+  fi
+  base="$HOME/PureStudio-backups"
+  mkdir -p "$base"
+  snapshot=$(mktemp -d "$base/snapshot.XXXXXXXX")
+  git rev-parse HEAD > "$snapshot/revision.txt"
+  ./venv/bin/python --version > "$snapshot/python.txt"
+  ./venv/bin/python -m pip freeze > "$snapshot/packages.txt"
+  set -- data
+  for item in .env seo_engine/config.json; do
+    if [ -f "$item" ]; then set -- "$@" "$item"; fi
+  done
+  tar -cf "$snapshot/private.tar" "$@"
+  (cd "$snapshot" && shasum -a 256 private.tar > private.sha256 && shasum -a 256 -c private.sha256)
+  printf 'Snapshot saved to %s\n' "$snapshot"
+)
+```
+
+### Restore without replaying work
+
+1. In a new, **stopped** checkout at the recorded revision, recreate the virtual environment. Keep the old copy offline and intact. Confirm no second agent is attached. Before extracting, verify `shasum -a 256 -c private.sha256` in the snapshot folder and inspect the member paths with `tar -tf private.tar`. Use only your own verified archive. Restore into an empty staging directory first.
+2. Check that `.env`, `seo_engine/config.json`, database paths and media match the snapshot. Protect both configuration files with mode 600, and restrict private directories to the owner. Review stored absolute paths, recovery of browser state, OAuth settings and any account authorizations invalidated by a machine change.
+3. Run the following in the staging directory with a Python 3.11+ interpreter. It opens existing databases read-only and prints only their name and integrity result. Compare the files against the source inventory too. Passing this check cannot find missing files, expired credentials or an incorrect remote receipt.
+
+```bash
+python3 - <<'PY'
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+files = sorted(Path("data").glob("*.sqlite"))
+profile = Path("data/browser/profiles.sqlite")
+if profile.exists():
+    files.append(profile)
+if not files:
+    raise SystemExit("No databases found. Check the archive and directory.")
+for path in files:
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit(f"Inspect unexpected path {path}")
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        ok = db.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+        print(path, "ok" if ok else "needs inspection")
+        if not ok:
+            raise SystemExit(1)
+PY
+```
+
+4. Reconcile the snapshot date with newer Sent mail, remote posts, indexing receipts, Android history, claim rows and suppressions. Older databases can mark an already completed operation as due and can predate an opt-out. Keep workers stopped if anything is uncertain. Reconcile under maintenance with a tested migration before startup. Do not delete claims to clear an error.
+5. Restore the verified files to their original relative locations, preserving names, sidecars and permissions. After checking every pending queue, start **one** engine. Run the page checks, inspect the first worker ticks, verify media and re-enable only intended schedules. Rebuild the menu app and reinstall the login agent at the final path if needed.
+
+## Troubleshooting
+
+| Symptom | First checks | Recovery and proof |
+| --- | --- | --- |
+| Dashboard offline or the wrong version appears | Inspect port 8000, the process working directory, the configured LaunchAgent and `data/dashboard-server.log`. Compare the copy being edited with the active copy. | Use `--check`, then `--start` if stopped. Restart when idle after a Python change. Verify the HTML and assets. Never stop a different service by port alone. |
+| A button opens a blank panel | Open the full tool URL. Check its console, network response, frame policy and the anchor in `shell.js`. | Use the same host throughout. Reload the parent and child after changing markup. Test **Done**, navigation and the direct URL. |
+| A request fails before any work appears | Compare the status, `detail`, field types and IDs with the model and handler. Check browser origin, live device selection and required confirmations. | Correct the precondition. Preserve origin checks. Confirm the actual network before using a VPN-dependent feature. |
+| An integration appears configured but fails | Check the correct site or project, saved location, account access, allowed network, provider restrictions, response code and rate limits. | Use that service's check where available. A denial can have multiple causes. A zero metric, missing coverage and a denied key have different meanings. Redact all keys and cookies. |
+| Work appears idle, duplicated or overdue | Compare enabled plans, deadlines, timestamps, worker locks and the last completed run. Check sleep, process health, current network and external schedules. | Wait for the current worker. Review whether another system already completed the step. Never run two engines on copies of the queue. |
+| Database is locked or a table is missing | Identify all writers and the actual file. Check available disk space, installed revision and whether the feature ever initialized. | Wait for short transactions. Stop competing writers safely. Inspect a backup with the schema checklist. Preserve the original before any migration. |
+| Crawl is empty or proposals are partial | Inspect robots permission, sitemap response, host, HTTP failures, page scope, size limits and individual run messages. | Compare a representative eligible page with the stored audit. Check again after the underlying issue is corrected. |
+| A citation is absent from totals | Inspect the source and target pair, actual href, anchor, restriction, ownership, duplicate domain and verification date. | Recheck only public evidence. A discovery result, a sent email and a verified independent reference are different records. |
+| Email, publishing or indexing stalled | Inspect the worker state, provider response and saved timestamp. Compare Sent, remote drafts, live URLs or discovery receipts where applicable. | Keep uncertain delivery in review. Cancel future attempts where appropriate. Retry only after excluding a prior successful effect and confirming continued eligibility. |
+| Video is listed but cannot play | Inspect the job log and the actual input, output, audio and subtitle files. Check FFmpeg, fonts, model availability, duration and free disk. | Use a tiny authorized local fixture first. Confirm the output opens, audio is present and captions align before enqueueing a batch. |
+| Browser launch returns 503 | Check the selected engine package and runtime in this checkout's venv, browser installation and the profile's existing session. | Use a fresh empty test profile in isolation. Installing a Python binding alone may leave its browser unavailable. |
+| Android is missing or a handoff is uncertain | Check USB authorization, serial, Android user, foreground app, account, selected asset, network and local receipt. | Inspect the actual app before taking another action. Stop if the identity or screen is ambiguous. A local handoff is insufficient evidence of publication. |
+| A secret was exposed | Identify which account and logs, backups or files are affected. | Revoke or rotate at the provider, replace local values, recheck access and remove leaked material from shared artifacts. Never paste a credential in a test or commit. |
+
+## Change recipes
+
+### Follow one feature end to end
+
+Example for a new optional audit field. Find the visible control in [audit.html](dashboard/audit.html), then the request in [site_auditor/api.py](site_auditor/api.py). Trace the parsed value into [crawler.py](site_auditor/crawler.py) and [extractors.py](site_auditor/extractors.py). Check persistence and report aggregation in [report.py](site_auditor/report.py), CSV exports, the focused Growth view, and [Autopilot proposals](autopilot/proposals.py). Decide explicitly whether a daily run should collect the field and whether it is safe to display or export.
+
+```bash
+git grep -n -F '/api/audit' -- dashboard test_audit.py
+git grep -n -F 'extracted' -- site_auditor dashboard/audit.html test_audit.py
+git grep -n -F 'include_router' -- dashboard/app.py
+```
+
+| Change | Implementation sequence | Regression cases |
+| --- | --- | --- |
+| New input or output | Add a Pydantic field with an explicit compatibility default. Validate ranges, lengths and cross-field constraints. Thread it through the handler, storage, response and both UIs. Use text-safe rendering for third-party content. | Old payload, missing value, boundary values, invalid type, hostile markup, failed save and reload. |
+| New page, panel or endpoint | Register its router or page in `dashboard/app.py`. Update sidebar, Quick jump, shell panel map and CSS as needed. Preserve host, origin, frame and cache behavior. Add page checks to the launcher where appropriate. | Direct navigation, embedded mode, back, reload, keyboard, narrow view, 4xx paths and success coverage. |
+| New setting or provider | Update the example, typed defaults, server allowlist, redaction, persistence and test dispatch. Add the Settings form and service status. Trace all consumers. Make charges and remote data transfers explicit. | Blank, unchanged, invalid, clear, denied, offline, timeout, malformed result and no secret in responses or logs. Mock the service. |
+| New database field or constraint | Update fresh creation and add a repeatable upgrade for prior files. Use short transactions and bound values. Preserve IDs and uniqueness. Update readers, writers, reports, backup checks and the DDL here. | Empty store, populated upgrade, repeated initialization, competing claims, rollback and recovery with actual fixture IDs. |
+| New worker or externally visible action | Register start and teardown in the lifespan. Record durable authorization, due time, target identity and a single claim. Separate local preparation from external submission and reconciliation. | Disabled default, concurrent attempts, restart before and after submission, ambiguous timeout, pause, cancellation and suppression. |
+| New media or device action | Validate filenames against the local inventory, check identity and consent, use an isolated temporary workspace, and clean up partial outputs. | Tiny fixture, absent tool, unsupported input, wrong device/user, lost focus, missing receipt and interrupted render. |
+
+### Release or roll back
+
+1. Check `git status --short --branch` and `git rev-parse HEAD` in the intended checkout. Compare the proposed changes and test them in isolation first. Save a recovery point. Avoid overwriting local edits.
+2. On a clean deployment tracking `main`, stop when idle and use `git pull --ff-only origin main`. If histories diverge, inspect them separately. Review changes to requirements, migrations, background actions and launch paths before running the new version. Reinstall requirements only as needed and run `./venv/bin/python -m pip check`.
+3. For application changes, run the normal start and readiness checks. Rebuild the viewer only if its source, icons, interpreter or checkout path changed. Verify existing settings without displaying values. Inspect queue deadlines and the first worker results. A documentation-only update needs no restart.
+4. If verification fails, stop the new engine and keep the failed state for diagnosis. Use the recorded revision in a separate checkout with a compatible environment. Check whether the previous code can read the current schema before moving data. If a restore is necessary, reconcile any later actions first. Keep the inactive engine stopped.
+5. Update this handbook alongside behavioral changes. Check method and path counts, required fields, key names, migrations, data paths, worker intervals, links and the actual sidebar labels. Record which external effects were intentionally omitted from tests.
+
+## Testing
+
+Use a disposable copy of committed source. **Do not run the suite from an operator's populated checkout.** Tests can create databases, browser profiles, files and jobs. An archive excludes uncommitted edits and most machine-local state. For a proposed patch, test a local commit containing the changes. Use a dedicated test identity, no production environment variables, no connected devices or real account sessions, and locally installed test dependencies. Test fixtures may still require installed browser or font assets. Review new integration tests before running them.
+
+```bash
+(
+  set -eu
+  set -o pipefail
+  base=$(pwd -P)
+  test -x "$base/venv/bin/python"
+  qa=$(mktemp -d)
+  echo "Disposable checkout $qa"
+  git archive HEAD | tar -xf - -C "$qa"
+  ln -s "$base/venv" "$qa/venv"
+  cd "$qa"
+  mkdir -p qa-home
+  export HOME="$qa/qa-home"
+  export PYTHONDONTWRITEBYTECODE=1
+  ./venv/bin/python -m unittest test_dashboard test_startup test_private_qa
+  ./venv/bin/python verify_routes.py
+)
+```
+
+This Bash example shares the interpreter only. It redirects the home directory, so a browser cached in the operator's home may be unavailable. For a dedicated QA environment, install the browser into that environment or point `PLAYWRIGHT_BROWSERS_PATH` at a clean test browser installation. Clear any inherited credentials before running the commands. Keep fixtures, test logs and generated assets outside Git. Review the printed scratch path before removing the disposable directory.
+
+[verify_routes.py](verify_routes.py) runs unittest discovery and records actual response codes. It fails if **either** a test fails or an OpenAPI operation lacks an expected success. An endpoint with a successful fixture response can still have a failing runtime-specific test. OAuth callback, background recovery, visibility of actual placements and external delivery require separate checks.
+
+| Area | Targeted tests in the repository root |
+| --- | --- |
+| Server, launch, UI and isolation | `test_dashboard`, `test_startup`, `test_launchagent`, `test_private_qa`, `test_turnkey`, `test_visual_kit`, `test_hardening` |
+| Autopilot and evidence | `test_autopilot`, `test_growth_schedule`, `test_authority_watch`, `test_campaigns`, `test_link_watch`, `test_referral_search`, `test_earned`, `test_page_changes`, `test_bot_access`, `test_private_drafts`, `test_proposals` |
+| SEO, Growth and audits | `test_seo`, `test_growth`, `test_growth_visuals`, `test_free_search`, `test_free_stack`, `test_opr_account`, `test_opr_route`, `test_optimizer`, `test_audit`, `test_crawler_privacy` |
+| Settings, mail, publishing and discovery | `test_settings_checks`, `test_wordpress`, `test_wp_oauth`, `test_wp_calendar`, `test_distribution`, `test_syndication`, `test_indexing`, `test_publish_indexing`, `test_outreach`, `test_delivery_status` |
+| Creative, media and browser | `test_ads`, `test_ingest`, `test_timeline`, `test_studio_visuals`, `test_research_shorts`, `test_antidetect`, `test_adapters`, `test_phase1`, `test_phase5` |
+| Android | `test_mobile`, `test_brand_share`, `test_main_controls`, `test_tiktok` |
+
+For a focused check, run `./venv/bin/python -m unittest test_audit test_crawler_privacy` inside the isolated tree. For full workstation verification, use the supported macOS target. Browser isolation and flow tests require a usable Camoucat or compatible runtime, visual checks require Chromium or Chrome and the real OCR fixture expects the macOS Arial Black font. A missing runtime leaves that path unverified.
+
+**Manual acceptance pass** · Start the isolated dashboard with empty storage and stubbed services. Visit the five workspaces, all seven detailed tools and each focused panel. Test keyboard navigation, narrow screens, empty states and error handling. Use synthetic media and simulated devices. Verify a harmless local edit survives reload and inspect the matching database row. Stop and restart with test jobs in different states and confirm recovery. Treat a real message, remote upload, provider charge, account change or public post as a separate authorized operation.
