@@ -1,4 +1,4 @@
-"""Public Pure destinations for the hourly search rotation. Local reads only."""
+"""Public Pure destinations for the citation search rotation. Local reads only."""
 
 import json
 import re
@@ -57,8 +57,11 @@ def public_resources() -> tuple[str, ...]:
             if not audit or not audit["checked"] or not audit["sitemap_urls"]:
                 return BASE_RESOURCES
             options = json.loads(audit["options"] or "{}")
+            # /suite audit pins the site's canonical sitemap. Arbitrary custom
+            # maps cannot establish membership in the public discovery pool.
             if (not isinstance(options, dict) or options.get("render_js")
-                    or options.get("sitemap") or "sitemap" in (audit["message"] or "").lower()):
+                    or options.get("sitemap", "") not in ("", _ROOT + "sitemap.xml")
+                    or "sitemap" in (audit["message"] or "").lower()):
                 return BASE_RESOURCES
             # The short SEO audit leaves placeholders. A URL must still be in
             # this sitemap. Reuse only the last actual check within seven days,
@@ -85,7 +88,8 @@ def public_resources() -> tuple[str, ...]:
                     if not row or "sitemap" in (row["message"] or "").lower():
                         continue
                     prior = json.loads(row["options"] or "{}")
-                    if not isinstance(prior, dict) or prior.get("render_js") or prior.get("sitemap"):
+                    if (not isinstance(prior, dict) or prior.get("render_js")
+                            or prior.get("sitemap", "") not in ("", _ROOT + "sitemap.xml")):
                         continue
                 if page_changes._eligible(row, _ROOT):
                     urls[url] = None

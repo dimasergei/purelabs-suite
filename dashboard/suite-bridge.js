@@ -8,14 +8,29 @@
   const button = document.getElementById('pairStudio');
   const status = document.getElementById('pairStatus');
   if (!button || !status || window !== window.top) return;
-  let peer, port, busy = false, timer;
+  let peer, port, busy = false, timer, confirming = false;
   const fromAdmin = location.hash === '#connect' && window.opener;
   const show = text => { status.hidden = false; status.textContent = text; };
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Cancel';
+  cancel.hidden = true;
+  button.after(cancel);
+  const resetConfirmation = () => {
+    confirming = false;
+    cancel.hidden = true;
+    button.textContent = 'Connect Admin Studio';
+  };
+  cancel.addEventListener('click', () => {
+    resetConfirmation();
+    show('Connection cancelled. No commands have run.');
+    button.focus();
+  });
   function disconnect() {
     clearTimeout(timer);
     if (port) { port.postMessage({type:'closed'}); port.close(); }
     port = null; peer = null;
-    button.textContent = 'Connect Admin Studio';
+    resetConfirmation();
     show('Disconnected. No pending command will be replayed.');
   }
   async function command(channel, data) {
@@ -65,8 +80,14 @@
   });
   button.addEventListener('click', () => {
     if (peer || port) return disconnect();
-    const advice = 'Allow this Admin Studio tab to read SEO summaries, run public getpurelabs.com audits and request due link checks? It cannot publish or send mail.';
-    if (!window.confirm(advice)) return;
+    if (!confirming) {
+      confirming = true;
+      button.textContent = 'Allow this session';
+      cancel.hidden = false;
+      show('Allow Admin Studio at getpurelabs.com to read SEO summaries, run public getpurelabs.com audits and request due link checks while both tabs stay open? It cannot publish or send mail.');
+      return;
+    }
+    resetConfirmation();
     peer = fromAdmin || window.open(admin+'/admin-studio.html#suite-connect','_blank');
     if (!peer || peer.closed) { peer = null; show('Open Admin Studio and enter /suite connect.'); return; }
     button.textContent = 'Disconnect Admin Studio';

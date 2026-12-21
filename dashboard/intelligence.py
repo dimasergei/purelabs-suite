@@ -10,7 +10,8 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from autopilot import campaigns, engine
-from seo_engine import ai_visibility, content_planner, link_intersect, search_console, search_gaps, site_graph
+from seo_engine import (ai_visibility, citation_coverage, content_planner, crawl_compare,
+                        link_intersect, search_console, search_gaps, serp_share, site_graph)
 from site_auditor import api as auditor
 
 router = APIRouter(prefix="/api/intelligence")
@@ -19,6 +20,7 @@ SITE = campaigns.SITE
 READERS = {
     "links": link_intersect.snapshot, "graph": site_graph.snapshot, "keywords": search_gaps.snapshot,
     "ai": ai_visibility.snapshot, "console": search_console.snapshot,
+    "coverage": citation_coverage.snapshot, "comparison": crawl_compare.snapshot, "share": serp_share.snapshot,
 }
 
 
@@ -30,6 +32,7 @@ class CSVInput(BaseModel):
 class Command(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["status", "analyze", "links", "graph", "keywords", "ai", "console",
+                    "coverage", "comparison", "share",
                     "briefs", "leads", "audit", "discover", "grow"]
     vpn: StrictBool = False
 
@@ -89,7 +92,9 @@ def _summary(action):
     # Transmit only aggregates through the bridge, never the underlying reports,
     # queries, contact details, file contents, tokens or raw answer observations.
     if action in READERS:
-        return _module(action, READERS[action], SITE)["summary"]
+        related = {"links": "coverage", "graph": "comparison", "keywords": "share"}.get(action)
+        names = (action, related) if related else (action,)
+        return "\n".join(_module(name, READERS[name], SITE)["summary"] for name in names)
     if action == "briefs":
         return _reports()["briefs"]["summary"]
     campaign = _campaign()

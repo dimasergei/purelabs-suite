@@ -110,3 +110,15 @@ class ResourceRotation(unittest.TestCase):
         self.assertEqual(len(pool), 96)
         self.assertEqual(pool[:14], BASE_RESOURCES)
         self.assertEqual(pool[14:], tuple(sorted(set(pool[14:]))))
+
+    def test_admin_studio_full_crawl_and_short_audit_share_only_the_public_sitemap(self):
+        guide = self.guide + "trace-a-caption"
+        self.crawl({guide: {}}, options='{"sitemap":"https://getpurelabs.com/sitemap.xml"}')
+        self.assertIn(guide, public_resources())
+        self.crawl({self.root: {}}, unvisited=[guide])
+        self.assertIn(guide, public_resources())
+        for bad in ["private.xml", "sitemap.xml?key=hidden", "sitemap.xml#admin"]:
+            self.crawl({guide: {}}, options='{"sitemap":"https://getpurelabs.com/' + bad + '"}')
+            self.assertNotIn(guide, public_resources())
+            self.crawl({self.root: {}}, unvisited=[guide])
+            self.assertNotIn(guide, public_resources())

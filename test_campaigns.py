@@ -228,6 +228,23 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(campaigns._save_leads(conn, review, self.start), 1)
             self.assertEqual(campaigns._leads(conn)[0]["topic"], "Sampling exercises")
 
+    async def test_prior_reference_pages_remain_excluded_even_with_regular_anchors(self):
+        domains = {"develif.com", "rssamp.com", "thepeptideindex.org", "peptour.com",
+                   "viralgo.lol", "realrank.lol"}
+        pairs = [(s, t) for s, t in self.watches if earned._domain(s) in domains]
+        self.assertEqual(len(pairs), 6)
+        for src, target in pairs:
+            self.page(src, target)
+        self.schedule()
+        with patch.object(campaigns, "_WATCH", pairs):
+            await campaigns.run_due()
+            self.now.return_value += self.interval
+            await campaigns.run_due()
+        self.assertEqual(self.fetch.await_count, 6)
+        report = engine.overview()["campaign"]
+        self.assertEqual(report["tiers"][0]["directory"], 6)
+        self.assertEqual(report["goal"]["current"], 0)
+
     async def test_owned_restricted_and_unverified_are_separate(self):
         blog = "https://purelabsresearch.wordpress.com/owned/"
         self.page(blog, self.home)

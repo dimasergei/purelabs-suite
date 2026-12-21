@@ -34,6 +34,14 @@ _WATCH = (
     ("https://pages.vassar.edu/mian/links/", _RESOURCES[0]),
     ("https://peptideslookup.com/supplier/pure", _RESOURCES[2]),
     ("https://peptiderpro.com/companies/pure/", _RESOURCES[2]),
+    # Historical sources are checks only. Never assume their old link or
+    # attributes survive. The placement ledger deduplicates existing visits.
+    ("https://develif.com/s/pure", _RESOURCES[2]),
+    ("https://rssamp.com/pure-research-guides", _RESOURCES[2]),
+    ("https://thepeptideindex.org/vendors/pure/", _RESOURCES[2]),
+    ("https://www.peptour.com/vendors/pure-labs", _RESOURCES[2]),
+    ("https://www.viralgo.lol/category/ecommerce", _RESOURCES[2]),
+    ("https://www.realrank.lol/listed/new/2026-12-17", _RESOURCES[2]),
     (_PIT, "https://getpurelabs.com/research-tools"),
     ("https://nichedb.dev/i/1035229074", _PIT),
     ("https://www.brandonholle.com/research-resources", _RESOURCES[0]),

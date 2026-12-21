@@ -32,7 +32,8 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(overview.headers["cache-control"], "no-store")
         data = overview.json()
         self.assertFalse(data["campaign"]["enabled"])
-        self.assertEqual(set(data["modules"]), {"links", "ai", "graph", "keywords", "briefs", "console"})
+        self.assertEqual(set(data["modules"]), {"links", "ai", "graph", "keywords", "briefs", "console",
+                                                "coverage", "comparison", "share"})
         for key, module in data["modules"].items():
             self.assertNotIn("error", module, key)
         self.assertIn("unmeasured", data["modules"]["ai"]["summary"])
@@ -56,6 +57,18 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result["message"])
             for secret in ("internal phrase sample", "school.example", "chatgpt.com/share/", "data provenance"):
                 self.assertNotIn(secret, result["message"])
+
+    async def test_combined_reports_preserve_previous_bridge_commands(self):
+        for action, child in (("links", "coverage"), ("graph", "comparison"), ("keywords", "share")):
+            result = await self.check("POST", self.root+"/command", json={"action":action})
+            detail = await self.check("POST", self.root+"/command", json={"action":child})
+            self.assertIn(detail.json()["message"], result.json()["message"])
+            self.assertTrue(result.json()["message"].startswith(intelligence.READERS[action](intelligence.SITE)["summary"]))
+        with patch.dict(intelligence.READERS, {"share":lambda site: (_ for _ in ()).throw(ValueError("private"))}):
+            result = (await self.check("GET", self.root)).json()["modules"]
+            self.assertIn("error", result["share"])
+            self.assertNotIn("private", result["share"]["summary"])
+            self.assertNotIn("error", result["coverage"])
 
     async def test_no_cross_origin_commands_or_arbitrary_url_or_paid_actions(self):
         for path in ("/links", "/ai", "/console", "/command"):

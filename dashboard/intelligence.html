@@ -17,8 +17,8 @@
 #intel .headerHint{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
 #intel h2,#intel .title{font-size:17px;font-weight:620;letter-spacing:-.025em}
 #intel p:empty,#intel small:empty{display:none}
-#intel .segments{margin:0;max-width:100%;justify-self:start;scrollbar-width:thin}
-#intel .segments button{font-size:13px;padding:8px 15px}
+#intel .segments{margin:0;max-width:100%;justify-self:start;scrollbar-width:thin;scroll-padding-inline:4px}
+#intel .segments button{font-size:13px;padding:8px 11px}
 #intel .segments button[aria-pressed=true]{color:#075eb8}
 #intel .campaign{display:grid;grid-template-columns:minmax(210px,1fr) minmax(0,1.75fr);align-items:center;gap:20px}
 #intel .campaign>div+div{border-left:1px solid var(--line);padding-left:22px}
@@ -68,9 +68,13 @@
 #intel #csvSource::file-selector-button{margin-right:10px;font-weight:550;color:var(--blue);cursor:pointer}
 #intel .actionNote{color:var(--green)}
 #intel #csvConfirm{margin-top:10px}
+@media(min-width:796px) and (max-width:1350px){
+ #intel #views{display:grid;grid-template-columns:repeat(5,auto)}
+}
 @media(max-width:1020px){
  #intel #cards{grid-template-columns:1fr 1fr}
  #intel #cards button:nth-child(n){grid-column:auto}
+ #intel #cards button:last-child:nth-child(odd){grid-column:1/-1}
  #intel .campaign{grid-template-columns:1fr;gap:12px}
  #intel .campaign>div+div{border-left:none;border-top:1px solid var(--line);padding:14px 0 0}
 }
@@ -108,8 +112,11 @@
  <div id="views" class="segments" role="group" aria-label="Reports">
   <button data-view="overview" aria-pressed="true">Overview</button>
   <button data-view="links" aria-pressed="false">Backlinks</button>
+  <button data-view="coverage" aria-pressed="false">Citation coverage</button>
   <button data-view="graph" aria-pressed="false">Site structure</button>
+  <button data-view="comparison" aria-pressed="false">Crawl changes</button>
   <button data-view="keywords" aria-pressed="false">Keywords</button>
+  <button data-view="share" aria-pressed="false">Search share</button>
   <button data-view="console" aria-pressed="false">Search Console</button>
   <button data-view="ai" aria-pressed="false">AI citations</button>
   <button data-view="briefs" aria-pressed="false">Briefs</button>
@@ -132,6 +139,7 @@
  <div class="panel" id="module" hidden>
   <div class="bar"><h2 id="moduleName"></h2><a id="more" hidden></a></div>
   <p id="moduleSummary"></p>
+  <small id="crawlDates"></small>
   <dl id="metrics"></dl>
   <div id="plot"></div>
   <details id="method" hidden><summary>How to read these results</summary><ul id="methods"></ul></details>
@@ -187,10 +195,10 @@
     <code>/suite connect</code><span>Start pairing from a signed-in Admin Studio tab.</span>
     <code>/suite status</code><span>Check the local engine.</span>
     <code>/suite analyze</code><span>Review SEO opportunities.</span>
-    <code>/suite links</code><span>Compare referring sites in imported data.</span>
+    <code>/suite links</code><span>Review imported backlinks and citation coverage.</span>
     <code>/suite leads</code><span>Check the publisher review queue.</span>
-    <code>/suite graph</code><span>Inspect internal links.</span>
-    <code>/suite keywords</code><span>Review keyword gaps.</span>
+    <code>/suite graph</code><span>Inspect internal links and crawl changes.</span>
+    <code>/suite keywords</code><span>Review keyword gaps and search share.</span>
     <code>/suite console</code><span>Check Search Console import totals.</span>
     <code>/suite ai</code><span>Check recorded AI citations.</span>
     <code>/suite briefs</code><span>Review educational brief suggestions.</span>
@@ -207,23 +215,43 @@
 ;(()=>{
 'use strict'
 const $=id=>document.getElementById(id)
-const titles={links:'Backlinks',graph:'Site structure',keywords:'Keywords',console:'Search Console',ai:'AI citations',briefs:'Educational briefs'}
+const titles={
+ links:'Backlinks',coverage:'Citation coverage',graph:'Site structure',comparison:'Crawl changes',
+ keywords:'Keywords',share:'Search share',console:'Search Console',ai:'AI citations',briefs:'Educational briefs'
+}
 const hints={
  links:'Import an authorized backlink export to compare referring sites.',
+ coverage:'Check which educational pages have independent references.',
  graph:'Run a homepage audit to examine crawl paths.',
+ comparison:'Compare saved crawls to find new issues and metadata changes.',
  keywords:'Save keyword reports or enable rank tracking in Growth.',
+ share:'Check how often each site appears in saved search results.',
  console:'Import a Search Console export to measure clicks and impressions.',
  ai:'AI citations are unmeasured until you record a public answer.',
  briefs:'Review educational topics supported by local evidence.'
 }
 const fields={
- links:['prospects','gaps','verified_direct'],graph:['broken_links','pages'],keywords:['search_gaps','measured'],
+ links:['prospects','gaps','verified_direct'],coverage:['direct_publishers','covered'],graph:['broken_links','pages'],
+ comparison:['new_issues','affected_pages','total_issues'],keywords:['search_gaps','measured'],
+ share:['share_pct','own_positions','searches'],
  console:['pages_clicks','queries_clicks'],ai:['direct'],briefs:['briefs']
 }
-const names={direct:'Answers citing Pure',wordpress:'Answers citing WordPress',direct_voice_pct:'Share of citations',citation_rate_pct:'Citation rate',ctr:'CTR',url:'URL',ai:'AI',priority:'Priority',opportunities:'Opportunities',review:'Publishers to review',change_examples:'Changed links',position_distribution:'Position distribution'}
+const names={
+ direct_voice_pct:'Share of citations',citation_rate_pct:'Citation rate',ctr:'CTR',url:'URL',ai:'AI',
+ priority:'Priority',opportunities:'Opportunities',review:'Publishers to review',change_examples:'Changed links',
+ position_distribution:'Position distribution',direct_publishers:'Direct publishers',wordpress_publishers:'WordPress publishers',
+ wordpress:'WordPress referrals',wordpress_referrals:'WordPress referrals',unreferenced:'Unreferenced pages',covered:'Pages cited',
+ metadata_changes:'Metadata changes',reclamation:'Links to recheck',evidence:'Link evidence',
+ share_pct:'Search result share',own_positions:'Pure positions',tracker_changes:'Tracker changes',
+ url_changes:'URL coverage',affected_pages:'Pages with issues',invalid_json_ld:'Invalid JSON-LD'
+}
 const rank={high:0,medium:1,low:2}
 let snapshot=null,view='overview',selected='',tables=new Map(),revision=0
-const label=s=>Object.hasOwn(names,s)?names[s]:String(s).replaceAll('_',' ').replace(/\bpct\b/g,'%').replace(/\b(url|ctr|ai|id|http)\b/gi,v=>v.toUpperCase()).replace(/^./,v=>v.toUpperCase())
+const label=(s,scope=view)=>{
+ if(scope==='ai'&&s==='direct')return 'Answers citing Pure'
+ if(scope==='ai'&&s==='wordpress')return 'Answers citing WordPress'
+ return Object.hasOwn(names,s)?names[s]:String(s).replaceAll('_',' ').replace(/\bpct\b/g,'%').replace(/\b(url|ctr|ai|id|http)\b/gi,v=>v.toUpperCase()).replace(/^./,v=>v.toUpperCase())
+}
 const node=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n}
 const arr=v=>Array.isArray(v)?v:[]
 const printable=v=>v==null?'':typeof v==='object'?JSON.stringify(v):String(v)
@@ -241,6 +269,10 @@ function link(text){
 }
 function cell(k,value){
  if(k==='priority'&&typeof value==='string'&&Object.hasOwn(rank,value))return Pure.pill(label(value),{high:'orange',medium:'blue',low:'neutral'}[value])
+ if(view==='comparison'&&k==='state'&&['new','resolved','unknown','persistent'].includes(value))
+  return Pure.pill(label(value),{new:'orange',resolved:'green',unknown:'neutral',persistent:'blue'}[value])
+ if(view==='coverage'&&k==='kind'&&['lost','owned','restricted','independent','unverified','directory'].includes(value))
+  return Pure.pill(label(value),{lost:'red',restricted:'orange',independent:'green'}[value]||'neutral')
  if(k==='found'&&typeof value==='number')return time(value)
  const a=link(value)
  if(a)return a
@@ -288,10 +320,15 @@ function cards(){
   const stat=node('span','');stat.className='stat'
   const key=fields[id].find(k=>typeof m[k]==='number')||Object.keys(m).find(k=>typeof m[k]==='number')
   if(mod.error)stat.textContent='Unavailable'
-  else if(!key||(id==='ai'&&!m.answers)||(id==='links'&&!mod.history?.length)||(id==='keywords'&&!m.reports&&!m.measured))stat.textContent='Unmeasured'
-  else stat.append(format(m[key],key),node('span',label(key)))
+  else if(!key||(id==='ai'&&!m.answers)||(id==='links'&&!mod.history?.length)||
+          (id==='keywords'&&!m.reports&&!m.measured)||(id==='share'&&m.share_pct==null))stat.textContent='Unmeasured'
+  else stat.append(format(m[key],key),node('span',label(key,id)))
   button.append(top,stat,node('small',mod.error||mod.summary||hints[id]))
-  button.onclick=()=>activate(id)
+  button.onclick=()=>{
+   activate(id)
+   $('views').querySelector('[aria-pressed=true]').focus({preventScroll:true})
+   if($('views').getBoundingClientRect().top<0)$('views').scrollIntoView({block:'start'})
+  }
   return button
  })
  $('cards').replaceChildren(...buttons)
@@ -299,14 +336,18 @@ function cards(){
 function displayModule(m){
  $('moduleName').textContent=titles[view]
  $('moduleSummary').textContent=m.error||m.summary||hints[view]
- const route={links:['/autopilot#citations','Verify direct sites'],graph:['/audit','Open audit'],keywords:['/growth#seo','Open Growth']}[view]
+ $('crawlDates').textContent=view==='comparison'?[m.checked_at?'Latest crawl · '+m.checked_at:'',
+  m.previous_at?'Prior crawl · '+m.previous_at:''].filter(Boolean).join('   /   '):''
+ const route={links:['/autopilot#citations','Verify direct sites'],coverage:['/autopilot#citations','View verified links'],
+  graph:['/audit','Open audit'],comparison:['/audit','Open audit'],
+  keywords:['/growth#seo','Open Growth'],share:['/growth#seo','Open Growth']}[view]
  $('more').hidden=!route
  if(route){$('more').href=route[0];$('more').textContent=route[1]+' ↗'}
  $('metrics').replaceChildren(...Object.entries(m.metrics||{}).map(([key,value])=>{
   const block=node('div','')
   block.append(node('dt',label(key)),node('dd',format(value,key)));return block
  }))
- const notes=[...arr(m.notes),m.method,m.note,m.checked_at?'Latest crawl · '+m.checked_at:''].filter(Boolean)
+ const notes=[...arr(m.notes),m.method,m.note,m.checked_at&&view!=='comparison'?'Latest crawl · '+m.checked_at:''].filter(Boolean)
  $('method').hidden=!notes.length
  $('methods').replaceChildren(...notes.map(s=>node('li',s)))
  $('plot').replaceChildren()
@@ -326,6 +367,9 @@ function reports(m){
   const actions=Object.entries(titles).flatMap(([id,title])=>arr(snapshot.modules[id]?.opportunities).map(r=>({area:title,...r})))
   add('opportunities',actions.sort((a,b)=>(rank[a.priority]??3)-(rank[b.priority]??3)))
  }else{
+  if(view==='coverage')for(const key of ['destinations','reclamation','evidence','wordpress'])add(key,m[key])
+  if(view==='comparison')for(const key of ['changes','issues','duplicates','metadata_changes','url_changes'])add(key,m[key])
+  if(view==='share')for(const key of ['markets','hosts','topics','comparisons','tracker_changes'])add(key,m[key])
   add('opportunities',m.opportunities)
   for(const [key,rows] of Object.entries(m))add(key,rows)
   add('change_examples',m.changes?.examples)
@@ -351,6 +395,11 @@ function drawTable(){
  const rows=tables.get(selected)
  if(!rows)return
  $('description').textContent=selected==='review'?'Unverified leads ranked by wording, teaching format and topic. Check permission and prior contact separately.':
+  view==='coverage'&&selected==='wordpress'?'Links to the owned WordPress site are separate from citations of getpurelabs.com.':
+  view==='coverage'&&selected==='reclamation'?'Check the live source and destination. A failed request alone cannot establish a lost link.':
+  view==='coverage'?'Each destination has its own evidence. The same publisher can link to multiple pages.':
+  view==='comparison'?'Check the scope and dates of the crawls before interpreting changes.':
+  view==='share'?'Share reflects positions in saved searches. Changes use percentage points. Tracker changes measure top-ten presence.':
   ['direct_and_indirect_links','wordpress_referrals'].includes(selected)?'Observed links from automatic checks. Review the live source and attribution before claiming an endorsement.':
   view==='links'?'Imported rows are publisher research only. View live link checks in Autopilot.':
   selected==='opportunities'?'Select a column to sort. Review each suggestion before acting.':'Select a column to sort.'
@@ -406,6 +455,11 @@ function activate(name,write=true){
  view=target
  if(write&&location.hash!=='#'+view)history.pushState(null,'','#'+view)
  for(const btn of $('views').children)btn.setAttribute('aria-pressed',String(btn.dataset.view===view))
+ const strip=$('views'),active=strip.querySelector('[aria-pressed=true]')
+ if(strip.scrollWidth>strip.clientWidth){
+  const box=strip.getBoundingClientRect(),item=active.getBoundingClientRect()
+  if(item.left<box.left||item.right>box.right)strip.scrollLeft+=item.left-box.left-(box.width-item.width)/2
+ }
  paint()
 }
 async function refresh(){
