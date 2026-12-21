@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import random
+import re
 import time
 from collections import deque
 from contextlib import AsyncExitStack
@@ -29,6 +30,14 @@ except ImportError:
 
 REDIRECTS = {301, 302, 303, 307, 308}
 MAX_BYTES = 8_000_000
+NOINDEX = re.compile(r"(?:^|[,:\s])(?:noindex|none)(?=$|[,\s])", re.I)
+ROBOTS_META = re.compile(
+    r"(?:robots|[\w.-]*(?:bot|spider|crawler)|googleother|slurp|yandex|ia_archiver)"
+    r"(?:[-_][\w.-]+)?",
+    re.I,
+)
+PRIVATE_CACHE = re.compile(r"(?:^|,)\s*private\s*(?=,|=|$)", re.I)
+SIGN_OUT = re.compile(r"(?:^|[/=])(?:log|sign)[-_]?out(?:$|[/?.&#])", re.I)
 
 
 def normalize(base, href=""):
@@ -61,8 +70,28 @@ def same_site(url, host):
     return urlsplit(url).hostname == host and httpx.URL(url).port is None
 
 
+def _check_html_privacy(page, doc):
+    if not isinstance(doc, BeautifulSoup):
+        doc = BeautifulSoup(doc, "html.parser")
+    if "Noindex" not in page.issues and any(
+        ROBOTS_META.fullmatch(tag["name"].strip()) and NOINDEX.search(tag["content"])
+        for tag in doc.select("meta[name][content]")
+    ):
+        page.issues.append("Noindex")
+    if "Private" not in page.issues and (
+        doc.select_one(
+            'input[type="password" i], input[autocomplete~="current-password" i], '
+            'body.logged-in, body.authenticated, [data-authenticated="true" i]'
+        )
+        or doc.find("a", href=SIGN_OUT)
+        or doc.find("form", action=SIGN_OUT)
+    ):
+        page.issues.append("Private")
+
+
 def extract(page, body, rules=()):
     doc = BeautifulSoup(body, "html.parser")
+    _check_html_privacy(page, doc)
     extractors.extract(rules, page, doc, body)
     host = urlsplit(page.final_url).hostname
     base = doc.select_one("base[href]")
@@ -114,7 +143,6 @@ def extract(page, body, rules=()):
         (len(page.h1) > 1, "Multiple H1s"),
         (not page.canonical, "Missing canonical"),
         (page.missing_alt, "Missing alt"),
-        ("noindex" in page.meta_robots.lower(), "Noindex"),
     ]:
         if condition:
             page.issues.append(label)
@@ -301,10 +329,23 @@ class Crawler:
         page = report.Page(url, depth, final_url=url, in_sitemap=url in self.sitemap)
         try:
             status, headers, body = await self.fetch(url, page)
+            headers = httpx.Headers(headers)
+            if NOINDEX.search(headers.get("x-robots-tag", "")):
+                page.issues.append("Noindex")
+            if (
+                PRIVATE_CACHE.search(headers.get("cache-control", ""))
+                or "www-authenticate" in headers
+                or "authentication-info" in headers
+                or re.search(r"(?:^|,)\s*authorization\s*(?:,|$)", headers.get("vary", ""), re.I)
+                or status == 401
+            ):
+                page.issues.append("Private")
             if status >= 400:
                 page.issues.append("HTTP error")
             if body and "html" in headers.get("content-type", "text/html").lower():
                 if self.browser:
+                    # A script may remove privacy signals from the original HTML.
+                    await asyncio.to_thread(_check_html_privacy, page, body)
                     try:
                         body = await self.render(page, body)
                     except BrowserError:

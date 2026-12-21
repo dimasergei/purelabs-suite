@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eu
-cd "$(dirname "$0")"
+cd -P "$(dirname "$0")"
 base="$PWD"
 url=http://127.0.0.1:8000
 log="$base/data/dashboard-server.log"
@@ -30,7 +30,7 @@ verify_dashboard() {
 case "${1:-}" in
   --check) verify_dashboard; exit 0 ;;
   --stop) ;;
-  --start|"")
+  --start|--agent|"")
     test -x "$base/venv/bin/python" || { echo "Missing PureStudio venv" >&2; exit 1; }
     umask 077
     mkdir -p "$base/data"
@@ -43,6 +43,39 @@ listener() {
   /usr/sbin/lsof -nP -t -iTCP@127.0.0.1:8000 -sTCP:LISTEN || true
 }
 pid=$(listener)
+if [[ "${1:-}" == --agent ]]; then
+  # launchd supervises uvicorn itself. Its power assertion ends with that PID.
+  [[ -z "$pid" ]] || { echo "Port 8000 occupied. Waiting for launchd retry." >&2; exit 1; }
+  /usr/bin/caffeinate -i -w "$$" &
+  export PURESTUDIO_LAUNCH_AGENT=1
+  exec "$base/venv/bin/python" -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8000
+fi
+label=com.purelabs.purestudio.engine
+plist="$HOME/Library/LaunchAgents/$label.plist"
+domain="gui/$UID"
+if [[ -e "$plist" ]]; then
+  if [[ "$(/usr/libexec/PlistBuddy -c 'Print :WorkingDirectory' "$plist")" != "$base" ]]; then
+    echo "PureStudio LaunchAgent belongs to another checkout. Left it untouched." >&2
+    exit 1
+  fi
+  if /bin/launchctl print "$domain/$label" >/dev/null 2>&1; then
+    if [[ "${1:-}" == --start ]]; then verify_dashboard; exit 0; fi
+    # Unload first so KeepAlive does not race an intentional restart or quit.
+    /bin/launchctl bootout "$domain/$label"
+    if [[ -n "$pid" ]]; then
+      for ((i=0; i<90; i++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+      done
+      if kill -0 "$pid" 2>/dev/null; then
+        echo "Shutdown still in progress. No second server started." >&2
+        exit 1
+      fi
+    fi
+    pid=$(listener)
+    [[ -z "$pid" ]] || { echo "Port still occupied. Left it untouched." >&2; exit 1; }
+  fi
+fi
 if [[ -n "$pid" ]]; then
   # A menu-bar launch must never restart a running job.
   if [[ "${1:-}" == "--start" ]]; then verify_dashboard; exit 0; fi
@@ -63,5 +96,9 @@ if [[ -n "$pid" ]]; then
   fi
 fi
 if [[ "${1:-}" == "--stop" ]]; then exit 0; fi
-nohup /usr/bin/caffeinate -i "$base/venv/bin/python" -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8000 </dev/null >>"$log" 2>&1 &
+if [[ -e "$plist" ]]; then
+  /bin/launchctl bootstrap "$domain" "$plist"
+else
+  nohup /usr/bin/caffeinate -i "$base/venv/bin/python" -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8000 </dev/null >>"$log" 2>&1 &
+fi
 verify_dashboard

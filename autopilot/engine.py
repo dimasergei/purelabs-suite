@@ -4,6 +4,7 @@ import asyncio
 import fcntl
 import json
 import logging
+import os
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -19,6 +20,8 @@ from outreach_crm import db as outreach
 from seo_engine import intel, store
 from site_auditor import api as audit, report
 from video_factory.api import validate_source_url
+
+from . import authority_watch, page_changes, private_drafts
 
 router = APIRouter(prefix="/api/autopilot")
 DEFAULTS = [
@@ -57,6 +60,9 @@ class Plan(BaseModel):
 
 class Schedule(Plan):
     enabled: bool
+    authority: bool = Field(False, strict=True)
+    drafts: bool = Field(False, strict=True)
+    indexnow: bool = Field(False, strict=True)
 
 
 class Run(Plan):
@@ -77,6 +83,9 @@ def database():
             "INSERT OR IGNORE INTO plan VALUES(1,?,?,0,NULL)",
             (Plan().target, json.dumps(DEFAULTS)),
         )
+        db.execute("""CREATE TABLE IF NOT EXISTS growth_options(
+            id INTEGER PRIMARY KEY CHECK(id=1), target TEXT NOT NULL,
+            authority INTEGER NOT NULL, drafts INTEGER NOT NULL, indexnow INTEGER NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS runs(
             id INTEGER PRIMARY KEY, kind TEXT, target TEXT, keywords TEXT, url TEXT,
             state TEXT DEFAULT 'Queued', created INTEGER, messages TEXT DEFAULT '[]',
@@ -85,12 +94,32 @@ def database():
         yield db
 
 
+def options(db, target):
+    row = db.execute("SELECT * FROM growth_options WHERE id=1 AND target=?", (target,)).fetchone()
+    return {key: bool(row and row[key]) for key in ("authority", "drafts", "indexnow")}
+
+
+def active(job, feature):
+    """A manual run only uses saved opt-ins for the exact, still-active plan."""
+    if job["kind"] != "daily":
+        return False
+    with database() as db:
+        db.execute("BEGIN")
+        match = db.execute(
+            "SELECT 1 FROM plan WHERE id=1 AND enabled AND target=? AND keywords=?",
+            (job["target"], job["keywords"]),
+        ).fetchone()
+        return bool(match and options(db, job["target"])[feature])
+
+
 @router.get("")
 def status():
     with database() as db:
         plan = dict(db.execute("SELECT * FROM plan").fetchone())
         plan["keywords"] = json.loads(plan["keywords"])
         plan["enabled"] = bool(plan["enabled"])
+        plan.update(options(db, plan["target"]))
+        plan["supervised"] = os.environ.get("PURESTUDIO_LAUNCH_AGENT") == "1"
         history = []
         for (
             row
@@ -167,10 +196,34 @@ def insert(db, kind, target, keywords, url=None):
     ).lastrowid
 
 
+def start_pure_growth():
+    """Explicit installer flag for an existing, enabled and VPN-confirmed PURE plan."""
+    site = "getpurelabs.com"
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        plan = db.execute(
+            "SELECT keywords FROM plan WHERE id=1 AND enabled AND target=?", (site,)
+        ).fetchone()
+        if not plan or store.setting("SITE_HOST") != site:
+            raise SystemExit("Check the active getpurelabs.com plan and Settings → Indexing. Plan unchanged.")
+        if all(options(db, site).values()):
+            return "Daily monitoring already enabled. Existing schedule preserved."
+        if db.execute("SELECT 1 FROM runs WHERE state IN ('Running','Queued')").fetchone():
+            raise SystemExit("Active run. Retry --growth when it finishes. Plan unchanged.")
+        db.execute("INSERT OR REPLACE INTO growth_options VALUES(1,?,1,1,1)", (site,))
+        key = insert(db, "daily", site, plan["keywords"])
+    return (
+        f"Growth #{key} queued · getpurelabs.com · daily Open PageRank, private drafts "
+        "and IndexNow for new or changed public pages. http://localhost:8000/autopilot"
+    )
+
+
 @router.post("/schedule")
 def schedule(req: Schedule):
     if req.enabled and not req.vpn:
         raise HTTPException(400, "Confirm Proton VPN before enabling daily research.")
+    if req.enabled and req.indexnow and req.target != store.setting("SITE_HOST"):
+        raise HTTPException(400, "Set the matching website host in Settings → Indexing first.")
     with database() as db:
         # Editing keywords must not reset an already active schedule.
         db.execute(
@@ -183,6 +236,10 @@ def schedule(req: Schedule):
                 req.enabled,
                 int(time.time()),
             ),
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO growth_options VALUES(1,?,?,?,?)",
+            (req.target, req.authority, req.drafts, req.indexnow),
         )
     return status()["plan"]
 
@@ -338,9 +395,14 @@ def fixes(row):
 
 async def audit_site(job):
     key = job["id"]
-    log(key, f"Checking up to 10 pages on {job['target']} for SEO issues.")
+    # An IndexNow plan visits the homepage and the advertised sitemap in order.
+    # Ordinary research and manual fixer runs keep their small link crawl.
+    scan_sitemap = active(job, "indexnow")
+    limit = 500 if scan_sitemap else 10
+    log(key, f"Checking up to {limit} pages on {job['target']} for SEO issues.")
     options = audit.Options(
-        url="https://" + job["target"] + "/", max_urls=10, max_depth=2, vpn=True
+        url="https://" + job["target"] + "/", max_urls=limit,
+        max_depth=0 if scan_sitemap else 2, vpn=True
     )
     # A Growth crawl can start during research or between validation and start.
     waiting = False
@@ -369,12 +431,13 @@ async def audit_site(job):
     with database() as db:
         db.execute("UPDATE runs SET audit_id=? WHERE id=?", (audit_id, key))
     checked = 0
-    deadline = time.monotonic() + CRAWL_TIMEOUT
+    deadline = time.monotonic() + CRAWL_TIMEOUT + (limit * 10 if scan_sitemap else 0)
     while True:
         row = audit.lookup(audit_id)
         if row["checked"] != checked:
             checked = row["checked"]
-            log(key, f"Checked {checked} of up to 10 pages.")
+            if checked <= 10 or checked % 10 == 0:
+                log(key, f"Checked {checked} of up to {limit} pages.")
         # The crawler owns its final state. Older databases may start as
         # Queued, and another app lifespan can mark a live row Interrupted.
         # Wait only for our own task, then read the settled database record.
@@ -400,6 +463,9 @@ async def audit_site(job):
             f"/growth?audit={audit_id}#audit",
         )
         raise HTTPException(409, "The crawl did not finish. Review it in Growth.")
+    if scan_sitemap:
+        log(key, f"Checked {checked} pages · {row['sitemap_urls']} sitemap URLs.",
+            f"/growth?audit={audit_id}#audit")
     pages = report.query(
         "SELECT url,status FROM pages WHERE audit=? AND status IS NOT NULL ORDER BY rowid LIMIT 10",
         audit_id,
@@ -416,6 +482,22 @@ async def audit_site(job):
     )
     for edit in edits:
         log(key, edit)
+    return audit_id if scan_sitemap else None
+
+
+async def daily_step(job, feature, check, *args, **kwargs):
+    if not active(job, feature):
+        return True
+    label = {"authority": "Open PageRank", "drafts": "Private draft", "indexnow": "IndexNow"}[feature]
+    key = job["id"]
+    try:
+        message = await check(job["target"], *args, **kwargs)
+    except Exception as exc:
+        logger.warning("Run %s · %s failed (%s)", key, label, type(exc).__name__)
+        log(key, f"{label} could not finish. Check Settings.")
+        return False
+    log(key, message, "/growth#seo")
+    return True
 
 
 async def videos(job):
@@ -492,10 +574,20 @@ async def tick():
             await videos(job)
         else:
             if job["kind"] == "daily":
-                count = await research(job)
-                if count < len(json.loads(job["keywords"])):
+                if not await daily_step(job, "authority", authority_watch.check):
                     state = "Partial"
-            await audit_site(job)
+                count = await research(job)
+                keywords = json.loads(job["keywords"])
+                if count < len(keywords):
+                    state = "Partial"
+                if not await daily_step(job, "drafts", private_drafts.check, keywords):
+                    state = "Partial"
+            audit_id = await audit_site(job)
+            if audit_id and not await daily_step(
+                job, "indexnow", page_changes.check, audit_id,
+                still_enabled=lambda: active(job, "indexnow"),
+            ):
+                state = "Partial"
     except HTTPException as exc:
         state = "Partial" if count else "Failed"
         logger.warning("Autopilot run %s failed (HTTP %s)", key, exc.status_code)

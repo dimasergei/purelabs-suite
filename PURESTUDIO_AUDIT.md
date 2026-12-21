@@ -22,10 +22,22 @@ Run `/bin/bash ./restart_dashboard.command --check` to test an existing instance
 
 The private integration tests in `test_private_qa.py`, `test_publish_indexing.py`, `test_wordpress.py`, `test_wp_oauth.py` and `test_settings_checks.py` use isolated storage and simulated services. The route inventory below describes the original build.
 
+## Background growth on macOS
+
+Use `/bin/bash ./enable_autopilot.command` to install a per-user LaunchAgent. It starts the local dashboard at login, prevents idle sleep while running and restarts it after a crash. Keep the Mac plugged in, logged in, awake, online and connected to Proton VPN. The VPN checkbox records your confirmation. It cannot detect a disconnected VPN. A changed public IPv4 address may require updating Open PageRank.
+
+Use `/bin/bash ./enable_autopilot.command --growth` to also enable all three daily options and queue an initial run on the active getpurelabs.com plan. The website must match Settings → Indexing. Existing keywords, trackers and due time are preserved. Repeating the install with all options enabled does not queue another run.
+
+- Open PageRank checks once per UTC day. Missing coverage produces a status in the run log. A score is saved to Growth when available.
+- Private drafts use local Ollama for up to one new documentation topic per UTC day while eligible topics remain. Review drafts in Growth. Nothing is published.
+- IndexNow scans the homepage and advertised sitemap, up to 500 URLs. Only new or changed public, canonical pages with a valid site key are queued. The first comparable scan establishes a baseline. Check delivery in Growth. IndexNow cannot request an Open PageRank listing.
+
+Turn off the 24/7 switch to stop future daily runs. Existing queued notifications and independent keyword trackers have their own controls in Growth. Quit pauses the engine until the next login or launch. To remove automatic startup and stop the engine, run `/bin/bash ./enable_autopilot.command --disable` while idle.
+
 ## Workbenches
 
 - [Autopilot](http://localhost:8000/autopilot) is also the home screen. Edit the site and keywords, then save. The optional 24/7 switch starts the free Daily Growth Loop immediately and schedules it every 24 hours. Leave the Mac awake, PureStudio running and Proton VPN connected. The schedule survives restarts and runs once if overdue. Turning it off prevents future runs.
-- The growth loop checks DuckDuckGo visibility, saves search suggestions and audits up to ten pages. SEO Fixer runs just the audit and proposes edits for review. Neither action modifies the live site. Link → 5 Videos uses one authorized source and returns five separate MP4 downloads. Select a recent run to see its output or switch to All activity.
+- The growth loop checks DuckDuckGo visibility, saves search suggestions and audits ten pages by default. SEO Fixer runs just the audit and proposes edits for review. Neither action modifies the live site. Link → 5 Videos uses one authorized source and returns five separate MP4 downloads. Select a recent run to see its output or switch to All activity.
 - [Growth](http://localhost:8000/growth) combines search, audits, outreach and indexing. Open a linked keyword or crawl from Autopilot to review its saved results.
 - [Studio](http://localhost:8000/studio) accepts an ad link, a direct video link or a local file. Check the transcript and clip order before rendering. If speech recognition is unavailable, edit the script and use the Mac voice.
 - [Fleet](http://localhost:8000/fleet) manages browser profiles and Android devices. The original tool URLs remain available. Detailed controls open inline and Done returns to the workbench.

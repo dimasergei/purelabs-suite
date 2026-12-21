@@ -43,7 +43,7 @@ curl() {
     def check(self, action="--check", **settings):
         return subprocess.run(
             ["/bin/bash", str(self.script), action],
-            env=os.environ | settings,
+            env=os.environ | {"HOME": str(self.base)} | settings,
             capture_output=True, text=True, timeout=10,
         )
 
