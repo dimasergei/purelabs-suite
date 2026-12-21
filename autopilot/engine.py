@@ -21,7 +21,7 @@ from seo_engine import intel, store
 from site_auditor import api as audit, report
 from video_factory.api import validate_source_url
 
-from . import authority_watch, page_changes, private_drafts
+from . import authority_watch, link_watch, page_changes, private_drafts
 
 router = APIRouter(prefix="/api/autopilot")
 DEFAULTS = [
@@ -63,6 +63,7 @@ class Schedule(Plan):
     authority: bool = Field(False, strict=True)
     drafts: bool = Field(False, strict=True)
     indexnow: bool = Field(False, strict=True)
+    placements: bool = Field(False, strict=True)
 
 
 class Run(Plan):
@@ -86,6 +87,8 @@ def database():
         db.execute("""CREATE TABLE IF NOT EXISTS growth_options(
             id INTEGER PRIMARY KEY CHECK(id=1), target TEXT NOT NULL,
             authority INTEGER NOT NULL, drafts INTEGER NOT NULL, indexnow INTEGER NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS placement_plan(
+            id INTEGER PRIMARY KEY CHECK(id=1), target TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS runs(
             id INTEGER PRIMARY KEY, kind TEXT, target TEXT, keywords TEXT, url TEXT,
             state TEXT DEFAULT 'Queued', created INTEGER, messages TEXT DEFAULT '[]',
@@ -96,7 +99,11 @@ def database():
 
 def options(db, target):
     row = db.execute("SELECT * FROM growth_options WHERE id=1 AND target=?", (target,)).fetchone()
-    return {key: bool(row and row[key]) for key in ("authority", "drafts", "indexnow")}
+    choices = {key: bool(row and row[key]) for key in ("authority", "drafts", "indexnow")}
+    choices["placements"] = bool(db.execute(
+        "SELECT 1 FROM placement_plan WHERE target=?", (target,)
+    ).fetchone())
+    return choices
 
 
 def active(job, feature):
@@ -160,7 +167,7 @@ def overview():
         "SELECT count(DISTINCT lower(keyword)) n FROM trackers WHERE active=1"
     )[0]["n"]
     links = outreach.query("""SELECT count(DISTINCT placement) n FROM prospects
-                           WHERE stage='Live' AND trim(placement)<>''""")[0]["n"]
+                           WHERE stage='Live' AND campaign<>'Owned publication' AND trim(placement)<>''""")[0]["n"]
     jobs = web.query("""SELECT count(*) n FROM jobs
                     WHERE status IN ('Queued','Processing','Downloading')""")[0]["n"]
     # Compare the same root URL, omitting URLs that were only listed in a sitemap.
@@ -206,7 +213,8 @@ def start_pure_growth():
         ).fetchone()
         if not plan or store.setting("SITE_HOST") != site:
             raise SystemExit("Check the active getpurelabs.com plan and Settings → Indexing. Plan unchanged.")
-        if all(options(db, site).values()):
+        flags = options(db, site)
+        if all(flags[k] for k in ("authority", "drafts", "indexnow")):
             return "Daily monitoring already enabled. Existing schedule preserved."
         if db.execute("SELECT 1 FROM runs WHERE state IN ('Running','Queued')").fetchone():
             raise SystemExit("Active run. Retry --growth when it finishes. Plan unchanged.")
@@ -241,6 +249,10 @@ def schedule(req: Schedule):
             "INSERT OR REPLACE INTO growth_options VALUES(1,?,?,?,?)",
             (req.target, req.authority, req.drafts, req.indexnow),
         )
+        if req.placements:
+            db.execute("INSERT OR REPLACE INTO placement_plan VALUES(1,?)", (req.target,))
+        else:
+            db.execute("DELETE FROM placement_plan")
     return status()["plan"]
 
 
@@ -488,7 +500,8 @@ async def audit_site(job):
 async def daily_step(job, feature, check, *args, **kwargs):
     if not active(job, feature):
         return True
-    label = {"authority": "Open PageRank", "drafts": "Private draft", "indexnow": "IndexNow"}[feature]
+    label = {"authority": "Open PageRank", "drafts": "Private draft",
+             "indexnow": "IndexNow", "placements": "Backlink checks"}[feature]
     key = job["id"]
     try:
         message = await check(job["target"], *args, **kwargs)
@@ -496,7 +509,7 @@ async def daily_step(job, feature, check, *args, **kwargs):
         logger.warning("Run %s · %s failed (%s)", key, label, type(exc).__name__)
         log(key, f"{label} could not finish. Check Settings.")
         return False
-    log(key, message, "/growth#seo")
+    log(key, message, {"placements": "/growth#outreach", "indexnow": "/growth#indexing"}.get(feature, "/growth#seo"))
     return True
 
 
@@ -575,6 +588,9 @@ async def tick():
         else:
             if job["kind"] == "daily":
                 if not await daily_step(job, "authority", authority_watch.check):
+                    state = "Partial"
+                if not await daily_step(job, "placements", link_watch.check,
+                                        still_enabled=lambda: active(job, "placements")):
                     state = "Partial"
                 count = await research(job)
                 keywords = json.loads(job["keywords"])

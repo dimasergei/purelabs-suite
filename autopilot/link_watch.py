@@ -1,0 +1,231 @@
+"""Read-only public placement checks. Never promote CRM stages or send messages."""
+
+import asyncio
+import re
+import sqlite3
+from collections import defaultdict
+from collections.abc import Callable
+from datetime import UTC, datetime
+from urllib.parse import unquote, urlsplit
+
+import httpx
+from bs4 import BeautifulSoup
+
+from outreach_crm import db
+from seo_engine import indexnow, store
+from seo_engine.api import queue
+from site_auditor import crawler
+from site_auditor.api import Options
+
+DAILY_LIMIT = 8
+_PRIVATE = re.compile(
+    r"/(?:admin|account|login|private|preview|dashboard|checkout|token|reset|auth|api)(?:[/._-]|$)",
+    re.I,
+)
+_RESTRICTED = {"ugc", "nofollow", "sponsored"}
+_ROBOTS = re.compile(r"\b(?:noindex|nofollow|none)\b", re.I)
+_NON_EDITORIAL = re.compile(
+    r"(?:^|[\s_-])(?:comments?|replies|reply|forum|advertisement|sponsored|ugc|"
+    r"sidebar|breadcrumb|menu|footer|navigation|author-bio)(?:$|[\s_-])", re.I
+)
+_HIDDEN = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", re.I)
+
+
+def _init():
+    with db.connection() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS link_visits(
+                site TEXT, url TEXT, day TEXT, PRIMARY KEY(site,url));
+            CREATE TABLE IF NOT EXISTS link_checks(
+                prospect INTEGER PRIMARY KEY, result TEXT, checked TEXT, report TEXT);
+        """)
+
+
+def _public(url):
+    if not url or len(url) > 2048:
+        return ""
+    parsed = crawler.normalize("", url)
+    parts = urlsplit(parsed)
+    if (parts.scheme != "https" or parts.netloc != parts.hostname
+            or not indexnow.valid_host(parts.hostname)
+            or re.search(r"[?#@%;\\\x00-\x1f]", unquote(parsed))
+            or _PRIVATE.search(unquote(parts.path))):
+        return ""
+    return parsed
+
+
+def _records(domain):
+    """Only saved placement fields. Never harvest the prospect contact URL."""
+    _init()
+    wp = (urlsplit(store.setting("WP_URL")).hostname or "").removeprefix("www.")
+    sources = defaultdict(list)
+    owned = set()
+    for row in db.query("""
+        SELECT p.id,p.placement,p.target,p.anchor,p.report,c.checked,c.result
+        FROM prospects p LEFT JOIN link_checks c ON c.prospect=p.id AND c.report=p.report
+        WHERE p.placement<>'' AND p.target<>'' ORDER BY p.id"""):
+        source, target = _public(row["placement"]), _public(row["target"])
+        if not source or not target or urlsplit(target).hostname.removeprefix("www.") != domain:
+            continue
+        host = urlsplit(source).hostname
+        if host.removeprefix("www.") in {wp, "purelabsresearch.wordpress.com"}:
+            owned.add((source, target))
+        elif host != domain and not host.endswith("." + domain):
+            row["destination"] = target
+            sources[source].append(row)
+    return sources, len(owned)
+
+
+def summary(domain="getpurelabs.com"):
+    """Count each placement and destination once, using only today's evidence."""
+    sources, owned = _records(domain.lower().removeprefix("www."))
+    today = datetime.now(UTC).date().isoformat()
+    latest = None
+    pairs = {}
+    priority = {"unverified": 0, "missing": 1, "restricted": 2, "editorial": 3}
+    for url, rows in sources.items():
+        for row in rows:
+            key = (url, row["destination"])
+            checked = row["checked"]
+            if checked and (not latest or checked > latest):
+                latest = checked
+            result = row["result"] if checked and checked.startswith(today) else "unverified"
+            pairs[key] = max(pairs.get(key, "unverified"), result, key=priority.get)
+    return {
+        "placements": len(pairs),
+        "owned_wordpress": owned,
+        "last_checked": latest,
+        **{k: sum(result == k for result in pairs.values()) for k in priority},
+    }
+
+
+def _claim(domain, url, day):
+    # Serialize daily capacity across processes and commit before any network I/O.
+    return bool(db.query("""
+        INSERT INTO link_visits(site,url,day)
+        SELECT ?,?,? WHERE date('now')=? AND
+          (SELECT count(*) FROM link_visits WHERE site=? AND day=?)<?
+        ON CONFLICT(site,url) DO UPDATE SET day=excluded.day
+        WHERE link_visits.day<excluded.day RETURNING day""",
+        domain, url, day, day, domain, day, DAILY_LIMIT))
+
+
+async def _fetch(url):
+    # Use the crawler's public DNS validation, robots rules, delay and size cap.
+    # A redirect cannot prove a link exists on the recorded placement.
+    worker = crawler.Crawler(None, Options(url=url))
+    async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as client:
+        worker.client = client
+        if not (await worker.rules(url)).allows(url):
+            raise crawler.Blocked("Excluded by robots.txt")
+        return (await worker.request(url))[:3]
+
+
+def _inspect(url, headers, body):
+    soup = BeautifulSoup(body, "html.parser")
+    robots = [headers.get("x-robots-tag", "")]
+    robots.extend(tag["content"] for tag in soup.select("meta[name][content]")
+                  if crawler.ROBOTS_META.fullmatch(tag["name"].strip()))
+    restricted = any(_ROBOTS.search(value) for value in robots)
+    base = soup.select_one("base[href]")
+    base = crawler.normalize(url, base["href"]) if base else url
+    links = defaultdict(list)
+    for a in soup.select("a[href]"):
+        target = crawler.normalize(base, a["href"])
+        if not target:
+            continue
+        flags = set(re.split(r"[,\s]+", " ".join(a.get("rel", [])).lower())) & _RESTRICTED
+        if restricted:
+            flags.add("robots")
+        # Only visible text in editorial contexts is a candidate. A link check
+        # cannot prove publisher independence, endorsement or search ranking.
+        context = a.find_parent(["p", "article", "main"]) and not a.find_parent(
+            ["nav", "aside", "footer", "header", "form", "template", "noscript"]
+        )
+        excluded = any(
+            x.has_attr("hidden") or x.get("aria-hidden") == "true"
+            or _HIDDEN.search(x.get("style", ""))
+            or _NON_EDITORIAL.search(" ".join([
+                x.get("id", ""), x.get("role", ""), *x.get("class", []),
+            ]))
+            for x in [a, *a.parents]
+        )
+        text = " ".join(a.get_text().split())
+        links[target].append((text, flags, bool(context and not excluded and text)))
+    return links
+
+
+def _result(links, row):
+    matches = links.get(row["destination"])
+    if not matches:
+        return "missing", "Target missing"
+    expected = " ".join(row["anchor"].split())
+    matches = [m for m in matches if not expected or m[0] == expected]
+    if not matches:
+        return "unverified", "Anchor mismatch"
+    if any(in_text and not flags for _, flags, in_text in matches):
+        return "editorial", "Unrestricted in-content link"
+    flags = sorted({flag for _, rel, _ in matches for flag in rel})
+    if flags:
+        return "restricted", "Restricted · " + ", ".join(flags)
+    return "unverified", "Outside article text or hidden"
+
+
+def _record(rows, links, detail):
+    stamp = datetime.now(UTC).isoformat(timespec="seconds")
+    with db.connection() as conn:
+        for row in rows:
+            state, note = _result(links, row) if links is not None else ("unverified", "")
+            report = " · ".join(filter(None, (stamp, detail, note)))
+            # A user may edit the placement or verify it manually during a fetch.
+            changed = conn.execute("""
+                UPDATE prospects SET report=?
+                WHERE id=? AND placement=? AND target=? AND anchor=? AND report=?""",
+                (report, row["id"], row["placement"], row["target"], row["anchor"], row["report"]),
+            ).rowcount
+            if changed:
+                conn.execute("INSERT OR REPLACE INTO link_checks VALUES(?,?,?,?)",
+                             (row["id"], state, stamp, report))
+
+
+async def check(domain="getpurelabs.com", *, still_enabled: Callable[[], bool] = lambda: True) -> str:
+    """Called only for an opted-in, VPN-confirmed plan."""
+    site = domain.lower().removeprefix("www.")
+    if not indexnow.valid_host(site) or site != store.setting("SITE_HOST", "getpurelabs.com").lower().removeprefix("www."):
+        return "Placement checks skipped · domain does not match SITE_HOST."
+    try:
+        sources, owned = _records(site)
+        if not sources:
+            return f"No external placement URLs to check. Owned WordPress · {owned}."
+        day = datetime.now(UTC).date().isoformat()
+        seen = {r["url"]: r["day"] for r in db.query("SELECT * FROM link_visits WHERE site=?", site)}
+        count = 0
+        for url in sorted(sources, key=lambda u: seen.get(u, "")):
+            if not still_enabled() or seen.get(url) == day or not _claim(site, url, day):
+                break
+            links = None
+            try:
+                async with asyncio.timeout(35), queue:
+                    if not still_enabled():
+                        break
+                    code, headers, body = await _fetch(url)
+                detail = f"HTTP {code}"
+                if code == 200 and body and "html" in headers.get("content-type", "").lower():
+                    if crawler.PRIVATE_CACHE.search(headers.get("cache-control", "")):
+                        detail += " · Private response"
+                    else:
+                        links = await asyncio.to_thread(_inspect, url, headers, body)
+            except crawler.Blocked:
+                detail = "Excluded by robots.txt"
+            except (ValueError, OSError, httpx.HTTPError, httpx.InvalidURL):
+                detail = "Unavailable · check public HTTPS URL"
+            if not still_enabled():
+                break
+            _record(sources[url], links, detail)
+            count += 1
+        stats = summary(site)
+        return (f"Checked {count} placement pages. Today (UTC) · {stats['editorial']} unrestricted "
+                f"in-content links, {stats['restricted']} restricted, {stats['missing']} missing, "
+                f"{stats['unverified']} unverified. Owned WordPress · {owned}.")
+    except sqlite3.Error:
+        return "Placement checks skipped · local storage unavailable."

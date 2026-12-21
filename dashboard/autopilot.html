@@ -93,6 +93,7 @@
 <label>Keywords · separate with commas<textarea id="keywords" rows="1" required></textarea></label>
 <div id="extras" role="group" aria-label="Daily options">
 <label><input type="checkbox" id="authority">Monitor Open PageRank</label>
+<label id="placementChoice" hidden><input type="checkbox" id="placements">Verify saved backlinks</label>
 <label><input type="checkbox" id="drafts">Save private drafts</label>
 <label><input type="checkbox" id="indexnow">IndexNow · new or changed public pages</label>
 <button id="savePlan" hidden>Save changes</button>
@@ -147,7 +148,7 @@
 ;(()=>{
 const el=id=>document.getElementById(id)
 const labels={daily:'Daily Growth Loop',videos:'Link → 5 Videos',fixer:'SEO Fixer'}
-const extras=['authority','drafts','indexnow']
+const extras=['authority','drafts','indexnow','placements']
 const choices=()=>Object.fromEntries(extras.map(id=>[id,el(id).checked]))
 let overview,lastMetrics='',lastHistory=''
 let plan,selected,history=[],saving=false,pending=false,last='',sequence=0
@@ -286,6 +287,7 @@ async function refresh(){
  if(id!==sequence)return
  if(!saving){
   plan=data.plan
+  el('placementChoice').hidden=typeof plan.placements!=='boolean'
   if(el('savePlan').hidden&&!el('plan').contains(document.activeElement)){
    el('target').value=plan.target
    el('keywords').value=plan.keywords.join(', ')
