@@ -60,7 +60,7 @@ def main():
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     if loaded and not plist.exists():
         sys.exit("A different agent is already loaded. Left it untouched.")
-    if sys.argv[1:]:
+    if sys.argv[1:] == ["--disable"]:
         if loaded:
             engine("--stop")
         plist.unlink(missing_ok=True)

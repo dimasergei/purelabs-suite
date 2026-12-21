@@ -115,6 +115,37 @@ nohup() { echo manual >> calls; touch listening; }
         self.assertNotIn("bootstrap", calls)
         self.assertFalse(self.plist.exists())
 
+    def test_growth_flag_installs_and_starts_the_actual_saved_plan(self):
+        # Copy just the Python sources, never local credentials or databases.
+        for source in ROOT.glob("*/*.py"):
+            if source.parent.name not in {
+                "autopilot", "seo_engine", "site_auditor", "video_factory",
+                "outreach_crm", "dashboard", "mobile_bot", "antidetect", "ad_swipe",
+            }:
+                continue
+            target = self.base / source.relative_to(ROOT)
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(source.read_bytes())
+        (self.base / "data").mkdir()
+        (self.base / ".env").write_text("SITE_HOST=getpurelabs.com\n")
+        (self.base / "listening").touch()
+        db = sqlite3.connect(self.base / "data/autopilot.sqlite")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE plan(id INTEGER PRIMARY KEY,target,keywords,enabled,due);
+            INSERT INTO plan VALUES(1,'getpurelabs.com','["sample"]',1,1900000000);
+        """)
+        for _ in range(2):
+            calls = self.run_script("--growth")
+            self.assertEqual(calls.count("bootstrap"), 1)
+            self.assertNotIn("bootout", calls)
+            self.assertTrue(self.plist.exists() and (self.base / "loaded").exists())
+        self.assertEqual(db.execute("SELECT kind,keywords,state FROM runs").fetchall(),
+                         [("daily", '["sample"]', "Queued")])
+        self.assertEqual(db.execute("SELECT authority,drafts,indexnow FROM growth_options").fetchone(),
+                         (1,1,1))
+        self.assertEqual(db.execute("SELECT due FROM plan").fetchone()[0], 1900000000)
+
     def test_crash_retry_does_not_launch_over_existing_listener(self):
         (self.base / "listening").touch()
         self.assertNotIn("power", self.run_script("--agent", restart=True, success=False))
