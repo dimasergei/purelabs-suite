@@ -36,6 +36,7 @@ def check_idle():
     # Dashboard shutdown interrupts unfinished research and video processing.
     for name, table, condition in [
         ("autopilot", "runs", "state='Running'"),
+        ("autopilot", "campaign_clock", "started>0 AND finished=0 AND due>strftime('%s','now')"),
         ("jobs", "jobs", "status IN ('Queued','Processing','Downloading')"),
         ("mobile", "queue", "state='Running'"),
         ("seo", "drips", "state='Running'"),
@@ -52,8 +53,8 @@ def check_idle():
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--disable"], ["--growth"]):
-        sys.exit("Usage: /bin/bash ./enable_autopilot.command [--disable|--growth]")
+    if sys.argv[1:] not in ([], ["--disable"], ["--growth"], ["--boost"]):
+        sys.exit("Usage: /bin/bash ./enable_autopilot.command [--disable|--growth|--boost]")
     if plist.is_symlink() or (plist.exists() and plistlib.loads(plist.read_bytes()) != job):
         sys.exit(f"Different LaunchAgent already present. Left {plist} untouched.")
     loaded = subprocess.run(["/bin/launchctl", "print", service],
@@ -66,8 +67,13 @@ def main():
         plist.unlink(missing_ok=True)
         print("Automatic startup disabled. Start manually with /bin/bash ./restart_dashboard.command --start")
         return
+    boost = sys.argv[1:] == ["--boost"]
+    if boost:
+        from autopilot.distribution import enable_links
+        check_idle()
+        enable_links()
     if loaded:
-        engine("--check")
+        engine("" if boost else "--check")
     else:
         plist.parent.mkdir(parents=True, exist_ok=True)
         previous = subprocess.run(["/usr/sbin/lsof", "-nP", "-t", "-iTCP@127.0.0.1:8000",
@@ -93,6 +99,9 @@ def main():
             raise
     print("PureStudio starts at login and restarts after crashes. Keep your Mac awake and online.")
     print("Quit pauses until next login or launch. To remove: /bin/bash ./enable_autopilot.command --disable")
+    if boost:
+        print("Hourly link discovery enabled for the active getpurelabs.com plan.")
+        print("http://localhost:8000/autopilot#citations")
     if sys.argv[1:] == ["--growth"]:
         from autopilot.engine import start_pure_growth
         print(start_pure_growth())

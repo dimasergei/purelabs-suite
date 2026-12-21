@@ -18,14 +18,21 @@ from .referral_search import publisher
 
 _SITE = "getpurelabs.com"
 _BLOG = "purelabsresearch.wordpress.com"
+# A visible link on a directory or feed mirror is still a listing, even
+# when the link has no rel restrictions. Also exclude its indirect routes.
+_DIRECTORIES = frozenset({
+    "peptiderpro.com", "pit.world", "nichedb.dev", "peptideslookup.com",
+    "peptour.com", "thepeptideindex.org", "realrank.lol", "rssamp.com", "develif.com",
+})
 _SEEDS = (
     (f"https://{_BLOG}/2026/12/21/trace-a-research-record/",
      f"https://{_SITE}/research-documentation"),
     (f"https://{_BLOG}/denominator-worksheet/",
      f"https://{_SITE}/research-documentation/report-traceability"),
 )
-DAILY_LIMIT = 10
-MAX_PAIRS = 60  # Leave one day's slack in a seven-day rotation.
+BATCH_SIZE = 8  # Shared by renewals and newly discovered URLs in the hourly pass.
+DAILY_LIMIT = BATCH_SIZE * 24
+MAX_PAIRS = DAILY_LIMIT * 5  # Two days of slack before seven-day evidence expiry.
 
 
 def _init():
@@ -100,14 +107,18 @@ def _paths(rows):
     active = []
     for row in rows.values():
         state = row["result"]
-        if row["checked"] and not _fresh(row["checked"], now):
+        if not row["checked"] and state in ("regular", "restricted"):
+            state = "pending"
+        elif row["checked"] and not _fresh(row["checked"], now):
             state = "stale"
         if state in ("regular", "restricted"):
             active.append(row)
         else:
             counts[state] += 1
 
-    # path value = (domains visited, restriction anywhere along this route).
+    # Preserve the strongest verified path per page for the next level. A
+    # non-directory path outranks a directory path, even if it is nofollow.
+    priority = {"directory": 0, "restricted": 1, "regular": 2, "owned": 3}
     parents = {}
     links, tiers, credited, reached = [], [], set(), set()
     for tier in range(1, 4):
@@ -117,27 +128,34 @@ def _paths(rows):
             if source in reached:
                 continue
             if tier == 1 and _direct(target):
-                seen, restricted = {_SITE}, False
+                seen, directory, restricted = {_SITE}, False, False
             elif target in parents:
-                seen, restricted = parents[target]
+                seen, directory, restricted = parents[target]
             else:
                 continue
             site = _domain(source)
             if site in seen:
                 continue
+            directory = directory or site in _DIRECTORIES
             restricted = restricted or row["result"] == "restricted"
-            if source not in children or not restricted:
-                children[source] = (seen | {site}, restricted)
-            kind = "owned" if site in owned else "restricted" if restricted else "regular"
-            links.append(dict(tier=tier, source=source, target=target, kind=kind, checked=row["checked"]))
-            if site not in credited and (site not in best or kind == "regular"):
+            if source not in children or (directory, restricted) < children[source][1:]:
+                children[source] = (seen | {site}, directory, restricted)
+            if site in owned:
+                kind = "owned"
+            elif directory:
+                kind = "directory"
+            else:
+                kind = "restricted" if restricted else "regular"
+            links.append(dict(tier=tier, source=source, target=target, kind=kind,
+                              directory=directory, restricted=restricted, checked=row["checked"]))
+            if site not in credited and (site not in best or priority[kind] > priority[best[site]]):
                 best[site] = kind
         # A publisher with multiple articles or direct and indirect links is credited once.
         credited.update(best)
         reached.update(children)
         totals = Counter(best.values())
         tiers.append(dict(tier=tier, regular=totals["regular"], restricted=totals["restricted"],
-                          owned=totals["owned"]))
+                          owned=totals["owned"], directory=totals["directory"]))
         parents = children
     counts["pending"] += len(active) - len(links)  # Lost, stale or disconnected parent.
     stats = {k: counts[k] for k in ("pending", "unavailable", "missing", "stale")}
@@ -201,7 +219,8 @@ async def _read(url, enabled):
             code, headers, body = await link_watch._fetch(url)
             if (code == 200 and body and "html" in headers.get("content-type", "").lower()
                     and not crawler.PRIVATE_CACHE.search(headers.get("cache-control", ""))):
-                return await asyncio.to_thread(link_watch._inspect, url, headers, body)
+                return await asyncio.to_thread(link_watch._inspect, url, headers, body,
+                                               directory=_domain(url) in _DIRECTORIES)
     except (OSError, ValueError, httpx.HTTPError, httpx.InvalidURL):
         pass
     return None  # A failure, redirect or private page is not proof of a missing link.
@@ -219,7 +238,8 @@ def _result(links, target):
     return "restricted" if all(visible) else "regular"
 
 
-async def check(domain=_SITE, *, still_enabled: Callable[[], bool] = lambda: True) -> dict:
+async def check(domain=_SITE, *, still_enabled: Callable[[], bool] = lambda: True,
+                batch: set[str] | None = None) -> dict:
     """Run only in the opted-in, VPN-confirmed placement worker."""
     rows, crm = _observations()
     if not _matches(domain):
@@ -227,17 +247,27 @@ async def check(domain=_SITE, *, still_enabled: Callable[[], bool] = lambda: Tru
     today = datetime.now(UTC).date()
     day = today.isoformat()
     visited = {r["url"]: r["day"] for r in db.query("SELECT * FROM link_visits WHERE site='earned'")}
+    if batch is None:
+        batch = set()
+    # Avoid a round trip per candidate after the budget is spent. _claim
+    # still enforces the hard cap across simultaneous processes.
+    remaining = min(BATCH_SIZE - len(batch), DAILY_LIMIT - sum(d == day for d in visited.values()))
+    if remaining <= 0 or not still_enabled():
+        return _paths(rows)
     pending = defaultdict(list)
     for source, target in rows:
-        if source not in crm and visited.get(source) != day and _page(source) == source:
+        if (source not in crm and source not in batch and visited.get(source) != day
+                and _page(source) == source):
             pending[source].append(target)
     # Recheck ageing evidence ahead of a burst of new search leads.
     due = (today - timedelta(days=5)).isoformat()
     for url in sorted(pending, key=lambda u: (visited.get(u, day) > due, visited.get(u, ""))):
-        if not still_enabled():
+        if remaining <= 0 or not still_enabled():
             break
         if not _claim(url, day):
             continue
+        batch.add(url)
+        remaining -= 1
         links = await _read(url, still_enabled)
         if not still_enabled():
             break

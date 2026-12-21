@@ -4,13 +4,24 @@ The initial build of the five workbenches passed all 112 isolated tests in `./ve
 
 ## Three-tier campaigns
 
-With the saved getpurelabs.com plan enabled, the backlink switch runs a separate six-hour worker. The first check starts when the dashboard loads the update. The dashboard must be running, with the Mac awake, online and on the confirmed VPN. Turning this switch off pauses local discovery and verification. It does not change separate publishing or Gmail schedules.
+With the saved getpurelabs.com plan enabled, the backlink switch runs a separate hourly worker. The first check starts when the dashboard loads the update. The dashboard must be running, with the Mac awake, online and on the confirmed VPN. Turning this switch off pauses local discovery and verification. It does not change separate publishing or Gmail schedules.
 
 - Tier 1 counts domains with a verified link directly to the site. Tier 2 must link to a verified Tier 1 page. Tier 3 must link to a verified Tier 2 page.
-- Each publisher counts at its closest level. Public WordPress pages are marked owned. A restricted step makes the downstream path restricted. The evidence list shows both endpoints and check times, including multiple pages from the same site. Results expire after seven days. A failed fetch is unavailable, not a confirmed removal.
-- Each pass checks up to 13 saved placement pages, capped at 50 per UTC day. The worker searches up to three public page addresses per pass using free DuckDuckGo results. It stops on an empty result or provider block. A separate budget checks up to ten additional sources per UTC day. The published exercises and two invited resource collections seed the search. Search results, invitations and CRM stages alone count for zero.
+- Each publisher counts at its closest level. Owned WordPress pages and known directory paths are shown separately and excluded from independent totals. A restricted step makes the downstream path restricted. The evidence list shows both endpoints and check times, including multiple pages from the same site. Results expire after seven days. A failed fetch is unavailable, not a confirmed removal.
+- Each pass checks up to three saved placement pages, capped at 50 per UTC day. The worker searches up to three public page addresses per pass using free DuckDuckGo results. It stops on an empty result or provider block. Each pass checks up to eight additional pages, with a maximum of 192 per UTC day. There is room for 960 candidate URL pairs. New candidates cannot displace previously verified links. Known directory paths are excluded from further discovery queries. The published exercises and invited resource collections seed the search. Search results, invitations and CRM stages alone count for zero.
 - The local process never sends mail, posts articles or starts a platform drip. The editorial calendar stays separate from private drafts. Autopilot shows unused private topics for the selected keywords.
 - IndexNow keeps pending public changes after an unsuccessful key check and revalidates them on the next comparable audit. Existing failed or cancelled deliveries stay under manual control. Audit recommendations consider every page returning an HTTP response and display up to twelve proposed edits.
+
+## Hourly verification and Android Main
+
+With the existing getpurelabs.com plan enabled and the Mac on its confirmed VPN, run `/bin/bash ./enable_autopilot.command --boost` to enable hourly checks and restart the supervised dashboard. The installer stops if it detects work in progress. The daily audit, article calendar and separate email limits stay unchanged. A directory count indicates a live reference, never an endorsement.
+
+Open the signed-in @getpurelabs profile on Android Main. Run `./venv/bin/python -m autopilot.tiktok` to list the local receipts. A missing receipt says nothing about manual uploads. Check your public profile first.
+
+- Choose one unused number. Clips 1–4 use existing Studio renders. Clip 5 requires the exact original `PURE-Record-ID.mp4` in the Mac user's Downloads folder.
+- `./venv/bin/python -m autopilot.tiktok --prepare 5` opens one share for manual completion. Check your audience, disclosure and caption before posting.
+- For one public submission use `./venv/bin/python -m autopilot.tiktok --post 5` in place of prepare. It can tap Post only in the same verified Main session, with the expected caption, public audience and visible Promotional content label. Missing disclosure or an unexpected prompt leaves completion to you on the emulator. No login, disclosure or agreement is accepted automatically.
+- Both actions reserve the same clip before dispatch. Never run both for one video. Verify any uncertain outcome directly in TikTok. A local app success message does not verify a public URL. No background social replays are scheduled.
 
 ## Free editorial distribution
 

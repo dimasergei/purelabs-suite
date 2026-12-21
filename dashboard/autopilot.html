@@ -255,17 +255,17 @@ function renderCampaign(data){
  const when=s=>new Date(s*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
  const active=c.started&&!c.finished&&c.due>Date.now()/1000
  el('checkClock').textContent=!c.enabled?'Local checks paused':active?'Checking links…':
-  c.due>Date.now()/1000?'Every 6 hours · Next '+when(c.due):'Checks due · Every 6 hours'
+  c.due>Date.now()/1000?'Hourly · Next '+when(c.due):'Checks due · Hourly'
  const names=['Direct to Pure','Cites a Tier 1 page','Cites a Tier 2 page']
  el('tiers').replaceChildren(...c.tiers.map(t=>{
   const box=document.createElement('div'),title=document.createElement('strong'),count=document.createElement('b'),note=document.createElement('small')
   count.textContent=t.regular+t.restricted
   title.append(count,'Tier '+t.tier+' · '+names[t.tier-1])
-  note.textContent=t.regular+' unrestricted · '+t.restricted+' restricted'+(t.owned?' · '+t.owned+' owned excluded':'')
+  note.textContent=t.regular+' unrestricted · '+t.restricted+' restricted'+(t.directory?' · '+t.directory+' directory':'')+(t.owned?' · '+t.owned+' owned excluded':'')
   box.append(title,note)
   return box
  }))
- const notes=[c.note,c.pending+' pending',c.unavailable+' unavailable',c.missing+' unlinked',c.stale+' stale']
+ const notes=[c.note,'Directory and owned paths excluded from totals',c.pending+' pending',c.unavailable+' unavailable',c.missing+' unlinked',c.stale+' stale']
  el('checkNote').textContent=notes.filter(Boolean).join(' · ')
  function anchor(url){
   const a=document.createElement('a'),u=new URL(url)
@@ -275,7 +275,7 @@ function renderCampaign(data){
  }
  el('evidence').replaceChildren(...c.links.map(e=>{
   const li=document.createElement('li')
-  li.append('Tier '+e.tier+' · '+e.kind+' · ',anchor(e.source),' → ',anchor(e.target),' · '+when(Date.parse(e.checked)/1000))
+  li.append('Tier '+e.tier+' · '+e.kind+(e.directory&&e.restricted?' (restricted)':'')+' · ',anchor(e.source),' → ',anchor(e.target),' · '+when(Date.parse(e.checked)/1000))
   return li
  }))
  if(!c.links.length)el('evidence').textContent='No verified paths in the last seven days.'

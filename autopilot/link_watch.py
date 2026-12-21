@@ -122,7 +122,7 @@ async def _fetch(url):
         return (await worker.request(url))[:3]
 
 
-def _inspect(url, headers, body):
+def _inspect(url, headers, body, *, directory=False):
     soup = BeautifulSoup(body, "html.parser")
     robots = [headers.get("x-robots-tag", "")]
     robots.extend(tag["content"] for tag in soup.select("meta[name][content]")
@@ -138,9 +138,9 @@ def _inspect(url, headers, body):
         flags = set(re.split(r"[,\s]+", " ".join(a.get("rel", [])).lower())) & _RESTRICTED
         if restricted:
             flags.add("robots")
-        # Only visible text in editorial contexts is a candidate. A link check
-        # cannot prove publisher independence, endorsement or search ranking.
-        context = a.find_parent(["p", "article", "main"]) and not a.find_parent(
+        # Known directory cards may sit outside article markup. The caller
+        # reports their links separately and never as editorial endorsements.
+        context = (directory or a.find_parent(["p", "article", "main"])) and not a.find_parent(
             ["nav", "aside", "footer", "header", "form", "template", "noscript"]
         )
         excluded = any(

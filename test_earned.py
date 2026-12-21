@@ -61,12 +61,61 @@ class Earned(unittest.IsolatedAsyncioTestCase):
         owned_url = earned._SEEDS[0][0]
         self.assertEqual(earned.summary()["pending"], 2)
         stats = await earned.check()
-        self.assertEqual(stats["tiers"][0], {"tier": 1, "regular": 0, "restricted": 0, "owned": 1})
+        self.assertEqual(stats["tiers"][0], {"tier": 1, "regular": 0, "restricted": 0, "owned": 1, "directory": 0})
         self.assertEqual(len(stats["links"]), 2)
         await self.verify(self.two, owned_url, "NOFOLLOW")
         tiers = await self.verify(self.three, self.two)
         self.assertEqual([t["restricted"] for t in tiers], [0, 1, 1])
         self.assertEqual([t["regular"] for t in tiers], [0, 0, 0])
+
+    async def test_only_known_directories_can_use_visible_card_text(self):
+        listings = ["https://peptiderpro.com/companies/pure/", "https://nichedb.dev/i/1035229074",
+                    "https://rssamp.com/pure-research-guides", "https://www.peptour.com/vendors/pure-labs",
+                    "https://peptideslookup.com/supplier/pure", "https://thepeptideindex.org/vendors/pure/",
+                    "https://www.realrank.lol/listed/new", "https://develif.com/s/pure"]
+        card = f'<div class="card"><a href="{self.site}">Pure</a></div>'
+        for page in [*listings, self.one]:
+            self.assertTrue(earned.register(page, self.site))
+            self.pages[page] = (200, {"content-type": "text/html"}, card.encode())
+        for i, wrapper in enumerate(('<div hidden>{}</div>', '<div class="comments">{}</div>',
+                                     '<footer>{}</footer>')):
+            source = f"https://develif.com/s/nonpublic{i}"
+            self.assertTrue(earned.register(source, self.site))
+            self.pages[source] = (200, {"content-type": "text/html"}, wrapper.format(card).encode())
+        await earned.check()
+        stats = await earned.check()
+        self.assertEqual(stats["tiers"][0]["directory"], len(listings))
+        self.assertEqual(stats["tiers"][0]["regular"], 0)
+        self.assertEqual(stats["pending"], 4)
+        self.assertEqual({l["source"] for l in stats["links"] if l["directory"]}, set(listings))
+
+    async def test_directory_paths_propagate_both_flags_and_expire(self):
+        listing = "https://built.indie.pit.world/p/pure-labs"
+        await self.verify(listing, self.site, "nofollow")
+        await self.verify(self.two, listing)
+        tiers = await self.verify(self.three, self.two)
+        self.assertEqual([t["directory"] for t in tiers], [1, 1, 1])
+        self.assertFalse(any(t["regular"] or t["restricted"] for t in tiers))
+        paths = [l for l in earned.summary()["links"] if l["kind"] != "owned"]
+        self.assertEqual(len(paths), 3)
+        self.assertTrue(all(l["directory"] and l["restricted"] and l["kind"] == "directory"
+                            for l in paths))
+        db.query("UPDATE earned_edges SET checked='' WHERE source=?", listing)
+        self.assertFalse(any(t["directory"] for t in earned.summary()["tiers"]))
+
+    async def test_clean_route_outranks_directory_and_cannot_lose_restrictions(self):
+        listing = "https://develif.com/s/pure"
+        await self.verify(listing, self.site)
+        await self.verify(self.one, self.site, "ugc")
+        for target in (listing, self.one):
+            self.assertTrue(earned.register(self.two, target))
+        self.pages[self.two] = (200, {"content-type": "text/html"},
+                                f'<p><a href="{listing}">A</a><a href="{self.one}">B</a></p>'.encode())
+        await earned.check()
+        tiers = await self.verify(self.three, self.two)
+        self.assertEqual([t["directory"] for t in tiers], [1, 0, 0])
+        self.assertEqual([t["restricted"] for t in tiers], [1, 1, 1])
+        self.assertFalse(any(t["regular"] for t in tiers))
 
     async def test_known_placements_need_automatic_proof(self):
         db.query("""INSERT INTO prospects(campaign,url,placement,target,stage)
@@ -138,6 +187,35 @@ class Earned(unittest.IsolatedAsyncioTestCase):
             db.query("UPDATE link_visits SET day=date('now','-1 day')")
             await earned.check()
             self.assertEqual({c.args[0] for c in self.fetch.await_args_list}, set(self.pages))
+
+    async def test_hundreds_of_domains_and_renewal_priority(self):
+        self.assertGreaterEqual(earned.MAX_PAIRS, 550)
+        self.assertLessEqual(earned.MAX_PAIRS, 5 * min(earned.DAILY_LIMIT, 24 * earned.BATCH_SIZE))
+        earned.summary()
+        urls = [f"https://publisher{i}.example/teaching" for i in range(500)]
+        now = datetime.now(UTC)
+        # Near-expiry pages must be checked before the new arrivals, and
+        # multiple links or pending checks must not inflate the domain count.
+        with db.connection() as conn:
+            conn.executemany("""INSERT INTO earned_edges(source,target,checked,result,verified)
+                VALUES(?,?,?, 'regular',1)""",
+                [(u, self.site, (now - timedelta(days=5 if i < 2 else 1)).isoformat())
+                 for i, u in enumerate(urls)])
+            conn.executemany("""INSERT INTO link_visits(site,url,day)
+                VALUES('earned',?,?)""",
+                [(u, (now.date() - timedelta(days=5 if i < 2 else 1)).isoformat())
+                 for i, u in enumerate(urls)])
+        self.assertTrue(earned.register(self.one, self.site))
+        self.assertEqual(earned.summary()["tiers"][0]["regular"], 500)
+        self.pages.update({u: self.page(self.site) for u in [self.one, *urls]})
+        self.pages[urls[0]] = self.page(self.site + "missing")
+        stats = await earned.check()
+        reads = [c.args[0] for c in self.fetch.await_args_list]
+        self.assertEqual(self.fetch.await_count, earned.BATCH_SIZE)
+        self.assertEqual(set(reads[:2]), set(urls[:2]))
+        self.assertIn(self.one, reads)
+        self.assertEqual(stats["tiers"][0]["regular"], 500)
+        self.assertEqual(stats["missing"], 1)
 
     async def test_rotate_failed_leads_only(self):
         with patch.object(earned, "MAX_PAIRS", 4):

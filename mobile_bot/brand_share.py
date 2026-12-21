@@ -143,14 +143,19 @@ def share_main(path, caption):
     with _main() as (device, shell, package):
         name = _stage(device, shell, path, digest)
         uri = _media_uri(shell, name, path.stat().st_size)
-        _require_main(shell)
-        _claim(path.stem)
-        try:
-            result = shell("am", "start", "--user", "0", "-W", "-a", "android.intent.action.SEND",
-                           "-t", "video/mp4", "--eu", "android.intent.extra.STREAM", uri,
-                           "--es", "android.intent.extra.TEXT", caption,
-                           "--grant-read-uri-permission", "-p", package)
-        except Exception:
-            raise BrandShareError("Handoff unconfirmed. Check TikTok on Main. No automatic retry.") from None
-        if not re.search(r"(?m)^Status: ok\s*$", result) or f"Activity: {package}/" not in result:
-            raise BrandShareError("Android did not confirm TikTok opened. Check Main. No automatic retry.")
+        _dispatch(shell, package, path.stem, uri, caption)
+
+
+def _dispatch(shell, package, slug, uri, caption):
+    """Claim before any send, even when a device timeout hides the outcome."""
+    _require_main(shell)
+    _claim(slug)
+    try:
+        result = shell("am", "start", "--user", "0", "-W", "-a", "android.intent.action.SEND",
+                       "-t", "video/mp4", "--eu", "android.intent.extra.STREAM", uri,
+                       "--es", "android.intent.extra.TEXT", caption,
+                       "--grant-read-uri-permission", "-p", package)
+    except Exception:
+        raise BrandShareError("Handoff unconfirmed. Check TikTok on Main. No automatic retry.") from None
+    if not re.search(r"(?m)^Status: ok\s*$", result) or f"Activity: {package}/" not in result:
+        raise BrandShareError("Android did not confirm TikTok opened. Check Main. No automatic retry.")

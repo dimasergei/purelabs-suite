@@ -18,7 +18,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
     guide = "https://library.example/guide"
     issue = "https://digest.example/issue"
     start = 1_800_000_000
-    interval = 6 * 3600
+    interval = 3600
 
     async def asyncSetUp(self):
         await test_dashboard.Dashboard.asyncSetUp(self)
@@ -28,6 +28,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(asyncio.get_running_loop(), "getaddrinfo",
                                        side_effect=AssertionError("No DNS")))
         self.enterContext(patch.object(earned, "_SEEDS", ()))
+        self.watches = campaigns._WATCH
         self.enterContext(patch.object(campaigns, "_WATCH", ()))
         self.now = self.enterContext(patch.object(campaigns, "time")).time
         self.now.return_value = self.start
@@ -66,7 +67,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         await campaigns.run_due()
         self.search.assert_awaited_once()
 
-    async def test_concurrent_claims_and_restart_preserve_six_hour_gate(self):
+    async def test_concurrent_claims_and_restart_preserve_hourly_gate(self):
         due = self.schedule()["due"]
         claims = await asyncio.gather(*(asyncio.to_thread(campaigns._claim, self.start) for _ in range(5)))
         self.assertEqual(sum(row is not None for row in claims), 1)
@@ -84,6 +85,36 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(clock["due"], self.start + 2 * self.interval)
         self.assertEqual(engine.status()["plan"]["due"], due)
         self.assertEqual(engine.status()["runs"], [])
+
+    async def test_existing_six_hour_clock_migrates_without_replaying_search(self):
+        self.schedule()
+        await campaigns.run_due()
+        with engine.database() as conn:
+            conn.execute("UPDATE campaign_clock SET due=started+21600")
+        self.now.return_value += self.interval - 1
+        await campaigns.run_due()
+        self.search.assert_awaited_once()
+        self.assertEqual(engine.overview()["campaign"]["due"], self.start + self.interval)
+        self.now.return_value += 1
+        await campaigns.run_due()
+        self.assertEqual(self.search.await_count, 2)
+
+    async def test_discovery_shares_one_hourly_verification_budget(self):
+        self.schedule()
+        pairs = [(f"https://journal{i}.example/article", self.home)
+                 for i in range(earned.BATCH_SIZE + 2)]
+        for source, target in pairs:
+            self.page(source, target)
+        for source, target in pairs[:-3]:
+            self.assertTrue(earned.register(source, target))
+        self.search.return_value = pairs[-3:]
+        await campaigns.run_due()
+        self.assertEqual(self.fetch.await_count, earned.BATCH_SIZE)
+        self.assertEqual(earned.summary()["pending"], 2)
+        self.now.return_value += self.interval
+        await campaigns.run_due()
+        self.assertEqual(self.fetch.await_count, len(pairs))
+        self.assertEqual(earned.summary()["pending"], 0)
 
     async def test_three_rounds_follow_only_verified_parents(self):
         first = campaigns.targets({"links": []}, 0)[0]
@@ -121,7 +152,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["links"], 1)
         stats = result["campaign"]
         self.assertEqual(stats["missing"], 1)
-        self.assertEqual(stats["tiers"][0], {"tier": 1, "regular": 0, "restricted": 1, "owned": 1})
+        self.assertEqual(stats["tiers"][0], {"tier": 1, "regular": 0, "restricted": 1, "owned": 1, "directory": 0})
         self.assertNotIn(self.article, campaigns.targets(stats, 1))
         self.assertNotIn(self.guide, campaigns.targets(stats, 1))
         self.fetch.reset_mock()
@@ -129,6 +160,30 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.overview()["campaign"], stats)
         self.fetch.assert_not_awaited()
         self.search.assert_not_awaited()
+
+    async def test_directory_watch_requires_exact_parent_and_stays_separate(self):
+        listing = "https://peptiderpro.com/companies/pure/"
+        parent = "https://built.indie.pit.world/p/pure-labs"
+        child = "https://nichedb.dev/i/1035229074"
+        pairs = [(s, t) for s, t in self.watches if s in {listing, parent, child}]
+        tools = self.home + "research-tools"
+        self.assertCountEqual(pairs, [(listing, self.home), (parent, tools), (child, parent)])
+        self.page(listing, self.home)
+        self.page(parent, tools, "nofollow")
+        self.page(child, parent, "nofollow")
+        self.schedule()
+        with patch.object(campaigns, "_WATCH", pairs):
+            await campaigns.run_due()
+            self.assertEqual(earned.summary()["candidates"], 2)
+            self.assertFalse(earned.register(child, parent + "/"))
+            self.now.return_value += self.interval
+            await campaigns.run_due()
+        stats = earned.summary()
+        self.assertEqual([t["directory"] for t in stats["tiers"]], [2, 1, 0])
+        self.assertFalse(any(t["regular"] or t["restricted"] for t in stats["tiers"]))
+        self.assertEqual({l["source"]: l["restricted"] for l in stats["links"]},
+                         {listing: False, parent: True, child: True})
+        self.assertEqual(campaigns.targets(stats, 0), [campaigns._RESOURCES[0]])
 
     async def test_rotation_includes_each_level_but_no_fourth(self):
         links = [{"source": page, "kind": "regular", "tier": i}

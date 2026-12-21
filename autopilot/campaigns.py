@@ -8,22 +8,31 @@ from collections.abc import Callable
 from . import earned, link_watch, referral_search
 
 SITE = "getpurelabs.com"
-INTERVAL = 6 * 3600
+INTERVAL = 3600
 _RESOURCES = (
     "https://getpurelabs.com/research-documentation/report-traceability",
     "https://getpurelabs.com/research-documentation",
     "https://getpurelabs.com/",
     "https://getpurelabs.com/research-glossary",
 )
-# These are potential locations of invited submissions. Verify the rendered
-# links independently. No email, contact fields or CRM stage changes.
+# Monitor prior directory listings and invited resources without submitting
+# anything. register() requires an exact verified parent for indirect links.
+_PIT = "https://built.indie.pit.world/p/pure-labs"
+_WORKSHEET = "https://purelabsresearch.wordpress.com/denominator-worksheet/"
+_HANDOFF = "https://purelabsresearch.wordpress.com/2026/12/21/trace-a-research-record/"
 _WATCH = (
-    ("https://www.eifl.net/programme/os-health-sciences/research-data-management",
-     "https://purelabsresearch.wordpress.com/denominator-worksheet/"),
+    ("https://peptiderpro.com/companies/pure/", _RESOURCES[2]),
+    (_PIT, "https://getpurelabs.com/research-tools"),
+    ("https://nichedb.dev/i/1035229074", _PIT),
+    ("https://www.brandonholle.com/research-resources", _RESOURCES[0]),
+    ("https://skiadas.github.io/statsresources/", _WORKSHEET),
+    ("https://researchdataservice.illinois.edu/guides-and-templates/", _HANDOFF),
+    ("https://www.sabes.org/content/classroom-ready-materials/"
+     "math-and-numeracy-sabes-mathematics-and-adult-numeracy-curriculum", _WORKSHEET),
+    ("https://www.eifl.net/programme/os-health-sciences/research-data-management", _WORKSHEET),
     ("https://www.eifl.net/programme/os-health-sciences/research-data-management",
      _RESOURCES[0]),
-    ("https://libguides.library.nd.edu/kellogg-undergraduate-research-initiative",
-     "https://purelabsresearch.wordpress.com/2026/12/21/trace-a-research-record/"),
+    ("https://libguides.library.nd.edu/kellogg-undergraduate-research-initiative", _HANDOFF),
 )
 logger = logging.getLogger(__name__)
 
@@ -54,6 +63,9 @@ def _claim(now):
         if not _eligible(db):
             return None
         _clock(db)
+        # Upgrade an existing six-hour deadline without replaying the last pass.
+        db.execute("""UPDATE campaign_clock SET due=started+?
+            WHERE id=1 AND started>0 AND due=started+21600""", (INTERVAL,))
         return db.execute("""UPDATE campaign_clock SET due=?, started=?, finished=0,
             note='', rotation=rotation+1 WHERE id=1 AND due<=? RETURNING *""",
             (now + INTERVAL, now, now)).fetchone()
@@ -72,7 +84,8 @@ def targets(stats, index):
     levels = [_RESOURCES]
     for tier in (1, 2):
         pages = sorted({link["source"] for link in stats["links"]
-                        if link["tier"] == tier and link["kind"] != "restricted"})
+                        if link["tier"] == tier and link["kind"] in {"regular", "owned"}
+                        and not link.get("directory") and not link.get("restricted")})
         if pages:
             levels.append(pages)
     # Rotate the first query even when a challenge or an empty page ends the
@@ -95,10 +108,11 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
     note = "Interrupted"
     try:
         # A full CRM must not block research, drafts or the site audit.
-        await link_watch.check(SITE, still_enabled=enabled, batch_size=13)
+        await link_watch.check(SITE, still_enabled=enabled, batch_size=3)
         if not enabled():
             return
-        stats = await earned.check(SITE, still_enabled=enabled)
+        batch = set()
+        stats = await earned.check(SITE, still_enabled=enabled, batch=batch)
         if not enabled():
             return
         new = 0
@@ -111,8 +125,8 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         for source, target in results:
             if enabled() and earned.register(source, target):
                 added += 1
-        if enabled() and (added or new):
-            await earned.check(SITE, still_enabled=enabled)
+        if enabled() and (added or new) and len(batch) < earned.BATCH_SIZE:
+            await earned.check(SITE, still_enabled=enabled, batch=batch)
         if enabled():
             note = (f"{added} new search candidates" if results else "No search candidates returned")
         else:

@@ -101,6 +101,19 @@ nohup() { echo manual >> calls; touch listening; }
         self.assertFalse(self.plist.exists())
         self.assertFalse((self.base / "listening").exists())
 
+    def test_boost_reloads_hourly_worker_and_preserves_running_jobs(self):
+        self.run_script()
+        (self.base / "autopilot").mkdir()
+        (self.base / "autopilot/distribution.py").write_text(
+            "def enable_links(): open('enabled','w').close()")
+        calls = self.run_script("--boost")
+        self.assertTrue((self.base / "enabled").exists())
+        self.assertEqual(calls.count("bootstrap"), 2)
+        with sqlite3.connect(self.base / "data/autopilot.sqlite") as db:
+            db.executescript("CREATE TABLE campaign_clock(started,finished,due INTEGER);"
+                             "INSERT INTO campaign_clock VALUES(1,0,unixepoch()+300);")
+        self.assertEqual(self.run_script("--boost", success=False).count("bootstrap"), 2)
+
     def test_busy_or_foreign_server_untouched(self):
         (self.base / "listening").touch()
         (self.base / "foreign").touch()
