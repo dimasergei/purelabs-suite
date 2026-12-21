@@ -84,6 +84,11 @@ async def local_writes(request: Request, call_next):
     }
     response.headers["X-Frame-Options"] = "SAMEORIGIN" if embedded else "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
+    # Revalidate workbench assets and embedded editors after local updates.
+    if request.method == "GET" and response.headers.get("content-type", "").split(";")[0] in {
+        "text/html", "text/css", "text/javascript", "application/javascript",
+    }:
+        response.headers.setdefault("Cache-Control", "no-cache")
     return response
 
 

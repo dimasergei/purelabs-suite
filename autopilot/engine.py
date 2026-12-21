@@ -411,7 +411,7 @@ async def audit_site(job):
     edits = [edit for p in pages for edit in fixes(report.detail(audit_id, p["url"]))]
     log(
         key,
-        f"Prepared {len(edits)} proposed fixes. Your live site is unchanged.",
+        f"Prepared {len(edits)} proposed {'fix' if len(edits) == 1 else 'fixes'}. Your live site is unchanged.",
         f"/growth?audit={audit_id}#audit",
     )
     for edit in edits:

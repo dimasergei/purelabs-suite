@@ -44,6 +44,13 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
                      "/api/video/files", "/api/campaigns", "/api/workflows"]:
             await self.check("GET", path)
 
+    async def test_dashboard_revalidates_embedded_editors(self):
+        for path in ("/growth", "/seo?panel=1", "/settings", "/style.css", "/studio.js", "/shell.js"):
+            response = await self.check("GET", path)
+            self.assertEqual(response.headers.get("Cache-Control"), "no-cache")
+        settings = await self.check("GET", "/api/settings")
+        self.assertIn("no-store", settings.headers["Cache-Control"])
+
     async def test_browser_routes(self):
         browser = MagicMock()
         page = MagicMock()

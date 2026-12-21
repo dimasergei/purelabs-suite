@@ -120,6 +120,14 @@ def protect_credentials(changes, path):
             raise HTTPException(400, f"Re-enter the credential when changing {destination}.")
 
 
+def capsolver_input_error(value):
+    if any(char in value for char in "*•…") or "..." in value:
+        return "The saved text is masked. Use Copy beside API key in CapSolver Overview."
+    if not value.isascii() or not value.isprintable() or " " in value:
+        return "Check the CapSolver key format. Use Copy in Overview and paste only the complete key."
+    return ""
+
+
 @router.post("")
 def save(changes: dict[str, str]):
     for key, value in changes.items():
@@ -127,10 +135,14 @@ def save(changes: dict[str, str]):
             raise HTTPException(
                 400, "Check the setting names and use single-line values"
             )
-        if key not in PRIVATE:
+        if key == "CAPSOLVER_API_KEY" and value and not value.strip():
+            raise HTTPException(400, "Use Clear to remove the CapSolver key.")
+        if key not in PRIVATE or key == "CAPSOLVER_API_KEY":
             value = changes[key] = value.strip()
         if not value:
             continue
+        if key == "CAPSOLVER_API_KEY" and (issue := capsolver_input_error(value)):
+            raise HTTPException(400, issue)
         if key in {"SITE_HOST", "IMAP_TARGET_DOMAIN", "IMAP_HOST", "SMTP_HOST"}:
             if not indexnow.valid_host(value):
                 raise HTTPException(400, f"Use a domain name without a scheme, port or path in {key}.")
@@ -265,7 +277,7 @@ async def test_wordpress(client):
     if not isinstance(capabilities, dict) or capabilities.get("publish_posts") is not True:
         return False, "Authenticated · WordPress publish_posts permission could not be verified."
     if hosted:
-        return True, "HTTP 200 · site role allows publishing. Token needs posts scope. No post created."
+        return True, "HTTP 200 · site role allows publishing. No post created."
     return True, "HTTP 200 · authenticated with publishing permission. No post created."
 
 
@@ -276,6 +288,15 @@ ACCOUNT_CHECKS = {
     "2captcha": ("2CAPTCHA_API_KEY", "https://api.2captcha.com/getBalance"),
 }
 
+# Never display raw provider responses. They may echo a credential or IP.
+CAPSOLVER_ERRORS = {
+    "ERROR_KEY_DENIED_ACCESS": "CapSolver rejected the key. Copy the current key from Overview.",
+    "ERROR_ZERO_BALANCE": "CapSolver reported insufficient credit. No task was started.",
+    "ERROR_KEY_TEMP_BLOCKED": "CapSolver temporarily blocked the key. Pause account checks.",
+    "ERROR_IP_BANNED": "CapSolver blocked the connection. Pause checks and review account access.",
+    "ERROR_RATE_LIMIT": "CapSolver rate limited this check. Try again later.",
+}
+
 
 async def check_account(client, service):
     field, url = ACCOUNT_CHECKS[service]
@@ -283,6 +304,8 @@ async def check_account(client, service):
     key = values.get(field, "").strip()
     if not key:
         return False, "Save an API key before testing this account."
+    if service == "capsolver" and (issue := capsolver_input_error(key)):
+        return False, issue
     if service == "5sim":
         if values.get("SMS_API_PROVIDER", "5sim").strip().lower() not in ("5sim", "fivesim"):
             return False, "The saved SMS provider is not 5sim. No key sent."
@@ -292,10 +315,22 @@ async def check_account(client, service):
         )
     else:
         response = await client.post(url, json={"clientKey": key}, follow_redirects=False)
-    if response.status_code != 200:
-        return False, f"HTTP {response.status_code} · account access could not be verified."
+    status = response.status_code
     try:
         data = response.json()
+    except ValueError:
+        data = None
+    if service == "capsolver":
+        code = data.get("errorCode") if isinstance(data, dict) else None
+        if isinstance(code, str) and code in CAPSOLVER_ERRORS:
+            return False, f"HTTP {status} · {code} · {CAPSOLVER_ERRORS[code]}"
+        if status in (401, 403):
+            return False, f"HTTP {status} · CapSolver denied access. Check the copied key and account permissions. Balance unknown."
+        if code:
+            return False, f"HTTP {status} · CapSolver returned an unrecognized error. Account unverified."
+    if status != 200:
+        return False, f"HTTP {status} · account access could not be verified."
+    try:
         if not isinstance(data, dict):
             raise ValueError
         if service == "5sim":

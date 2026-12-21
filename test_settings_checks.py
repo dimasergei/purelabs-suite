@@ -174,6 +174,40 @@ class SettingsChecks(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse((await indexnow.verify_key("example.org", "fixture-key"))[0])
             client.assert_not_called()
 
+    async def test_masked_capsolver_key_is_never_sent(self):
+        original = "CAP-private-fixture"
+        await self.save(CAPSOLVER_API_KEY=" " + original + " ")
+        for value in ("CAP-Abc*****DEF", "CAP-abc…def", "Bearer " + original):
+            await self.save(400, CAPSOLVER_API_KEY=value)
+            self.assertEqual(store.setting("CAPSOLVER_API_KEY"), original)
+            with patch.dict(os.environ, CAPSOLVER_API_KEY=value), patch.object(httpx, "AsyncClient") as client:
+                detail = await self.check("capsolver", False)
+                self.assertIn("Copy", detail)
+                client.return_value.__aenter__.return_value.post.assert_not_called()
+
+    async def test_capsolver_account_diagnostics(self):
+        await self.save(CAPSOLVER_API_KEY="CAP-private-fixture")
+        for status, code, expected in [
+            (401, "ERROR_KEY_DENIED_ACCESS", "rejected the key"),
+            (401, "ERROR_ZERO_BALANCE", "insufficient credit"),
+            (200, "ERROR_ZERO_BALANCE", "insufficient credit"),
+            (401, "private-fixture", "Balance unknown"),
+            (401, None, "Balance unknown"),
+            (403, ["private-fixture"], "Balance unknown"),
+            (200, "private-fixture", "unrecognized"),
+        ]:
+            def handler(request):
+                if code is None:
+                    return httpx.Response(status, text="private-fixture")
+                return httpx.Response(status, json={
+                    "errorId": 1, "errorCode": code, "errorDescription": "private-fixture",
+                })
+
+            with patch.object(httpx, "AsyncClient", return_value=httpx.AsyncClient(transport=httpx.MockTransport(handler))):
+                detail = await self.check("capsolver", False)
+                self.assertIn(expected, detail)
+                self.assertNotIn("private-fixture", detail)
+
     async def test_read_only_provider_checks(self):
         for service, (field, url) in settings.ACCOUNT_CHECKS.items():
             requests = []
@@ -185,10 +219,12 @@ class SettingsChecks(unittest.IsolatedAsyncioTestCase):
             with patch.object(httpx, "AsyncClient", return_value=httpx.AsyncClient(transport=httpx.MockTransport(respond))):
                 await self.check(service, False)
             self.assertFalse(requests)
-            await self.save(**{field: "private-fixture"})
+            fixture = "CAP-private-fixture" if service == "capsolver" else "private-fixture"
+            await self.save(**{field: fixture})
             for code, payload, accepted in (
                 (200, {"id": 3, "balance": 0}, service == "5sim"),
                 (200, {"errorId": 0, "balance": "0.37"}, service != "5sim"),
+                (200, {"errorId": 0, "balance": 0}, service != "5sim"),
                 (200, {"errorId": 1, "errorCode": "private-fixture"}, False),
                 (200, {"id": 1, "errorId": 0, "balance": "nan"}, False),
                 (200, {}, False),
@@ -211,7 +247,7 @@ class SettingsChecks(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(request.headers["Authorization"], "Bearer private-fixture")
                 else:
                     self.assertEqual(request.method, "POST")
-                    self.assertEqual(request.content, b'{"clientKey":"private-fixture"}')
+                    self.assertEqual(request.content, ('{"clientKey":"' + fixture + '"}').encode())
         await self.save(SMS_API_PROVIDER="different", SMS_API_KEY="other-key")
         with patch.object(httpx, "AsyncClient") as client:
             await self.check("5sim", False)
