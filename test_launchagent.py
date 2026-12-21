@@ -32,20 +32,47 @@ exec "{sys.executable}" "$@"
             "/bin/launchctl": '''
 echo "$1" >> calls
 case "$1" in
-  print) test -f loaded ;;
+  print)
+    test -f loaded || exit 1
+    if [[ ! -e retrying ]]; then echo '  pid = 123'; fi ;;
   bootstrap) test ! -f fail || exit 1; touch loaded listening ;;
-  bootout) rm -f loaded listening ;;
+  bootout)
+    rm -f loaded
+    if [[ ! -e retrying ]]; then rm -f listening; fi
+    if [[ -e lingering || -e replacement ]]; then touch residual; fi ;;
 esac
 ''',
             "/usr/libexec/PlistBuddy": 'pwd',
             "/usr/sbin/lsof": '''
+if [[ -e residual ]]; then
+  echo residual >> calls
+  if [[ -e lingering ]]; then rm -f residual; fi
+  echo 456
+  exit 0
+fi
 test -e listening || exit 1
-if [[ $1 == -p ]]; then echo "$PWD/venv/"; else echo 123; fi
+case "$*" in
+  *"-d cwd"*) if [[ -f other ]]; then echo n/other; else echo "n$PWD"; fi ;;
+  *"dashboard.lock"*)
+    test ! -f unlocked && echo "n$PWD/data/dashboard.lock"
+    if [[ -e takeover ]]; then touch residual; fi ;;
+  *) echo 123; if [[ -e multiple ]]; then echo 456; fi ;;
+esac
 ''',
-            "/bin/ps": 'test -f foreign || echo "python -m uvicorn dashboard.app:app"',
+            "/bin/ps": '''
+if [[ ${!#} == uid= ]]; then
+  echo "  $UID"
+elif [[ ! -f foreign ]]; then
+  echo "python -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8000"
+fi
+''',
             "/usr/bin/caffeinate": 'echo power >> calls',
             "curl": '''
-if [[ ${!#} == */autopilot ]]; then
+if [[ ${!#} == */api/autopilot ]]; then
+  if [[ -f bad_status ]]; then cat bad_status; exit 0; fi
+  test -f loaded && test -f listening || exit 1
+  echo '{"plan":{"supervised":true,"target":"getpurelabs.com","enabled":true,"placements":true}}'
+elif [[ ${!#} == */autopilot ]]; then
   test -f listening && cat dashboard/autopilot.html
 else
   echo '200:'
@@ -74,6 +101,7 @@ nohup() { echo manual >> calls; touch listening; }
             ["/bin/bash", name, *args], cwd=self.base, timeout=8, text=True,
             capture_output=True, env={"PATH": f"{self.base}:/usr/bin:/bin", "HOME": str(self.base)},
         )
+        self.last = result
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return self.calls.read_text().splitlines()
 
@@ -101,11 +129,14 @@ nohup() { echo manual >> calls; touch listening; }
         self.assertFalse(self.plist.exists())
         self.assertFalse((self.base / "listening").exists())
 
-    def test_boost_reloads_hourly_worker_and_preserves_running_jobs(self):
-        self.run_script()
+    def prepare_boost(self):
         (self.base / "autopilot").mkdir()
         (self.base / "autopilot/distribution.py").write_text(
             "def enable_links(): open('enabled','w').close()")
+
+    def test_boost_reloads_hourly_worker_and_preserves_running_jobs(self):
+        self.run_script()
+        self.prepare_boost()
         calls = self.run_script("--boost")
         self.assertTrue((self.base / "enabled").exists())
         self.assertEqual(calls.count("bootstrap"), 2)
@@ -113,6 +144,63 @@ nohup() { echo manual >> calls; touch listening; }
             db.executescript("CREATE TABLE campaign_clock(started,finished,due INTEGER);"
                              "INSERT INTO campaign_clock VALUES(1,0,unixepoch()+300);")
         self.assertEqual(self.run_script("--boost", success=False).count("bootstrap"), 2)
+
+    def test_boost_recovers_manual_instance_after_interrupted_bootout(self):
+        self.run_script()
+        self.prepare_boost()
+        (self.base / "loaded").unlink()  # plist remains and the manual server is live
+        calls = self.run_script("--boost")
+        self.assertEqual(calls.count("term"), 1)
+        self.assertEqual(calls.count("bootstrap"), 2)
+        self.assertIn("Hourly link discovery enabled", self.last.stdout)
+
+    def test_boost_replaces_verified_manual_instance_blocking_retrying_job(self):
+        self.run_script()
+        self.prepare_boost()
+        (self.base / "retrying").touch()
+        calls = self.run_script("--boost")
+        self.assertLess(calls.index("bootout"), calls.index("term"))
+        self.assertEqual(calls.count("term"), 1)
+        self.assertEqual(calls.count("bootstrap"), 2)
+
+    def test_waits_for_late_socket_release_but_never_signals_replacement(self):
+        self.run_script()
+        self.prepare_boost()
+        (self.base / "lingering").touch()
+        calls = self.run_script("--boost")
+        self.assertIn("residual", calls)
+        self.assertEqual(calls.count("bootstrap"), 2)
+        self.assertNotIn("term", calls)
+        (self.base / "lingering").unlink()
+        (self.base / "replacement").touch()
+        calls = self.run_script("--boost", success=False)
+        self.assertIn("Port 8000", self.last.stderr)
+        self.assertIn("456", self.last.stderr)
+        self.assertNotIn("term", calls)
+        self.assertEqual(calls.count("bootstrap"), 2)
+        self.assertNotIn("Hourly link discovery enabled", self.last.stdout)
+
+    def test_manual_handoff_requires_matching_exclusive_stable_listener(self):
+        self.prepare_boost()
+        (self.base / "listening").touch()
+        for marker in ("foreign", "other", "unlocked", "multiple", "takeover"):
+            with self.subTest(marker=marker):
+                (self.base / marker).touch()
+                calls = self.run_script("--boost", success=False)
+                self.assertNotIn("term", calls)
+                self.assertNotIn("bootstrap", calls)
+                self.assertTrue((self.base / "listening").exists())
+                (self.base / marker).unlink()
+
+    def test_pages_alone_do_not_prove_supervision_or_boost(self):
+        self.prepare_boost()
+        for response in ('not-json', '{"plan":{"supervised":false}}',
+                         '{"plan":{"supervised":true,"enabled":true,"placements":false,"target":"getpurelabs.com"}}'):
+            with self.subTest(response=response):
+                (self.base / "bad_status").write_text(response)
+                self.run_script("--boost", success=False)
+                self.assertNotIn("starts at login", self.last.stdout)
+                self.assertNotIn("Hourly link discovery enabled", self.last.stdout)
 
     def test_busy_or_foreign_server_untouched(self):
         (self.base / "listening").touch()

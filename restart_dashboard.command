@@ -40,7 +40,44 @@ case "${1:-}" in
   *) echo "Usage: $0 [--check|--start|--stop]" >&2; exit 2 ;;
 esac
 listener() {
-  /usr/sbin/lsof -nP -t -iTCP@127.0.0.1:8000 -sTCP:LISTEN || true
+  /usr/sbin/lsof -nP -t -iTCP@127.0.0.1:8000 -sTCP:LISTEN | sort -u
+}
+occupied() {
+  echo "Port 8000 is still occupied. No other process was stopped." >&2
+  /usr/sbin/lsof -nP -iTCP:8000 -sTCP:LISTEN >&2 || true
+  exit 1
+}
+local_server() {
+  # The interpreter may resolve outside the venv on macOS. Match the actual
+  # checkout, the open dashboard lock and the exact loopback invocation.
+  local candidate="$1" command
+  [[ "$candidate" =~ ^[1-9][0-9]*$ ]] || return 1
+  [[ "$(/bin/ps -p "$candidate" -o uid= | tr -d ' ')" == "$UID" ]] || return 1
+  command=$(/bin/ps -ww -p "$candidate" -o command=) || return 1
+  [[ "$command" == *" -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8000" ]] || return 1
+  /usr/sbin/lsof -a -p "$candidate" -d cwd -Fn | grep -Fxq "n$base" || return 1
+  /usr/sbin/lsof -a -p "$candidate" -Fn "$base/data/dashboard.lock" |
+    grep -Fxq "n$base/data/dashboard.lock"
+}
+wait_for_shutdown() {
+  # bootout may finish before the listening socket is released. An initial
+  # lsof sample can also be empty or contain multiple rows. Never signal a
+  # replacement listener, even if it looks like another PureStudio process.
+  local old="$1" i current
+  for ((i=0; i<90; i++)); do
+    current=$(listener)
+    if [[ "$old" =~ ^[1-9][0-9]*$ ]] && kill -0 "$old" 2>/dev/null; then
+      :
+    elif [[ -z "$current" ]]; then
+      return 0
+    elif (( i >= 10 )); then
+      occupied
+    fi
+    sleep 1
+  done
+  [[ -z "$(listener)" ]] || occupied
+  echo "Shutdown still in progress. No second server started." >&2
+  exit 1
 }
 pid=$(listener)
 if [[ "${1:-}" == --agent ]]; then
@@ -58,42 +95,29 @@ if [[ -e "$plist" ]]; then
     echo "PureStudio LaunchAgent belongs to another checkout. Left it untouched." >&2
     exit 1
   fi
-  if /bin/launchctl print "$domain/$label" >/dev/null 2>&1; then
+  if info=$(/bin/launchctl print "$domain/$label" 2>/dev/null); then
     if [[ "${1:-}" == --start ]]; then verify_dashboard; exit 0; fi
-    # Unload first so KeepAlive does not race an intentional restart or quit.
-    /bin/launchctl bootout "$domain/$label"
-    if [[ -n "$pid" ]]; then
-      for ((i=0; i<90; i++)); do
-        kill -0 "$pid" 2>/dev/null || break
-        sleep 1
-      done
-      if kill -0 "$pid" 2>/dev/null; then
-        echo "Shutdown still in progress. No second server started." >&2
-        exit 1
-      fi
+    # A registered job may be waiting to retry while a manual instance owns
+    # the port. Only consider the original, verified listener for a handoff.
+    managed=$(printf '%s\n' "$info" | awk '$1=="pid" && $2=="=" && $3~/^[0-9]+$/ {print $3; exit}')
+    manual=""
+    if [[ -n "$pid" && "$pid" != "$managed" && "${1:-}" != --stop ]]; then
+      local_server "$pid" || occupied
+      manual="$pid"
     fi
-    pid=$(listener)
-    [[ -z "$pid" ]] || { echo "Port still occupied. Left it untouched." >&2; exit 1; }
+    /bin/launchctl bootout "$domain/$label"
+    if [[ -z "$manual" || "$(listener)" != "$manual" ]]; then
+      wait_for_shutdown "$managed"
+      pid=""
+    fi
   fi
 fi
 if [[ -n "$pid" ]]; then
   # A menu-bar launch must never restart a running job.
   if [[ "${1:-}" == "--start" ]]; then verify_dashboard; exit 0; fi
-  if ! [[ "$pid" =~ ^[0-9]+$ ]] ||
-     ! /bin/ps -p "$pid" -o command= | grep -Fq 'uvicorn dashboard.app:app' ||
-     ! /usr/sbin/lsof -p "$pid" | grep -Fq "$base/venv/"; then
-    echo "Unable to verify the listener as the PureLabs engine. Left it running." >&2
-    exit 1
-  fi
+  local_server "$pid" && [[ "$(listener)" == "$pid" ]] || occupied
   kill -TERM "$pid"
-  for ((i=0; i<120; i++)); do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.5
-  done
-  if kill -0 "$pid" 2>/dev/null || [[ -n "$(listener)" ]]; then
-    echo "Shutdown still in progress or port occupied. No second server started." >&2
-    exit 1
-  fi
+  wait_for_shutdown "$pid"
 fi
 if [[ "${1:-}" == "--stop" ]]; then exit 0; fi
 if [[ -e "$plist" ]]; then

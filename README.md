@@ -100,6 +100,8 @@ tail -n 60 data/dashboard-server.log
 
 Treat logs as private. The installer refuses conflicting agents and can defer restarts while tasks are active. Normal restart checks the listener and avoids killing an unrelated service. Do not terminate an unidentified process. If moving the checkout, disable the old agent while the original path is valid, back up data, recreate the venv at its final path and rebuild the launchers.
 
+**If a boost stops at “Port still occupied.”** The hourly option can already be saved while the server still shows **Manual startup**. Wait for running work to finish, then run `/bin/bash ./enable_autopilot.command --boost` from the installed checkout. This reuses the saved plan. A manual server must match the current user, working directory, Uvicorn command and open dashboard lock before the installer will stop it. A different listener appearing during shutdown is left alone. If the port stays busy, inspect the printed listener table and resolve the conflict before retrying. The installer checks both the loaded login service and the live Autopilot plan. Confirm **Starts at login · Crash recovery on** and **Hourly** in [Autopilot](http://localhost:8000/autopilot#citations). These indicate supervision and scheduling. The latest campaign result shows what was actually found.
+
 ### Menu bar and desktop window
 
 The menu in [menubar_app.py](menubar_app.py) offers **Open PureStudio**, **Restart Engine** and **Quit PureStudio**. Opening ensures the server is ready and launches the helper window. Closing the window leaves the engine running. Quit requests `--stop`. The menu's status reflects its last command. Use the readiness check for current status.

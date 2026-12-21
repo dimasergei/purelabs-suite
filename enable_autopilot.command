@@ -6,6 +6,7 @@ umask 077
 test -x /bin/launchctl || { echo 'Requires a logged-in macOS user.' >&2; exit 1; }
 exec ./venv/bin/python - "$@" <<'PY'
 import fcntl
+import json
 import os
 import plistlib
 import sqlite3
@@ -30,6 +31,25 @@ job = dict(Label=label, ProgramArguments=script + ["--agent"],
 
 def engine(action):
     subprocess.run([*script, action], check=True)
+
+
+def verify_service(boost):
+    # HTML can come from a manual server, including one using the same files.
+    # Confirm the registered service and the responding engine independently.
+    if subprocess.run(["/bin/launchctl", "print", service],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        sys.exit("PureStudio login service is not loaded. Check port 8000 and retry.")
+    status = subprocess.run(["curl", "-q", "--noproxy", "*", "-fsS", "--max-time", "5",
+                             "http://127.0.0.1:8000/api/autopilot"], capture_output=True)
+    try:
+        plan = json.loads(status.stdout)["plan"] if not status.returncode else None
+    except (ValueError, TypeError, KeyError):
+        plan = None
+    if not isinstance(plan, dict) or plan.get("supervised") is not True:
+        sys.exit("Could not verify crash recovery on port 8000. Check Autopilot and data/dashboard-server.log.")
+    if boost and (plan.get("target") != "getpurelabs.com" or plan.get("enabled") is not True
+                  or plan.get("placements") is not True):
+        sys.exit("Service is online but hourly discovery is not enabled for getpurelabs.com. Check Autopilot.")
 
 
 def check_idle():
@@ -97,6 +117,7 @@ def main():
                 if previous:
                     engine("--start")
             raise
+    verify_service(boost)
     print("PureStudio starts at login and restarts after crashes. Keep your Mac awake and online.")
     print("Quit pauses until next login or launch. To remove: /bin/bash ./enable_autopilot.command --disable")
     if boost:
