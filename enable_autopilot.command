@@ -9,10 +9,12 @@ import fcntl
 import json
 import os
 import plistlib
+import re
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -21,7 +23,9 @@ label = "com.purelabs.purestudio.engine"
 plist = Path.home() / "Library/LaunchAgents" / (label + ".plist")
 script = ["/bin/bash", str(base / "restart_dashboard.command")]
 log = str(base / "data/dashboard-server.log")
-service = f"gui/{os.getuid()}/{label}"
+domain = f"gui/{os.getuid()}"
+service = f"{domain}/{label}"
+temporary = f"{domain}/com.purelabs.suite.dashboard"
 job = dict(Label=label, ProgramArguments=script + ["--agent"],
            WorkingDirectory=str(base), RunAtLoad=True, KeepAlive=True,
            ThrottleInterval=30, ExitTimeOut=90, Umask=0o077,
@@ -31,6 +35,66 @@ job = dict(Label=label, ProgramArguments=script + ["--agent"],
 
 def engine(action):
     subprocess.run([*script, action], check=True)
+
+
+def listener():
+    return subprocess.run(["/usr/sbin/lsof", "-nP", "-t", "-iTCP@127.0.0.1:8000",
+                           "-sTCP:LISTEN"], capture_output=True, text=True).stdout.strip()
+
+
+def submitted_dashboard():
+    # A prior launchctl submit job has KeepAlive but no installed plist.
+    # Only migrate this exact, live user job. Never stop a PID by port alone.
+    result = subprocess.run(["/bin/launchctl", "print", temporary], capture_output=True, text=True)
+    if result.returncode:
+        return None
+
+    def field(key):
+        found = re.search(r"^[ \t]*" + key + r" = (.+)$", result.stdout, re.M)
+        return found[1].strip() if found else ""
+
+    def output(*args):
+        result = subprocess.run(args, capture_output=True, text=True)
+        return result.stdout.strip() if not result.returncode else ""
+
+    pid = field("pid")
+    lock = str(base / "data/dashboard.lock")
+    if not (re.fullmatch(r"\(submitted by launchctl\[[0-9]+\]\)", field("path"))
+            and field("program") == str(base / "venv/bin/python")
+            and re.fullmatch("[1-9][0-9]*", pid)
+            and output("/bin/ps", "-p", pid, "-o", "uid=") == str(os.getuid())
+            and "uvicorn dashboard.app:app" in output("/bin/ps", "-ww", "-p", pid, "-o", "command=")
+            and "n" + lock in output("/usr/sbin/lsof", "-a", "-p", pid, "-Fn", lock).splitlines()
+            and listener() == pid):
+        sys.exit("Could not verify the temporary dashboard job for this checkout. Left it running.")
+    return pid
+
+
+def transfer_dashboard(pid, loaded):
+    # Register the permanent service first. Its --agent entry point waits for
+    # the socket and refuses to start a competing worker if the port stays busy.
+    if not loaded:
+        subprocess.run(["/bin/launchctl", "enable", service], check=True)
+        subprocess.run(["/bin/launchctl", "bootstrap", domain, str(plist)], check=True)
+    subprocess.run(["/bin/launchctl", "print", service], stdout=subprocess.DEVNULL, check=True)
+    check_idle()
+    if submitted_dashboard() != pid:
+        sys.exit("Temporary dashboard changed during registration. No job was removed.")
+    print("Moving the temporary dashboard to the login service. Waiting for startup...", flush=True)
+    subprocess.run(["/bin/launchctl", "bootout", temporary], check=True)
+    # The outgoing server can serve the same HTML during graceful shutdown.
+    # Confirm the new PID owns the port before checking its HTTP responses.
+    for _ in range(60):
+        owner = listener()
+        if owner and owner != pid:
+            info = subprocess.run(["/bin/launchctl", "list"], capture_output=True, text=True, check=True)
+            if any(parts[0] == owner and parts[2] == label for line in info.stdout.splitlines()
+                   if len(parts := line.split()) == 3):
+                engine("--check")
+                return
+            sys.exit("Another process took port 8000. Left it untouched. Login service will retry.")
+        time.sleep(1)
+    sys.exit("Still waiting for the login service. Check data/dashboard-server.log.")
 
 
 def verify_service(boost):
@@ -92,7 +156,10 @@ def main():
         from autopilot.distribution import enable_links
         check_idle()
         enable_links()
-    if loaded:
+    previous_job = submitted_dashboard() if boost and plist.exists() else None
+    if previous_job:
+        transfer_dashboard(previous_job, loaded)
+    elif loaded:
         engine("" if boost else "--check")
     else:
         plist.parent.mkdir(parents=True, exist_ok=True)

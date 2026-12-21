@@ -7,7 +7,8 @@ log="$base/data/dashboard-server.log"
 verify_dashboard() {
   # Check the actual workbench shipped in this checkout, independent of its title.
   local i route status
-  for ((i=0; i<60; i++)); do
+  # Allow one 30-second launchd retry plus application startup.
+  for ((i=0; i<100; i++)); do
     if curl -q --noproxy '*' -fsS --max-time 2 "$url/autopilot" 2>/dev/null |
        cmp -s dashboard/autopilot.html -; then
       for route in / /growth /studio /fleet /settings /audit /outreach /ads /video /mobile /antidetect /seo /shell.js /studio.js /style.css; do
@@ -43,7 +44,7 @@ listener() {
   /usr/sbin/lsof -nP -t -iTCP@127.0.0.1:8000 -sTCP:LISTEN | sort -u
 }
 occupied() {
-  echo "Port 8000 is still occupied. No other process was stopped." >&2
+  echo "Port 8000 is still occupied. Leaving the current listener alone." >&2
   /usr/sbin/lsof -nP -iTCP:8000 -sTCP:LISTEN >&2 || true
   exit 1
 }
@@ -81,6 +82,13 @@ wait_for_shutdown() {
 }
 pid=$(listener)
 if [[ "${1:-}" == --agent ]]; then
+  # During migration the installed job is registered before the temporary
+  # dashboard is unloaded. Never signal an existing listener from launchd.
+  for ((i=0; i<10; i++)); do
+    [[ -n "$pid" ]] || break
+    sleep 1
+    pid=$(listener)
+  done
   # launchd supervises uvicorn itself. Its power assertion ends with that PID.
   [[ -z "$pid" ]] || { echo "Port 8000 occupied. Waiting for launchd retry." >&2; exit 1; }
   /usr/bin/caffeinate -i -w "$$" &

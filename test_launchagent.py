@@ -30,8 +30,26 @@ exec "{sys.executable}" "$@"
         (self.base / "dashboard/autopilot.html").write_text("Test")
         mocks = {
             "/bin/launchctl": '''
+if [[ $2 == */com.purelabs.suite.dashboard ]]; then
+  test -e temporary || exit 113
+  case "$1" in
+    print)
+      echo "inspect-old" >> calls
+      if [[ -e permanent ]]; then echo "path = /other.plist"; else echo 'path = (submitted by launchctl[39522])'; fi
+      if [[ -e other_python ]]; then echo "program = /other/venv/bin/python"; else echo "program = $PWD/venv/bin/python"; fi
+      if [[ -e changed && -e loaded ]]; then echo "pid = 88"; else echo "pid = 76625"; fi ;;
+    bootout)
+      test -e loaded || exit 1
+      echo "bootout-old" >> calls
+      rm temporary
+      test ! -e replacement || touch residual ;;
+    *) exit 2 ;;
+  esac
+  exit 0
+fi
 echo "$1" >> calls
 case "$1" in
+  list) echo "123 0 com.purelabs.purestudio.engine" ;;
   print)
     test -f loaded || exit 1
     if [[ ! -e retrying ]]; then echo '  pid = 123'; fi ;;
@@ -56,12 +74,16 @@ case "$*" in
   *"dashboard.lock"*)
     test ! -f unlocked && echo "n$PWD/data/dashboard.lock"
     if [[ -e takeover ]]; then touch residual; fi ;;
-  *) echo 123; if [[ -e multiple ]]; then echo 456; fi ;;
+  *)
+    if [[ -e temporary ]]; then echo 76625; else echo 123; fi
+    if [[ -e multiple ]]; then echo 456; fi ;;
 esac
 ''',
             "/bin/ps": '''
 if [[ ${!#} == uid= ]]; then
-  echo "  $UID"
+  if [[ -e other_uid ]]; then echo "$((UID+1))"; else echo "  $UID"; fi
+elif [[ -e temporary && ! -e foreign ]]; then
+  echo "$PWD/venv/bin/python -m uvicorn dashboard.app:app --port 8000 --host 127.0.0.1"
 elif [[ ! -f foreign ]]; then
   echo "python -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8000"
 fi
@@ -152,6 +174,55 @@ nohup() { echo manual >> calls; touch listening; }
         calls = self.run_script("--boost")
         self.assertEqual(calls.count("term"), 1)
         self.assertEqual(calls.count("bootstrap"), 2)
+        self.assertIn("Hourly link discovery enabled", self.last.stdout)
+
+    def temporary_dashboard(self):
+        self.run_script()
+        self.prepare_boost()
+        (self.base / "loaded").unlink()
+        (self.base / "temporary").touch()
+        (self.base / "other").touch()  # submitted without the checkout cwd
+        self.calls.write_text("")
+
+    def test_transfer_submitted_keepalive_dashboard_to_login_service(self):
+        self.temporary_dashboard()
+        calls = self.run_script("--boost")
+        self.assertEqual(calls.count("inspect-old"), 2)
+        self.assertLess(calls.index("bootstrap"), calls.index("bootout-old"))
+        self.assertNotIn("term", calls)
+        self.assertNotIn("bootout", calls)
+        self.assertIn("Hourly link discovery enabled", self.last.stdout)
+        self.assertFalse((self.base / "temporary").exists())
+        self.assertTrue((self.base / "loaded").exists())
+
+    def test_transfer_requires_proof_and_preserves_old_job_on_failure(self):
+        self.temporary_dashboard()
+        for marker in ("permanent", "other_python", "other_uid", "foreign", "unlocked", "multiple",
+                       "fail", "changed"):
+            with self.subTest(marker=marker):
+                (self.base / marker).touch()
+                calls = self.run_script("--boost", success=False)
+                self.assertTrue((self.base / "temporary").exists())
+                self.assertNotIn("bootout-old", calls)
+                self.assertNotIn("term", calls)
+                self.assertNotIn("Hourly link discovery enabled", self.last.stdout)
+                (self.base / marker).unlink()
+
+    def test_transfer_checks_new_owner_and_never_signals_a_replacement(self):
+        self.temporary_dashboard()
+        (self.base / "replacement").touch()
+        calls = self.run_script("--boost", success=False)
+        self.assertIn("bootout-old", calls)
+        self.assertNotIn("term", calls)
+        self.assertIn("Another process", self.last.stderr)
+        self.assertNotIn("starts at login", self.last.stdout)
+
+    def test_transfer_reuses_registered_retrying_service(self):
+        self.temporary_dashboard()
+        (self.base / "loaded").touch()
+        calls = self.run_script("--boost")
+        self.assertNotIn("bootstrap", calls)
+        self.assertIn("bootout-old", calls)
         self.assertIn("Hourly link discovery enabled", self.last.stdout)
 
     def test_boost_replaces_verified_manual_instance_blocking_retrying_job(self):
