@@ -32,8 +32,8 @@ _LIMIT = 96
 # Only accept one plain, human-readable slug in these public sections. No
 # decoding, URL rewriting, aliases, nested paths, filenames or query strings.
 _GUIDE = re.compile(
-    re.escape(_ROOT) + r"research-(?:documentation|tools|glossary)/"
-    r"[a-z][a-z0-9]{0,31}(?:-[a-z0-9]{1,32})*"
+    re.escape(_ROOT) + r"research-(?:library/study-design|(?:documentation|tools|glossary)/"
+    r"[a-z][a-z0-9]{0,31}(?:-[a-z0-9]{1,32})*)"
 )
 _EXCLUDED = re.compile(
     r"(?:/|-)(?:products?|catalog|shop|buy|sale|pricing|offers?|downloads?|"

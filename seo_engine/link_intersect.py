@@ -14,8 +14,8 @@ from contextlib import closing
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from autopilot import campaigns, earned
-from autopilot.referral_search import publisher
+from autopilot import earned, publisher_research
+from autopilot.referral_search import publisher, suppressed
 
 from . import indexnow, store
 
@@ -288,6 +288,7 @@ def snapshot(domain="getpurelabs.com") -> dict:
                         by_site[site][dest] = candidate
 
     matches = []
+    excluded = publisher_research.exclusions() if by_site else set()
     for site, refs in by_site.items():
         for dest in refs:
             competitors[dest]["publishers"] += 1
@@ -297,7 +298,7 @@ def snapshot(domain="getpurelabs.com") -> dict:
         unflagged = sum(rank == 0 for rank, *_ in refs.values())
         unknown = sum(rank == 1 for rank, *_ in refs.values())
         _, src, dst, rel = min(refs.values())
-        eligible = bool(unflagged or unknown) and site not in campaigns._APPROACHED and site not in blog
+        eligible = bool(unflagged or unknown) and not suppressed(site, excluded) and site not in blog
         matches.append(dict(publisher=site, source=src, target=dst, rel=rel, competitors=sorted(refs)[:25],
                             count=len(refs), unflagged=unflagged, unknown=unknown,
                             restricted=len(refs) - unflagged - unknown, review=eligible))

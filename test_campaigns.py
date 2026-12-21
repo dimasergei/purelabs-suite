@@ -281,17 +281,30 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(evidence[0]["state"], "Check final destination")
 
     async def test_contacted_publishers_are_monitored_but_never_queued_for_outreach(self):
-        for site in ("montana.edu", "opensciencestudies.eu", "rwu.edu"):
+        for site in ("montana.edu", "opensciencestudies.eu", "rwu.edu", "stanford.edu", "casp-uk.net"):
             self.assertTrue(any(referral_search.publisher(campaigns.urlsplit(s).hostname) == site
                                 for s, _ in self.watches))
         with engine.database() as conn:
             campaigns._clock(conn)
             review = referral_search.Review(0, set(), 14)
-            for site in ("montana.edu", "tum.de", "opensciencestudies.eu", "rwu.edu", "fresh.example"):
+            db.query("INSERT INTO suppressed VALUES('editor@dept.school.example')")
+            for site in ("montana.edu", "tum.de", "opensciencestudies.eu", "rwu.edu", "fresh.example",
+                         "stanford.edu", "casp-uk.net", "pharmacologyeducation.org", "leeds.ac.uk",
+                         "stanford.libguides.com", "school.example"):
                 review.leads[site] = "https://" + site + "/resources"
                 review.topics[site] = "Sampling exercises"
             self.assertEqual(campaigns._save_leads(conn, review, self.start), 1)
             self.assertEqual(campaigns._leads(conn)[0]["topic"], "Sampling exercises")
+
+    async def test_stanford_is_watch_only_even_for_section_links(self):
+        source, target = next(pair for pair in self.watches if "med.stanford.edu" in pair[0])
+        self.schedule()
+        self.page(source, target + "#reproducibility-records-for-peptide-studies")
+        with patch.object(campaigns, "_WATCH", ((source, target),)):
+            await campaigns.run_due()
+        self.assertEqual(self.search.await_args.kwargs["review"].exclude & {"stanford.edu"}, {"stanford.edu"})
+        self.assertEqual(earned.summary()["links"][0]["target"], target)
+        self.assertEqual(engine.overview()["campaign"]["review"], [])
 
     async def test_prior_reference_pages_remain_excluded_even_with_regular_anchors(self):
         domains = {"develif.com", "rssamp.com", "thepeptideindex.org", "peptour.com",

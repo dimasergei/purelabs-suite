@@ -443,6 +443,7 @@ function table(container,rows,columns,options={}){
    if(x==null||y==null)return Number(x==null)-Number(y==null)
    return state.direction*(typeof x==='number'&&typeof y==='number'?x-y:collator.compare(x,y))
   })
+  options.onDisplay?.(matching)
   grid.replaceChildren()
   const header=grid.createTHead().insertRow(),body=grid.createTBody()
   for(const col of columns){

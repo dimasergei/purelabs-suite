@@ -24,33 +24,22 @@ from seo_engine import store
 from seo_engine.api import queue
 from site_auditor import crawler
 
-from . import earned, link_watch, referral_search, resource_rotation
+from . import earned, publisher_register, link_watch, referral_search, resource_rotation
+from .referral_search import parent, suppressed
 
 _TORONTO = ZoneInfo("America/Toronto")
 _DAY = 86400
 DAILY_LIMIT = 12
 # Public editor pages only. Neither the URLs nor a positive language match
 # establish eligibility, recipient, licensing or a verified Pure citation.
-_SPORR = "https://med.stanford.edu/sporr/support/resources.html"
+_CS_DCC = "https://climatesmartagrifood.ca/training-and-resources/cs-dcc-training-resources/"
 _REAL_DATA = "https://thomas-pfaff.github.io/TeachingRealData.html"
-_SEEDS = (_SPORR, _REAL_DATA)
+_SEEDS = (_CS_DCC, _REAL_DATA)
 _ACTIVITIES = {
-    _SPORR: "Have two lab members independently reconstruct one table from report IDs. Compare exclusions "
-            "and write down the smallest rule needed to make their counts agree.",
+    _CS_DCC: "Two farms both use plot 17. Ask which fields a shared catalogue needs to distinguish "
+             "two rows with the same plot number and yield.",
     _REAL_DATA: "Compare report counts before and after grouping by identifier. Ask students what to do "
                 "with missing identifiers. Check reuse rights before suggesting a dataset.",
-}
-_PARENTS = {
-    "thomas-pfaff.github.io": "ithaca.edu",
-    "ssreplicationcentre.com": "tudublin.ie",
-    "chemistryworld.com": "rsc.org",
-    "1105media.com": "tdwi.org",
-    "1105publicsectormedia.com": "tdwi.org",
-    "britishlibrary.uk": "bl.uk",
-    "eifl.org": "eifl.net",
-    "baruch.edu": "cuny.edu",
-    "ubc.edu": "ubc.ca",
-    "montana.tech": "mtech.edu",
 }
 _IGNORE = {
     "umich.edu", "rsc.org", "reddit.com", "researchgate.net", "academia.edu", "facebook.com",
@@ -62,6 +51,8 @@ _INVITE = re.compile(
     r"(?:(?:open|teaching|classroom|educational|training|research) )?"
     r"(?:resources?|data ?sets?|data sources?|tools?|worksheets?|worked examples?|"
     r"lesson plans?|teaching activit(?:y|ies)|exercises?|case stud(?:y|ies))|"
+    r"if you have a (?:resource|dataset|worksheet) you(?:'|’)d like us to add to this "
+    r"(?:section|list|collection),? email us|"
     r"(?:data|dataset|resource|teaching resource) suggestions (?:are )?welcome[d]?|"
     r"(?:welcome|send us|email us|have|have feedback or) (?:your |any )?suggestions (?:for|on) "
     r"(?:additional |other )?"
@@ -99,24 +90,12 @@ _LESSONS = {topic: (re.compile(r"\b(?:" + pattern + r")\b", re.I),
             for topic, pattern, index, idea in _LESSONS}
 
 
-def _parent(host):
-    domain = referral_search.publisher(host.lower().rstrip("."))
-    return _PARENTS.get(domain, domain)
-
-
-def _excluded(key, excluded):
-    # A hosted guide's tenant can overlap an excluded institution. Never
-    # assign a guessed .edu host as the real publisher of a guide.
-    return (key in excluded or (key.endswith(".libguides.com") and
-            any(key.partition(".")[0] == host.partition(".")[0] for host in excluded)))
-
-
 def _source(url):
     from seo_engine import link_intersect
     if (not isinstance(url, str) or len(url) > 512 or link_intersect._url(url) != url
             or referral_search._page(url) != url or not url):
         return ""
-    return _parent(urlsplit(url).hostname)
+    return parent(urlsplit(url).hostname)
 
 
 @contextmanager
@@ -133,13 +112,14 @@ def _reader(name):
         yield conn
 
 
-def _local():
+def _local(*, include_history=True):
     from . import campaigns
-    excluded = {_parent(host) for host in campaigns._APPROACHED | earned._DIRECTORIES |
+    excluded = {parent(host) for host in campaigns._APPROACHED | earned._DIRECTORIES |
                 referral_search._OWNED | referral_search._SEARCH | _IGNORE}
+    excluded.update(publisher_register.excluded())
     blog = urlsplit(store.setting("WP_URL") or "").hostname
     if blog:
-        excluded.add(_parent(blog))
+        excluded.add(parent(blog))
     history = []
     with _reader("outreach.sqlite") as conn:
         if conn:
@@ -150,42 +130,55 @@ def _local():
                 if name in tables:
                     for host, in conn.execute(f"SELECT DISTINCT substr(email,instr(email,'@')+1) "
                                               f"FROM {name} WHERE instr(email,'@')>0"):
-                        excluded.add(_parent(host.strip()))
+                        excluded.add(parent(host.strip()))
             if "prospects" in tables:
                 for row in conn.execute("SELECT url,placement FROM prospects"):
                     for url in row:
                         host = urlsplit(url or "").hostname
                         if host:
-                            excluded.add(_parent(host))
+                            excluded.add(parent(host))
             if "earned_edges" in tables:
                 for source, target in conn.execute(
                         "SELECT source,target FROM earned_edges WHERE result IN ('regular','restricted')"):
                     if _source(target) in referral_search._OWNED:
                         excluded.add(_source(source))
-            if "publisher_checks" in tables:
+            if include_history and "publisher_checks" in tables:
                 history = [dict(r) for r in conn.execute("SELECT * FROM publisher_checks ORDER BY checked DESC")]
-    with _reader("autopilot.sqlite") as conn:
-        leads = campaigns._leads(conn) if conn else []
-    return excluded, history, leads
+    # Withhold this joint collection if any of the lead institutions
+    # has already been approached. Apply across all lead surfaces.
+    if excluded.intersection({"uoguelph.ca", "sfu.ca", "ulaval.ca"}):
+        excluded.add("climatesmartagrifood.ca")
+    return excluded, history
+
+
+def exclusions():
+    """Read the same local exclusions for every lead surface. None means unavailable."""
+    try:
+        return _local(include_history=False)[0]
+    except (sqlite3.Error, OSError, ValueError):
+        return None
 
 
 def _inputs():
     from seo_engine import link_intersect
-    excluded, history, leads = _local()
+    from . import campaigns
+    excluded, history = _local()
+    with _reader("autopilot.sqlite") as conn:
+        leads = campaigns._leads(conn, excluded) if conn else []
     # Reuse Link Intersect's own ownership, lost-link and relationship filters.
     # Never enqueue a URL from an uploaded file.
     imported = {}
     if (store.ROOT / link_intersect._FILE).is_file():
         for gap in link_intersect.snapshot()["gaps"]:
             key = _source(gap["source"])
-            if key and not _excluded(key, excluded) and gap["review"] and gap["unflagged"]:
+            if key and not suppressed(key, excluded) and gap["review"] and gap["unflagged"]:
                 imported.setdefault(key, dict(publisher=key, url=gap["source"], competitors=gap["unflagged"]))
     candidates = {}
     sources = [(url, "Teaching collection") for url in _SEEDS]
     sources.extend((row["url"], "Publisher review") for row in leads)
     for url, origin in sources:
         key = _source(url)
-        if key and not _excluded(key, excluded):
+        if key and not suppressed(key, excluded):
             candidates.setdefault(key, dict(publisher=key, url=url, origin=origin,
                                              competitors=imported.get(key, {}).get("competitors", 0)))
     return candidates, history, imported
@@ -216,6 +209,9 @@ def _inspect(headers, body):
         return "skipped", "", ""
     for match in _INVITE.finditer(text):
         before = text[max(0, match.start() - 60):match.start()]
+        # A preceding sentence may explain what the collection does not host.
+        # Keep negation checks within the current request, after policy screening.
+        before = re.split(r"[.!?]\s+", before)[-1]
         if re.search(r"\b(?:not|never|cannot|no|don't|can't|unable to|how to|should students)\b", before, re.I):
             continue
         context = text[max(0, match.start() - 600):match.end() + 600]
@@ -336,6 +332,9 @@ def snapshot(domain="getpurelabs.com"):
             continue
         topic = row["topic"]
         _, destination, idea = _LESSONS[topic]
+        if item["url"] == _CS_DCC:
+            from .campaigns import _HANDOFF
+            destination = _HANDOFF
         idea = _ACTIVITIES.get(item["url"], idea)
         review.append(dict(**item, checked=stamp, topic=topic, invitation=row["invitation"],
                            resource=destination, idea=idea))
@@ -344,6 +343,7 @@ def snapshot(domain="getpurelabs.com"):
                                   priority="high" if item["competitors"] else "medium"))
     metrics = dict(invitations=len(review), checked_today=checked, candidates=len(items),
                    unavailable=sum(r["state"] == "unavailable" for r in checks), import_matches=len(imported))
-    return dict(summary=f"{len(review)} invitations for human review · {checked}/{DAILY_LIMIT} "
+    noun = "invitation" if len(review) == 1 else "invitations"
+    return dict(summary=f"{len(review)} {noun} for human review · {checked}/{DAILY_LIMIT} "
                         "publisher checks today in Toronto.", metrics=metrics, notes=notes,
                 opportunities=opportunities, review=review, checks=checks, comparisons=list(imported.values()))

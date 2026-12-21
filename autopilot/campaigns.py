@@ -18,6 +18,7 @@ _RESOURCES = resource_rotation.BASE_RESOURCES
 # Suppress known campaign institutions only for new lead discovery. Their
 # public reading lists remain eligible for independent link verification.
 _APPROACHED = frozenset({
+    "stanford.edu", "leeds.ac.uk", "iuphar.org", "casp-uk.net",
     "rsc.org", "umich.edu", "ssreplicationcentre.com", "tdwi.org", "illinois.edu", "tudublin.ie", "bl.uk", "eifl.net", "nd.edu",
     "hanover.edu", "skiadas.github.io", "belmont.edu", "brandonholle.com", "terc.edu",
     "sabes.org", "technicalwritingmp.com", "ubc.ca", "ou.edu", "transportation.libguides.com",
@@ -32,6 +33,11 @@ _PIT = "https://built.indie.pit.world/p/pure-labs"
 _WORKSHEET = "https://purelabsresearch.wordpress.com/denominator-worksheet/"
 _HANDOFF = "https://purelabsresearch.wordpress.com/2026/12/21/trace-a-research-record/"
 _WATCH = (
+    # Monitor public reading lists independently of the outreach queue. Link
+    # checks normalize same-page sections to their canonical document path.
+    ("https://med.stanford.edu/sporr/support/resources.html",
+     "https://getpurelabs.com/research-library/study-design"),
+    ("https://casp-uk.net/useful-links/", _RESOURCES[8]),
     ("https://purelabsresearch.wordpress.com/the-87-report-audit-lab/", _RESOURCES[0]),
     ("https://guides.newman.baruch.cuny.edu/opendata", _RESOURCES[0]),
     ("https://pages.vassar.edu/mian/links/", _RESOURCES[0]),
@@ -103,22 +109,31 @@ def _clock(db):
                       AND (note LIKE '%challenge%' OR note LIKE '%Search HTTP%')""")
 
 
-def _leads(db):
+def _leads(db, excluded=None):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publisher_review'").fetchone():
         return []
+    if excluded is None:
+        excluded = publisher_research.exclusions()
     order = "priority DESC," if any(r["name"] == "priority" for r in db.execute(
         "PRAGMA table_info(publisher_review)")) else ""
     return [dict(r) for r in db.execute(f"""SELECT * FROM publisher_review
         WHERE found>=? ORDER BY {order}found DESC,domain LIMIT 120""", (int(time.time()) - 30 * 86400,))
-        if r["domain"] not in _APPROACHED]
+        if not referral_search.suppressed(r["domain"], excluded)]
 
 
 def _save_leads(db, review, now):
     db.execute("DELETE FROM publisher_review WHERE found<?", (now - 30 * 86400,))
-    db.executemany("DELETE FROM publisher_review WHERE domain=?", ((d,) for d in _APPROACHED))
+    excluded = publisher_research.exclusions()
+    if excluded is None:
+        return 0
+    # Drop stale leads before applying the queue limit. Leave check receipts
+    # and citation observations intact, even for a prior contact.
+    remove = [(host,) for host, in db.execute("SELECT domain FROM publisher_review")
+              if referral_search.suppressed(host, excluded)]
+    db.executemany("DELETE FROM publisher_review WHERE domain=?", remove)
     added = set()
     for domain, url in review.leads.items():
-        if domain in _APPROACHED:
+        if referral_search.suppressed(domain, excluded):
             continue
         if db.execute("""INSERT OR IGNORE INTO publisher_review(domain,url,topic,found,priority)
                          VALUES(?,?,?,?,?)""", (domain, url, review.topics.get(domain, review.topic[1]),
@@ -329,13 +344,13 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         rotation = claim["rotation"] - 1
         resources = await asyncio.to_thread(resource_rotation.public_resources)
         pages = targets(stats, rotation, resources)
-        excluded = _APPROACHED.union(earned._DIRECTORIES, (
-            referral_search.publisher(urlsplit(link["source"]).hostname)
-            for link in stats["links"] + stats.get("blog_links", [])
-        ))
-        with database() as db:
-            excluded = excluded.union(row["domain"] for row in _leads(db))
-        review = referral_search.Review(rotation, set(excluded), len(resources))
+        excluded = await asyncio.to_thread(publisher_research.exclusions)
+        if excluded is not None:
+            excluded.update(referral_search.parent(urlsplit(link["source"]).hostname)
+                            for link in stats["links"] + stats.get("blog_links", []))
+            with database() as db:
+                excluded.update(referral_search.parent(row["domain"]) for row in _leads(db, excluded))
+        review = referral_search.Review(rotation, excluded, len(resources))
         review.engine, review.country = _market(rotation, len(resources))
         results = await referral_search.discover(pages, still_enabled=enabled, review=review)
         _search_result(claim, review)
@@ -367,7 +382,9 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
     finally:
         finished = int(time.time())
         if scans.get("checked"):
-            note += f' · {scans.get("invitations", 0)} possible invitations in {scans["checked"]} check'
+            matches = scans.get("invitations", 0)
+            noun = "invitation" if matches == 1 else "invitations"
+            note += f' · {matches} possible {noun} in {scans["checked"]} check'
         if scans.get("unavailable"):
             note += " · Publisher check unavailable"
         if extra:

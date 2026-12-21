@@ -18,7 +18,7 @@ from defusedxml.common import DefusedXmlException
 from seo_engine import technical_quality
 from seo_engine.keyword_research import public_host
 
-from . import extractors, report
+from . import extraction, extractors, report
 from .robots import AGENT, Robots
 
 try:
@@ -90,7 +90,7 @@ def _check_html_privacy(page, doc):
         page.issues.append("Private")
 
 
-def extract(page, body, rules=()):
+def extract(page, body, rules=(), custom=()):
     doc = BeautifulSoup(body, "html.parser")
     _check_html_privacy(page, doc)
     if "Private" in page.issues:
@@ -150,6 +150,7 @@ def extract(page, body, rules=()):
     ]:
         if condition:
             page.issues.append(label)
+    extraction.collect(page, doc, custom)
 
 
 class Blocked(ValueError):
@@ -161,6 +162,7 @@ class Crawler:
         self.key = key
         self.options = options
         self.seed = normalize("", options.url)
+        self.custom_rules = extraction.for_audit(key, self.seed)
         self.host = urlsplit(self.seed).hostname
         self.robots = {}
         self.sitemap = {}
@@ -354,7 +356,7 @@ class Crawler:
                         body = await self.render(page, body)
                     except BrowserError:
                         page.issues.append("JS rendering failed")
-                await asyncio.to_thread(extract, page, body, self.options.extractors)
+                await asyncio.to_thread(extract, page, body, self.options.extractors, self.custom_rules)
         except Blocked as exc:
             page.issues.append(str(exc))
         except (OSError, ValueError, httpx.HTTPError) as exc:

@@ -98,6 +98,19 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fetch.await_args_list[0].kwargs["q"], search.TOPICS[0][0])
         self.assertEqual(self.fetch.await_args_list[0].args[2], (3, 7))
 
+    async def test_prior_contacts_filtered_before_limit_without_losing_citations(self):
+        stanford = "https://med.stanford.edu/resources"
+        fresh = [f"https://library{i}.example/records" for i in range(3)]
+        for excluded in ({"stanford.edu", "iuphar.org", "rsc.org"}, None):
+            review = search.Review(0, excluded, 14)
+            self.fetch.side_effect = [
+                organic(stanford, "https://stanford.libguides.com/data",
+                        "https://pharmacologyeducation.org/", "https://chemistryworld.com/", *fresh),
+                organic(stanford), organic(stanford)]
+            pairs = await search.discover([self.home, self.guide, self.article], review=review)
+            self.assertIn((stanford, self.home), pairs)
+            self.assertEqual(list(review.leads.values()), fresh if excluded else [])
+
     def test_priority_counts_each_signal_once_and_ignores_the_hostname(self):
         source = "https://statistics.suggest-a-dataset.example/index"
         for title, expected in (("Reading", 0), ("Suggest a resource", 1),

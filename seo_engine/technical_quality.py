@@ -42,6 +42,8 @@ _ADVICE = {
     "Invalid alternate": ("hreflang", "medium", "Check locale syntax and use an absolute alternate URL."),
     "Missing self alternate": ("hreflang", "medium", "Include this page in its own language set."),
     "Conflicting alternate": ("hreflang", "high", "Use a single destination for each locale on this page."),
+    "Duplicate alternate": ("hreflang", "low", "Keep one declaration for each locale and destination pair."),
+    "Canonical conflicts with self alternate": ("hreflang", "medium", "Check which URL should represent this language and align the canonical and self alternate."),
     "Missing return alternate": ("hreflang", "high", "Add a matching return declaration to the alternate page."),
     "Incorrect alternate locale": ("hreflang", "high", "Match each alternate label to the destination's self-declaration."),
     "Similar main content": ("similarity", "low", "Compare intent and unique content before choosing canonical targets."),
@@ -200,6 +202,7 @@ def collect(page, doc, base, normalize):
     entities, incomplete = _schema(page.json_ld, flags)
     tags = doc.select('link[rel~="alternate" i][hreflang]', limit=33)
     alternates = {}
+    pairs, conflicts = Counter(), set()
     for tag in tags[:32]:
         label = tag["hreflang"].strip().lower()
         href = tag.get("href", "").strip()
@@ -208,13 +211,36 @@ def collect(page, doc, base, normalize):
             flags["Invalid alternate"] += 1
             continue
         digest = _digest(dest)
+        pairs[label, digest] += 1
+        if pairs[label, digest] > 1:
+            continue
         if label in alternates and alternates[label] != digest:
+            conflicts.add(label)
             flags["Conflicting alternate"] += 1
         else:
             alternates[label] = digest
     truncated = len(tags) > 32
-    if tags and not truncated and _digest(page.url) not in alternates.values():
-        flags["Missing self alternate"] += 1
+    if tags and not truncated:
+        origin = _digest(page.url)
+        own = {locale for locale, digest in pairs if digest == origin}
+        if not own:
+            flags["Missing self alternate"] += 1
+        repeated = sum(count > 1 for count in pairs.values())
+        if repeated:
+            flags["Duplicate alternate"] = repeated
+        # Only compare a clear self declaration with a single public canonical.
+        # Generic and regional labels can coexist. A fallback alone is not a language.
+        language = doc.html.get("lang", "").strip().lower() if doc.html else ""
+        same_language = any(label == language or label == language.split("-")[0]
+                            or language == label.split("-")[0]
+                            for label in own - conflicts - {"x-default"})
+        if (same_language and _LANG.fullmatch(language) and language != "x-default"
+                and page.canonical != page.url
+                and site_graph._safe(page.canonical, "https://" + host + "/")):
+            canonical = doc.select('link[rel~="canonical" i][href]', limit=2)
+            if (len(canonical) == 1 and canonical[0].find_parent("head")
+                    and canonical[0]["href"].strip() and "#" not in canonical[0]["href"]):
+                flags["Canonical conflicts with self alternate"] = 1
     return {"v": 1, "flags": dict(flags), "entities": entities, "locales": alternates,
             "sketch": _sketch(doc), "truncated": truncated, "partial": partial or incomplete or truncated}
 

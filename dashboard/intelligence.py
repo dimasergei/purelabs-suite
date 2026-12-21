@@ -1,24 +1,41 @@
 """Local analytics and a deliberately narrow command interface for the paired Studio tab."""
 
 import asyncio
+import json
 import logging
 import sqlite3
 import time
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, ValidationError
 
-from autopilot import campaigns, engine, publisher_research, source_index
+from autopilot import campaigns, engine, publisher_register, publisher_research, source_index
 from seo_engine import (ai_visibility, citation_coverage, content_planner, crawl_compare,
                         first_party, link_history, link_intersect, organic_intel, search_console,
                         search_gaps, serp_share, site_graph, technical_quality)
-from site_auditor import api as auditor
+from seo_engine import answer_competition, backlink_explorer, competitive, domain_profile, forecast, portfolio
+from seo_engine import keyword_explorer, log_analytics, market_trends, perception, writing
+from site_auditor import api as auditor, extraction
 
 router = APIRouter(prefix="/api/intelligence")
 log = logging.getLogger(__name__)
 SITE = campaigns.SITE
+
+
+def _empty_draft(_domain):
+    # Only the submitting editor receives a review. Reloads and commands start empty.
+    return dict(summary="Enter a draft in Writing Assistant for a private local review.",
+                metrics={}, opportunities=[], notes=[])
+
+
 READERS = {
+    "magic": keyword_explorer.snapshot, "perception": perception.snapshot, "writing": _empty_draft,
+    "traffic": market_trends.snapshot, "logs": log_analytics.snapshot,
+    "portfolio": portfolio.snapshot, "competitive": competitive.snapshot,
+    "explorer": backlink_explorer.snapshot, "voice": answer_competition.snapshot,
+    "forecast": forecast.snapshot, "extraction": extraction.snapshot, "register": publisher_register.snapshot,
     "links": link_intersect.snapshot, "graph": site_graph.snapshot, "keywords": search_gaps.snapshot,
     "ai": ai_visibility.snapshot, "console": search_console.snapshot,
     "publishers": publisher_research.snapshot, "sources": source_index.snapshot, "history": link_history.snapshot,
@@ -33,6 +50,59 @@ class CSVInput(BaseModel):
     text: str = Field(min_length=1, max_length=2 * 1024 * 1024)
 
 
+class LogInput(CSVInput):
+    confirmed: StrictBool
+
+
+class BrandFilters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: str | None = Field(None, max_length=80)
+    location: str | None = Field(None, max_length=80)
+    language: str | None = Field(None, max_length=24)
+    week: str | None = Field(None, max_length=16)
+    rivals: list[str] | None = Field(None, max_length=9)
+
+
+class KeywordFilters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    seed: str = Field(default="", max_length=500)
+    mode: Literal["all", "exact", "phrase", "broad", "related"] = "all"
+    questions: StrictBool = False
+    country: str = Field(default="", max_length=2)
+    intent: str = Field(default="", max_length=40)
+    include: str = Field(default="", max_length=500)
+    exclude: str = Field(default="", max_length=500)
+    min_volume: StrictFloat | None = Field(None, ge=0, le=100_000_000_000)
+    max_difficulty: StrictFloat | None = Field(None, ge=0, le=100)
+
+
+class DomainInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    domain: str = Field(min_length=3, max_length=253)
+
+
+class EditorialEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    publisher: str = Field(min_length=3, max_length=253)
+    organization: str = Field(default="", max_length=253)
+    state: str = Field(min_length=1, max_length=20)
+    due: str = Field(default="", max_length=10)
+    confirmed: StrictBool
+
+
+class CustomRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=50)
+    kind: Literal["css", "include", "exclude"]
+    expression: str = Field(min_length=1, max_length=160)
+    attribute: str = Field(default="", max_length=20)
+
+
+class RuleSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rules: list[CustomRule] = Field(max_length=12)
+
+
 class SyncInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     vpn: StrictBool
@@ -44,6 +114,8 @@ class Command(BaseModel):
     action: Literal["status", "analyze", "links", "graph", "keywords", "ai", "console",
                     "coverage", "comparison", "share", "history", "publishers", "activity",
                     "sources", "rankings", "quality", "analytics",
+                    "portfolio", "competitive", "explorer", "voice", "forecast", "extraction", "register",
+                    "perception", "magic", "traffic", "logs", "writing",
                     "briefs", "leads", "audit", "discover", "grow"]
     vpn: StrictBool = False
 
@@ -84,6 +156,100 @@ def _import(func, value):
         raise HTTPException(503, "Local storage unavailable. Check disk space and retry.") from None
 
 
+@router.post("/domain")
+def profile(body: DomainInput, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return _import(domain_profile.snapshot, body.domain)
+
+
+@router.post("/competitive")
+def add_comparison(body: CSVInput):
+    return _import(competitive.import_csv, body.text)
+
+
+@router.post("/traffic")
+def add_market(body: CSVInput, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return _import(market_trends.import_csv, body.text)
+
+
+@router.post("/perception")
+def add_perception(body: CSVInput, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return _import(perception.import_csv, body.text)
+
+
+@router.post("/perception/filter")
+def filter_perception(body: BrandFilters, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return _import(lambda filters: perception.snapshot(SITE, **filters), body.model_dump(exclude_none=True))
+
+
+@router.post("/magic")
+def explore_terms(body: KeywordFilters, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return _import(lambda filters: keyword_explorer.explore(domain=SITE, **filters), body.model_dump())
+
+
+_PRIVATE = {"Cache-Control": "no-store"}
+
+
+async def _private_body(request):
+    # FastAPI validation errors can include the rejected body. Never echo private
+    # drafts or raw access logs, even for malformed or oversized JSON.
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, "Use a JSON object.", headers=_PRIVATE)
+    raw = bytearray()
+    async for block in request.stream():
+        if len(raw) + len(block) > 4 * 1024 * 1024:
+            raise HTTPException(413, "Request too large.", headers=_PRIVATE)
+        raw.extend(block)
+    try:
+        body = json.loads(raw)
+        if isinstance(body, dict):
+            return body
+    except (ValueError, RecursionError):
+        pass
+    raise HTTPException(422, "Use a valid JSON object.", headers=_PRIVATE)
+
+
+@router.post("/writing")
+async def analyze_draft(request: Request):
+    draft = await _private_body(request)
+    try:
+        result = await asyncio.to_thread(writing.analyze, draft)
+        return JSONResponse(result, headers=_PRIVATE)
+    except ValueError:
+        raise HTTPException(400, "Check the draft fields, length, audience and target phrases.", headers=_PRIVATE) from None
+    except Exception:
+        # Avoid surfacing parser errors containing the draft in logs or responses.
+        raise HTTPException(500, "Draft review unavailable.", headers=_PRIVATE) from None
+
+
+@router.post("/logs")
+async def import_logs(request: Request):
+    try:
+        body = LogInput.model_validate(await _private_body(request))
+    except ValidationError:
+        raise HTTPException(422, "Supply a combined access log and a Boolean confirmation.", headers=_PRIVATE) from None
+    if not body.confirmed:
+        raise HTTPException(400, "Confirm replacement of the saved log counts.", headers=_PRIVATE)
+    receipt = await asyncio.to_thread(_import, log_analytics.import_text, body.text)
+    return JSONResponse(receipt, headers=_PRIVATE)
+
+
+@router.post("/extraction")
+def configure_checks(body: RuleSet):
+    return _import(extraction.save_rules, [rule.model_dump() for rule in body.rules])
+
+
+@router.post("/register")
+def log_decision(body: EditorialEvent):
+    if not body.confirmed:
+        raise HTTPException(400, "Confirm permanent exclusion for this publisher and parent.")
+    return _import(lambda event: publisher_register.record(**event), body.model_dump(exclude={"confirmed"}))
+
+
 @router.post("/links")
 def add_links(body: CSVInput):
     return _import(link_intersect.import_csv, body.text)
@@ -121,8 +287,10 @@ def _summary(action):
     # Transmit only aggregates through the bridge, never the underlying reports,
     # queries, contact details, file contents, tokens or raw answer observations.
     if action in READERS:
-        related = {"links": ("coverage", "history", "sources"), "graph": ("comparison", "quality"),
-                   "keywords": ("share", "rankings"), "console": ("analytics",)}
+        related = {"links": ("coverage", "history", "sources", "explorer"),
+                   "graph": ("comparison", "quality", "extraction", "portfolio", "logs"),
+                   "keywords": ("share", "rankings", "competitive", "magic", "writing"),
+                   "console": ("analytics", "forecast", "traffic"), "ai": ("voice", "perception")}
         names = (action, *related.get(action, ()))
         return "\n".join(_module(name, READERS[name], SITE)["summary"] for name in names)
     if action == "briefs":
@@ -132,7 +300,7 @@ def _summary(action):
         queue = campaign["review"]
         return (f'{len(queue)} unverified publisher leads. '
                 f'{sum((r.get("priority") or 0) >= 2 for r in queue)} have at least two topic signals. '
-                f'{_summary("publishers")} {_summary("activity")} '
+                f'{_summary("publishers")} {_summary("activity")} {_summary("register")} '
                 'Check the invitation and prior contacts before outreach.')
     goal = campaign["goal"]
     tier = campaign["tiers"][0]

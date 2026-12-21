@@ -71,13 +71,13 @@
 #intel #views{display:flex;overflow-x:auto;flex-wrap:nowrap;min-width:0;max-width:100%}
 #intel #views button{flex:none}
 #intel .reportNav{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
-#intel #jump{margin:0;width:auto;max-width:205px}
+#intel #reportPicker{margin:0;width:auto;max-width:205px}
 #intel #cards h2{grid-column:1/-1;font-size:14px;color:var(--muted);margin:8px 0 0}
 #intel #syncEntry p,#intel #csvHint{overflow-wrap:anywhere}
 @media(max-width:700px){
  #intel #views{display:none}
  #intel .reportNav{grid-template-columns:minmax(0,1fr)}
- #intel #jump{max-width:100%;width:100%}
+ #intel #reportPicker{max-width:100%;width:100%}
 }
 @media(max-width:1020px){
  #intel #cards{grid-template-columns:1fr 1fr}
@@ -99,45 +99,49 @@
  #intel .psTableTools input[type=search]{max-width:65%}
 }
 </style>
+<link rel="stylesheet" href="/research.css">
 <script src="/suite-bridge.js" defer></script>
 </head>
-<body>
+<body class="research">
+<div id="mast">
+ <div id="logo"></div>
+ <button id="menu" aria-controls="navigation" aria-expanded="false" type="button">Tools</button>
+ <form id="lookupForm" role="search">
+  <input type="search" id="lookup" list="suggest" aria-label="Search saved domains, keywords or URLs" placeholder="Domain, keyword or URL" maxlength="300" autocomplete="off" required>
+  <datalist id="suggest"></datalist>
+  <button type="submit" aria-label="Search saved data"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button>
+ </form>
+ <div id="workspaceBar"></div>
+</div>
+<button hidden id="shade" aria-label="Close tools"></button>
 <main class="bench" id="intel">
+<div class="bar trail"><div><a href="/autopilot">Workspace</a> <span>›</span> <a href="#overview">SEO Intelligence</a> <span>›</span> <strong id="crumb">Domain Overview</strong></div>
+ <button id="print">Print / PDF</button></div>
 <header class="benchHead">
  <div>
-  <h1>SEO Intelligence</h1>
-  <p class="headerHint"><span>getpurelabs.com</span><span id="stamp">Reading local reports…</span></p>
+  <h1 id="reportTitle" tabindex="-1">Domain Overview</h1>
+  <p class="headerHint"><a id="rootDomain" href="#overview">getpurelabs.com</a><span id="scope">Local observations</span><span id="stamp">Reading local reports…</span></p>
  </div>
  <div class="actions">
   <button id="refresh">Refresh</button>
   <button id="audit">Run audit</button>
-  <button id="discover" class="primary">Find links</button>
+  <button id="discover" class="primary">Check backlinks</button>
  </div>
 </header>
 <p role="alert" id="fault"></p>
 <p role="status" class="actionNote" id="receipt"></p>
 <div class="stack">
  <div class="reportNav">
- <div id="views" class="segments" role="group" aria-label="Reports">
-  <button data-view="overview" aria-pressed="true">Overview</button>
-  <button data-view="links" aria-pressed="false">Backlinks</button>
-  <button data-view="coverage" aria-pressed="false">Citation coverage</button>
-  <button data-view="history" aria-pressed="false">Link changes</button>
-  <button data-view="publishers" aria-pressed="false">Invitations</button>
-  <button data-view="activity" aria-pressed="false">Discovery log</button>
-  <button data-view="sources" aria-pressed="false">Source index</button>
-  <button data-view="graph" aria-pressed="false">Site structure</button>
-  <button data-view="comparison" aria-pressed="false">Crawl changes</button>
-  <button data-view="quality" aria-pressed="false">Technical quality</button>
-  <button data-view="rankings" aria-pressed="false">Rank history</button>
-  <button data-view="keywords" aria-pressed="false">Keywords</button>
-  <button data-view="share" aria-pressed="false">Search share</button>
-  <button data-view="console" aria-pressed="false">Search Console</button>
-  <button data-view="analytics" aria-pressed="false">Google performance</button>
-  <button data-view="ai" aria-pressed="false">AI citations</button>
-  <button data-view="briefs" aria-pressed="false">Briefs</button>
+  <div id="views" aria-label="Reports"></div>
+  <select id="reportPicker" aria-label="Go to report"><option value="overview">Domain Overview</option></select>
  </div>
- <select id="jump" aria-label="Go to report"><option value="overview">Overview</option></select>
+ <div id="lookupPanel" class="panel" hidden></div>
+ <div id="insights" class="stack" hidden>
+  <div id="kpis" class="panel"></div>
+  <div id="charts">
+   <div class="panel"><div class="bar"><h2>Organic positions</h2><select id="rankMarket" aria-label="Rank market"></select></div><div id="positionPlot"></div></div>
+   <div class="panel"><div class="bar"><h2>Site structure</h2><select id="graphDimension" aria-label="Crawl distribution"><option value="depth">Click depth</option><option value="inlinks">Incoming links</option><option value="outlinks">Outgoing links</option></select></div><div id="sitePlot"></div></div>
+  </div>
  </div>
  <div class="stack" id="overviewPanel" hidden>
   <div class="panel campaign" id="campaign" hidden>
@@ -152,7 +156,8 @@
     <small id="note"></small>
    </div>
   </div>
-  <div id="cards"></div>
+  <details id="externalReports" class="panel"><summary>Provider reports</summary></details>
+  <details id="allReports"><summary>All SEO reports</summary><div id="cards"></div></details>
  </div>
  <div class="panel" id="module" hidden>
   <div class="bar"><h2 id="moduleName"></h2><a id="more" hidden></a></div>
@@ -162,12 +167,43 @@
   <div id="plot"></div>
   <details id="method" hidden><summary>How to read these results</summary><ul id="methods"></ul></details>
  </div>
+ <div id="reportBuilder" class="stack" hidden></div>
+ <div id="keywordEditor" class="panel" hidden></div>
+ <div id="perceptionEditor" class="panel" hidden></div>
+ <div id="writingEditor" class="panel" hidden></div>
+ <div class="panel" id="comparisonTool" hidden>
+  <div class="bar"><h2>Compare domains</h2><select id="comparisonMarket" aria-label="Comparison market"></select></div>
+  <div id="comparisonDomains"></div><div id="comparisonChart"></div>
+ </div>
+ <div class="panel" id="network" hidden></div>
+ <details id="ruleEditor" class="panel" hidden>
+  <summary>Configure custom checks</summary>
+  <p>Check public page text for required or unwanted wording, or extract text and attributes with simple CSS selectors. Changes take effect on the next Pure homepage audit.</p>
+  <form id="ruleForm"><div id="ruleRows"></div>
+   <div class="actions"><button type="button" id="addRule">+ Add rule</button><button type="submit" class="primary">Save checks</button></div>
+   <p role="status" id="ruleStatus"></p>
+  </form>
+ </details>
+ <details id="registerEditor" class="panel" hidden>
+  <summary>Log a publisher decision</summary>
+  <p>Recording a publisher closes outreach for that domain and its parent. A failed delivery also counts as contact. Check Gmail before logging a reply or deadline.</p>
+  <form id="decision">
+   <div class="editorGrid">
+    <label>Publisher domain<input required id="publisherHost" maxlength="253" placeholder="publisher.org"></label>
+    <label>Parent domain, if different<input id="parentHost" maxlength="253" placeholder="university.edu"></label>
+    <label>Event<select id="eventType"><option value="contacted">Contacted</option><option value="reply">Reply received</option><option value="author due">Author commitment</option><option value="submitted">Submitted</option><option value="accepted">Accepted</option><option value="failed">Delivery failed</option><option value="declined">Declined</option><option value="opted out">Opted out</option></select></label>
+    <label id="dueField" hidden>Author deadline<input type="date" id="deadline"></label>
+   </div>
+   <label class="check"><input type="checkbox" required id="excludeForever">Permanently exclude this publisher and its parent from new suggestions.</label>
+   <button class="primary" type="submit">Record locally</button><p role="status" id="eventStatus"></p>
+  </form>
+ </details>
  <details class="panel" id="csvEntry" hidden>
   <summary id="csvTitle">Import CSV</summary>
   <form id="csvForm">
    <p id="csvHint"></p>
-   <label>CSV file · 2 MB maximum<input id="csvSource" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" required></label>
-   <label id="csvConfirm" class="check" hidden><input type="checkbox" id="replace">This export is for getpurelabs.com. Replace the previous local report of this type.</label>
+   <label><span id="fileLabel">CSV file · 2 MB maximum</span><input id="csvSource" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" required></label>
+   <label id="csvConfirm" class="check" hidden><input type="checkbox" id="replace"><span id="confirmText"></span></label>
    <button class="primary">Import file</button>
    <p role="alert" id="csvError"></p>
    <p role="status" class="actionNote" id="csvMessage"></p>
@@ -203,11 +239,15 @@
   </form>
  </details>
  <div id="data" class="panel" hidden>
+  <div id="printScope"></div>
+  <div id="tableTabs" class="actions" aria-label="Table shortcuts"></div>
   <div class="bar">
    <select id="reports" aria-label="Select table"></select>
    <div class="actions"><button id="csvOut">Export CSV</button><button id="jsonOut">Export JSON</button></div>
   </div>
   <small id="description"></small>
+  <div id="filters" class="actions"></div>
+  <div id="activeFilters" class="actions"></div>
   <div id="table"></div>
   <small id="exportNote">Exports include every row matching the filter, across all pages.</small>
  </div>
@@ -239,24 +279,45 @@
 </div>
 </main>
 <script src="/shell.js"></script>
+<script src="/keywords.js"></script>
+<script src="/perception.js"></script>
+<script src="/writing.js"></script>
+<script src="/trial.js"></script>
+<script src="/reports.js"></script>
+<script src="/research.js"></script>
 <script>
 ;(()=>{
 'use strict'
 const $=id=>document.getElementById(id)
 const groups={
- 'Citations':{coverage:'Citation coverage',history:'Link changes',links:'Backlinks'},
- 'Discovery':{publishers:'Invitations',activity:'Discovery log',sources:'Source index'},
- 'Site audits':{graph:'Site structure',comparison:'Crawl changes',quality:'Technical quality'},
- 'Search visibility':{rankings:'Rank history',keywords:'Keywords',share:'Search share'},
- 'Performance and content':{analytics:'Google performance',console:'Search Console',ai:'AI citations',briefs:'Educational briefs'}
+ 'Competitive Research':{competitive:'Keyword Gap & Ads',portfolio:'Projects',traffic:'Traffic & Market',forecast:'Traffic forecast'},
+ 'Keyword Research':{keywords:'Keyword Overview',magic:'Keyword Magic',writing:'Writing Assistant',rankings:'Position Tracking',share:'Search share',briefs:'Content briefs'},
+ 'Link Building':{explorer:'Backlink Analytics',links:'Backlink Gap',coverage:'Citation coverage',history:'Link changes',sources:'Source index'},
+ 'Editorial Outreach':{publishers:'Invitations',register:'Publisher register',activity:'Discovery log'},
+ 'Technical SEO':{graph:'Site structure',comparison:'Crawl changes',quality:'Technical quality',extraction:'Custom extraction',logs:'Log file analysis'},
+ 'AI Visibility':{perception:'AI Brand Performance',ai:'AI citations',voice:'AI Share of Voice'},
+ 'Performance':{analytics:'Google performance',console:'Search Console'}
 }
 const titles=Object.assign({},...Object.values(groups))
 for(const [name,items] of Object.entries(groups)){
  const section=document.createElement('optgroup');section.label=name
  for(const [id,title] of Object.entries(items))section.append(new Option(title,id))
- $('jump').append(section)
+ $('reportPicker').append(section)
 }
+$('reportPicker').append(new Option('My Reports','reports'))
 const hints={
+ traffic:'Compare traffic by source, country, device and month.',
+ magic:'Group saved queries and build focused keyword lists.',
+ logs:'Examine crawl frequency, requested pages and server errors.',
+ perception:'Measure brand mentions and citations in reviewed public answers.',
+ writing:'Check an unpublished draft for clarity, structure and coverage.',
+ competitive:'Compare organic keywords and ads using dated searches and imports.',
+ portfolio:'Compare the websites in your local audit history.',
+ register:'Record contacts, author deadlines, replies and opt-outs.',
+ explorer:'Inspect referring domains, anchors and destination pages.',
+ extraction:'Define your checks for the next homepage audit.',
+ voice:'Compare sources across observed public answers.',
+ forecast:'Model click changes with local Search Console evidence.',
  history:'Inspect changes to individual links and recoverable losses.',
  publishers:'Check whether a page invites editorial suggestions.',
  sources:'See other resources cited by the pages PureStudio checks.',
@@ -275,6 +336,9 @@ const hints={
  briefs:'Review educational topics supported by local evidence.'
 }
 const fields={
+ traffic:['markets'],magic:['keywords'],writing:['words'],logs:['requests'],perception:['mentions'],
+ competitive:['queries'],portfolio:['properties'],register:['commitments','parents'],explorer:['referring_domains'],
+ extraction:['rules'],voice:['balanced_share_pct'],forecast:['scenarios'],
  history:['reclaimable','pairs'],publishers:['invitations'],sources:['resource_matches'],
  activity:['new_publishers','searches'],quality:['affected_pages'],analytics:['clicks','sessions'],rankings:['queries'],
  links:['prospects','gaps','verified_direct'],coverage:['direct_publishers','covered'],graph:['broken_links','pages'],
@@ -298,8 +362,8 @@ const names={
 const rank={high:0,medium:1,low:2}
 let snapshot=null,view='overview',selected='',tables=new Map(),revision=0
 const label=(s,scope=view)=>{
- if(scope==='ai'&&s==='direct')return 'Answers citing Pure'
- if(scope==='ai'&&s==='wordpress')return 'Answers citing WordPress'
+ if(['ai','voice'].includes(scope)&&s==='direct')return 'Answers citing Pure'
+ if(['ai','voice'].includes(scope)&&s==='wordpress')return 'Answers citing WordPress'
  return Object.hasOwn(names,s)?names[s]:String(s).replaceAll('_',' ').replace(/\bpct\b/g,'%').replace(/\b(url|ctr|ai|id|http)\b/gi,v=>v.toUpperCase()).replace(/^./,v=>v.toUpperCase())
 }
 const node=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n}
@@ -307,7 +371,7 @@ const arr=v=>Array.isArray(v)?v:[]
 const printable=v=>v==null?'':typeof v==='object'?JSON.stringify(v):String(v)
 const format=(v,k)=>v==null?(k?.endsWith('_pct')?'Unmeasured':'—'):typeof v==='number'?v.toLocaleString(undefined,{maximumFractionDigits:4})+(k?.endsWith('_pct')||k==='ctr'?'%':''):typeof v==='boolean'?(v?'Yes':'No'):printable(v)
 const time=s=>new Date(s*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-const intView=()=>Object.hasOwn(titles,location.hash.slice(1))?location.hash.slice(1):'overview'
+const intView=()=>location.hash==='#lookup'&&work.term()?'lookup':(location.hash==='#reports'||Object.hasOwn(titles,location.hash.slice(1)))?location.hash.slice(1):'overview'
 function link(text){
  if(typeof text!=='string'||!/^https:\/\/[a-z\d.-]+\.[a-z]{2,}(?:\/|$)/i.test(text)||/[\s?#@%\\<>"\u0000-\u001f]/.test(text))return null
  let u
@@ -324,6 +388,12 @@ function cell(k,value){
  if(view==='coverage'&&k==='kind'&&['lost','owned','restricted','independent','unverified','directory'].includes(value))
   return Pure.pill(label(value),{lost:'red',restricted:'orange',independent:'green'}[value]||'neutral')
  if(k==='found'&&typeof value==='number')return time(value)
+ if(['domain','publisher','host'].includes(k)&&typeof value==='string'&&/^[a-z0-9.-]+\.[a-z]{2,63}$/i.test(value)){
+  const button=node('button',value)
+  button.type='button';button.className='domainAction'
+  button.onclick=()=>{$('lookup').value=value;$('lookupForm').requestSubmit()}
+  return button
+ }
  const a=link(value)
  if(a)return a
  const text=format(value,k)
@@ -371,14 +441,15 @@ function cards(){
   const key=fields[id].find(k=>typeof m[k]==='number')||Object.keys(m).find(k=>typeof m[k]==='number')
   if(mod.error)stat.textContent='Unavailable'
   else if(!key||(id==='rankings'&&!m.queries)||(id==='activity'&&!m.passes)||(id==='ai'&&!m.answers)||(id==='links'&&!mod.history?.length)||
-          (id==='keywords'&&!m.reports&&!m.measured)||(id==='share'&&m.share_pct==null))stat.textContent='Unmeasured'
+          (id==='keywords'&&!m.reports&&!m.measured)||(id==='share'&&m.share_pct==null)||(id==='voice'&&m.balanced_share_pct==null)||(id==='competitive'&&!m.queries)||(id==='forecast'&&m.scenarios==null)||
+          (id==='perception'&&!m.answers)||(id==='traffic'&&!m.observations)||(id==='logs'&&!m.requests))stat.textContent='Unmeasured'
   else stat.append(format(m[key],key),node('span',label(key,id)))
   button.append(top,stat,node('small',mod.error||mod.summary||hints[id]))
   button.onclick=()=>{
    activate(id)
-   const control=$('views').offsetWidth?$('views').querySelector('[aria-pressed=true]'):$('jump')
+   const control=$('reportTitle')
    control.focus({preventScroll:true})
-   if(control.getBoundingClientRect().top<0)$('jump').parentElement.scrollIntoView({block:'start'})
+
   }
   return button
  })
@@ -387,11 +458,12 @@ function cards(){
  $('cards').replaceChildren(...content)
 }
 function displayModule(m){
- $('moduleName').textContent=titles[view]
+ $('moduleName').textContent='Overview'
  $('moduleSummary').textContent=m.error||m.summary||hints[view]
  $('crawlDates').textContent=view==='comparison'?[m.checked_at?'Latest crawl · '+m.checked_at:'',
   m.previous_at?'Prior crawl · '+m.previous_at:''].filter(Boolean).join('   /   '):''
- const route={links:['/autopilot#citations','Verify direct sites'],coverage:['/autopilot#citations','View verified links'],
+ const route={portfolio:['/audit','Open Site Audit'],explorer:['#coverage','Check attribution'],extraction:['/audit','Open Site Audit'],
+  competitive:['#links','Compare backlinks'],register:['#publishers','View invitations'],forecast:['#console','Search Console'],voice:['#ai','Record an answer'],links:['/autopilot#citations','Verify direct sites'],coverage:['/autopilot#citations','View verified links'],
   history:['/autopilot#citations','Review evidence'],sources:['#coverage','Check coverage'],
   publishers:['/autopilot#citations','Check plan'],activity:['/autopilot#citations','View checks'],
   rankings:['/growth#seo','Track keywords'],quality:['/audit','Open audit'],graph:['/audit','Open audit'],comparison:['/audit','Open audit'],
@@ -423,11 +495,19 @@ function reports(m){
  function add(name,rows){
   if(Array.isArray(rows)&&rows.length&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)))next.set(name,rows)
  }
- if(view==='overview'){
+ if(view==='lookup'){
+  for(const [key,rows] of Object.entries(work.results()))add(key,rows)
+ }else if(view==='overview'){
   const actions=Object.entries(titles).flatMap(([id,title])=>arr(snapshot.modules[id]?.opportunities).map(r=>({area:title,...r})))
   add('opportunities',actions.sort((a,b)=>(rank[a.priority]??3)-(rank[b.priority]??3)))
  }else{
-  const priority={publishers:['review','checks','comparisons'],activity:['passes'],history:['events','reclamation','current','daily'],
+  const priority={magic:['ideas','groups','strategy','overlap'],writing:['suggestions','keywords','outline','links','related'],
+   logs:['issues','crawlers','paths','daily','statuses'],traffic:['domains','markets','channels','leaders','changes','trends'],
+   perception:['brand_performance','perception','narrative_drivers','questions','platforms','weekly','cited_domains','cited_pages','topics','intents','competitors'],
+   competitive:['keyword_gap','competitors','organic_positions','paid_positions','ad_copy','landing_pages','share_changes','markets','series'],
+   portfolio:['properties','triage','changes','scope','markets'],explorer:['backlinks','domains','anchors','pages','attributes','flags','repeated','wordpress','changes'],
+   forecast:['queries','pages','benchmarks','periods'],voice:['citation_gaps','host_share','provider_share','prompt_coverage','source_changes','provider_overlap'],
+   register:['commitments','register','events'],extraction:['coverage','results','changes','rules'],publishers:['review','checks','comparisons'],activity:['passes'],history:['events','reclamation','current','daily'],
    sources:['matches','references','context'],rankings:['rankings','markets','clusters','briefs'],quality:['issues','similarities','alternates','pages'],
    analytics:['sources','periods','overlaps','referrals'],ai:['answer_changes','prompt_queue']}
   for(const key of priority[view]||[])add(key,m[key])
@@ -449,16 +529,26 @@ function reports(m){
  }
  tables=next
  $('data').hidden=!tables.size
- if(!tables.size){$('table').replaceChildren();return}
+ if(!tables.size){$('table').replaceChildren();$('reports').replaceChildren();$('tableTabs').replaceChildren();work.rememberRows([]);selected='';return}
  if(!tables.has(selected))selected=tables.keys().next().value
  $('reports').replaceChildren(...Array.from(tables,([name,rows])=>new Option(label(name)+' · '+rows.length,name)))
  $('reports').value=selected
+ const shortcuts=Array.from(tables.keys()).map(key=>{
+  const b=node('button',label(key));b.type='button'
+  b.onclick=()=>{$('reports').value=key;$('reports').onchange()}
+  b.dataset.table=key
+  return b
+ })
+ $('tableTabs').hidden=shortcuts.length<2||view==='lookup'
+ $('tableTabs').replaceChildren(...shortcuts)
  drawTable()
 }
 function keysOf(rows){return [...new Set(rows.flatMap(r=>Object.keys(r)))]}
 function drawTable(){
- const rows=tables.get(selected)
- if(!rows)return
+ const full=tables.get(selected)
+ if(!full)return
+ for(const b of $('tableTabs').children)b.setAttribute('aria-pressed',String(b.dataset.table===selected))
+ const rows=work.filterRows(full,view,selected)
  $('description').textContent=selected==='review'?'Unverified leads ranked by wording, teaching format and topic. Check permission and prior contact separately.':
   view==='coverage'&&selected==='qualification'?'Only attributed direct links with a recent successful educational page audit receive credit. Inspect editorial independence at the source.':
   view==='coverage'&&selected==='wordpress'?'Links to the owned WordPress site are separate from citations of getpurelabs.com.':
@@ -469,9 +559,9 @@ function drawTable(){
   ['direct_and_indirect_links','wordpress_referrals'].includes(selected)?'Observed links from automatic checks. Review the live source and attribution before claiming an endorsement.':
   view==='links'?'Imported rows are publisher research only. View live link checks in Autopilot.':
   selected==='opportunities'?'Select a column to sort. Review each suggestion before acting.':'Select a column to sort.'
- const columns=keysOf(rows).map(k=>({key:k,label:selected==='review'&&k==='priority'?'Matches out of 3':label(k),
+ const columns=keysOf(full).map(k=>({key:k,label:selected==='review'&&k==='priority'?'Matches out of 3':label(k),
   value:r=>typeof r[k]==='object'&&r[k]!==null?printable(r[k]):r[k],render:r=>cell(k,r[k])}))
- Pure.table($('table'),rows,columns,{pageSize:10,label:label(selected),placeholder:'Filter '+label(selected).toLowerCase()+'…'})
+ Pure.table($('table'),rows,columns,{pageSize:work.pageSize(),onDisplay:work.rememberRows,empty:"No matches. Clear filters to restore the table.",label:label(selected),placeholder:'Filter '+label(selected).toLowerCase()+'…'})
 }
 function csvCell(value){
  const text=printable(value)
@@ -479,10 +569,9 @@ function csvCell(value){
  return '"'+(unsafe?"'":"")+text.replaceAll('"','""')+'"'
 }
 function download(type){
- const all=tables.get(selected)
- if(!all)return
- const keys=keysOf(all),term=$('table').querySelector('input[type=search]')?.value.trim().toLowerCase()||''
- const rows=term?all.filter(r=>keys.some(k=>printable(r[k]).toLowerCase().includes(term))):all
+ const rows=work.displayed()
+ if(!tables.has(selected))return
+ const keys=keysOf(tables.get(selected))
  if(!rows.length){$('fault').textContent='No matching rows to export. Clear the filter first.';return}
  $('fault').textContent=''
  const csv=type==='csv'
@@ -496,18 +585,28 @@ function download(type){
 }
 function paint(){
  if(!snapshot)return
- const main=view==='overview',m=snapshot.modules[view]||{},csv=['links','console','ai','rankings'].includes(view)
- $('overviewPanel').hidden=!main;$('module').hidden=main
+ const main=view==='overview',m=panels[view]||snapshot.modules[view]||{},csv=importTypes.includes(view)
+ $('overviewPanel').hidden=!main;$('module').hidden=main||view==='lookup'||view==='reports'
+ $('reportBuilder').hidden=view!=='reports'
+ $('print').hidden=view==='reports'
+ if(view==='reports')builder.render(snapshot)
+ for(const [key,id] of Object.entries(editors))$(id).hidden=key!==view
+ widgets[view]?.render(m)
+ work.render(snapshot,view)
  $('syncEntry').hidden=view!=='analytics'
  $('csvEntry').hidden=!csv;$('aiEntry').hidden=view!=='ai'
  if(main){campaign(snapshot.campaign);cards()}
- else displayModule(m)
+ else if(!$('module').hidden)displayModule(m)
  if(csv){
   const consoleReport=view==='console'
   $('csvTitle').textContent=consoleReport?'Import Search Console CSV · getpurelabs.com only':'Import backlink CSV'
   $('csvHint').textContent=consoleReport?
    'Choose a Google Search Console export with Top queries or Top pages, Clicks, Impressions, CTR and Position. Only the matching report type will be replaced.':
    'Choose a backlink export you have permission to use. Include source and target URL columns. Optional columns include rel and status. Imports never count as verified links.'
+  if(view==='competitive'){
+   $('csvTitle').textContent='Import domain positions or ads'
+   $('csvHint').textContent='Use date,keyword,engine,country,location,device,depth,channel,domain,position,url. Include each domain for the same search. Choose organic or paid and a rank from 1 to depth, or absent with a blank URL. Optional fields include volume, difficulty, intent, cpc, currency and headline. Up to 10,000 rows.'
+  }
   if(view==='rankings'){
    $('csvTitle').textContent='Import measured positions'
    $('csvHint').textContent='Use date,keyword,engine,country,location,device,depth,position,url. Optional columns are features,competitor_url,competitor_position. Use YYYY-MM-DD, google/bing/duckduckgo, a two-letter country, National or city, desktop/mobile, depth 1–100, and a position with its Pure HTTPS URL. For absent results use absent and leave url empty. Separate features with |.'
@@ -516,25 +615,37 @@ function paint(){
    $('csvTitle').textContent='Import reviewed public AI answers'
    $('csvHint').textContent='Use provider,prompt,answer_url,cited_urls,mentioned,confirmed,observed_at. Separate sources with | or leave empty for no citations. Use true or false for mentioned, true for confirmed and an ISO timestamp with time zone. Check the public answer and every source before including a row.'
   }
-  $('csvConfirm').hidden=!consoleReport;$('replace').required=consoleReport
+  if(view==='traffic'){
+   $('csvTitle').textContent='Import monthly traffic'
+   $('csvHint').textContent='Use month,domain,country,device,channel,visits and optionally source. Use complete months (YYYY-MM), two-letter markets and measured counts. Channels include organic, paid, direct, referral, social, email, display and other.'
+  }
+  if(view==='perception'){
+   $('csvTitle').textContent='Import reviewed brand observations'
+   $('csvHint').textContent='Use observed_at,provider,location,language,prompt,segment,topic,intent,answer_url,brand,mentioned,sentiment,position,drivers,cited_urls,confirmed. Include a row for each brand domain including getpurelabs.com per public answer. Use branded or unbranded. For mentions supply favorable, general, negative or mixed and the mention order. Separate drivers and citations with |. Confirm each reviewed row with true. Aggregate percentages cannot replace individual answers.'
+  }
+  const logs=view==='logs'
+  if(logs){
+   $('csvTitle').textContent='Analyze local server logs'
+   $('csvHint').textContent='Choose an authorized Apache or Nginx combined access log for getpurelabs.com, up to 10,000 lines. Only aggregate counts for recognized public paths are retained. Bot labels are self-reported.'
+  }
+  $('fileLabel').textContent=(logs?'Access log':'CSV file')+' · 2 MB maximum'
+  $('csvSource').accept=logs?'.log,.txt,text/plain':'.csv,.tsv,text/csv,text/tab-separated-values'
+  $('confirmText').textContent=logs?'This is a getpurelabs.com log. Replace the previous local log counts.':'This export is for getpurelabs.com. Replace the previous local report of this type.'
+  $('csvConfirm').hidden=!(logs||consoleReport);$('replace').required=logs||consoleReport
  }
  reports(m)
 }
 function activate(name,write=true){
- const target=Object.hasOwn(titles,name)?name:'overview'
+ const target=(name==='lookup'&&work.term()||name==='reports'||Object.hasOwn(titles,name))?name:'overview'
  if(view!==target){
   selected='';$('table').replaceChildren();$('csvForm').reset();$('csvEntry').open=false
   $('csvMessage').textContent=$('csvError').textContent=''
   $('method').open=false;$('syncEntry').open=false;$('syncConsent').checked=false
  }
- view=target;$('jump').value=view
+ view=target;$('reportPicker').value=view
  if(write&&location.hash!=='#'+view)history.pushState(null,'','#'+view)
- for(const btn of $('views').children)btn.setAttribute('aria-pressed',String(btn.dataset.view===view))
- const strip=$('views'),active=strip.querySelector('[aria-pressed=true]')
- if(strip.scrollWidth>strip.clientWidth){
-  const box=strip.getBoundingClientRect(),item=active.getBoundingClientRect()
-  if(item.left<box.left||item.right>box.right)strip.scrollLeft+=item.left-box.left-(box.width-item.width)/2
- }
+ work.navigate(target)
+ if(write)window.scrollTo(0,0)
  paint()
 }
 async function refresh(){
@@ -544,6 +655,7 @@ async function refresh(){
   const data=await request()
   if(requestId!==revision)return
   if(!data.modules||typeof data.modules!=='object')throw Error('Unable to read SEO modules. Check your local PureStudio version.')
+  delete panels.perception
   snapshot=data;paint()
   $('stamp').textContent='Updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
   $('fault').textContent=''
@@ -579,10 +691,11 @@ async function submit(event,type){
   let body
   if(type==='csv'){
    const file=$('csvSource').files[0]
-   if(!file||!file.size||file.size>2*1024*1024)throw Error('Choose a nonempty CSV of 2 MB or less.')
-   if(at==='console'&&!$('replace').checked)throw Error('Confirm replacement of the matching report.')
-   if(!['links','console','rankings','ai'].includes(at))return
+   if(!file||!file.size||file.size>2*1024*1024)throw Error('Choose a nonempty file of 2 MB or less.')
+   if(['console','logs'].includes(at)&&!$('replace').checked)throw Error('Confirm replacement of the matching report.')
+   if(!importTypes.includes(at))return
    body={text:await file.text()}
+   if(at==='logs')body.confirmed=true
    if(at!==view)return
   }else{
    const cited=$('citations').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
@@ -593,8 +706,9 @@ async function submit(event,type){
   }
   message.textContent='Saving locally…'
   const data=await request('/'+(type==='csv'?(at==='ai'?'answers':at):'ai'),body)
+  delete panels[at]
   if(at===view||type==='ai'){
-   message.textContent=data.message||(typeof data.saved==='number'?format(data.saved)+' answers added · '+format(data.duplicates)+' duplicates':data.saved===false?'This observation is already recorded.':data.rows!=null?format(data.rows)+' '+data.type+' imported.':
+   message.textContent=data.message||(data.added!=null?format(data.added)+' added · '+format(data.duplicates||0)+' duplicates':'')||(typeof data.saved==='number'?(at==='perception'?'Brand rows added: ':'Answers added: ')+format(data.saved)+' · Duplicates: '+format(data.duplicates):data.saved===false?'This observation is already recorded.':data.rows!=null?format(data.rows)+' '+data.type+' imported.':
     data.imported!=null?format(data.imported)+' imported · '+format(data.duplicates??0)+' duplicates · '+format(data.skipped??0)+' skipped':'Saved locally.')
    form.reset()
   }
@@ -602,7 +716,7 @@ async function submit(event,type){
  }catch(e){if(at===view||type==='ai'){message.textContent='';error.textContent=e.message}}
  finally{button.disabled=false}
 }
-$('jump').onchange=()=>activate($('jump').value)
+$('reportPicker').onchange=()=>activate($('reportPicker').value)
 $('syncForm').onsubmit=async event=>{
  event.preventDefault()
  const button=event.currentTarget.querySelector('button')
@@ -620,7 +734,22 @@ $('syncForm').onsubmit=async event=>{
  finally{button.disabled=false;$('syncConsent').checked=false}
 }
 window.refreshIntelligence=refresh
-$('views').onclick=e=>{if(e.target.dataset.view)activate(e.target.dataset.view)}
+const importTypes=['competitive','links','console','rankings','ai','logs','perception','traffic']
+const panels={},widgets={},editors={magic:'keywordEditor',writing:'writingEditor',perception:'perceptionEditor'}
+for(const [key,factory] of Object.entries({magic:window.PureKeywords,writing:window.PureWriting,perception:window.PurePerception})){
+ widgets[key]=factory({container:$(editors[key]),request,update:mod=>{
+  panels[key]=mod
+  if(view===key){selected='';$('table').replaceChildren();paint()}
+ }})
+}
+window.PureSnapshots({container:$('externalReports')})
+const builder=window.PureReports({container:$('reportBuilder'),titles})
+const work=window.researchWorkbench({groups,titles,activate,request,refresh,format,label,drawTable,showResults:()=>{
+ if(view==='lookup'){selected='';$('table').replaceChildren();reports({})}
+},openTable:(dest,name)=>{
+ activate(dest)
+ if(tables.has(name)){selected=name;$('reports').value=name;$('table').replaceChildren();drawTable();$('data').scrollIntoView({block:'start'})}
+}})
 window.addEventListener('hashchange',()=>activate(intView(),false))
 $('refresh').onclick=refresh
 $('audit').onclick=()=>run('audit')

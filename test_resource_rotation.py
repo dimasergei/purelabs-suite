@@ -59,6 +59,14 @@ class ResourceRotation(unittest.TestCase):
         self.crawl({extra[0]: {"meta_robots": "noindex"}})
         self.assertEqual(public_resources(), BASE_RESOURCES)
 
+    def test_study_design_requires_the_same_sitemap_and_page_checks(self):
+        study = self.root + "research-library/study-design"
+        self.crawl({study: {}, self.root + "research-library/unrelated": {},
+                    self.root + "research-library/other": {"meta_robots": "noindex"}})
+        self.assertEqual(public_resources(), BASE_RESOURCES + (study,))
+        self.crawl({study: {"status": 404}})
+        self.assertEqual(public_resources(), BASE_RESOURCES)
+
     def test_scope_privacy_and_html_evidence(self):
         paths = ["preview-data", "user-token-example", "secret", "private", "products",
                  "x/account", "shop-product", "test?key=1", "guide#one", "id%2Fvalue",

@@ -49,7 +49,7 @@ class Review:
     """One pass. Proposed reading never enters the link or address databases."""
 
     rotation: int
-    exclude: set[str]
+    exclude: set[str] | None
     resources: int
     leads: dict[str, str] = field(default_factory=dict)
     queries: int = 0
@@ -91,6 +91,41 @@ def publisher(host: str) -> str:
         and labels[-2] in {"co", "com", "org", "net", "gov", "ac", "edu"}
     )
     return ".".join(labels[-3:] if multi else labels[-2:])
+
+
+# Only for screening outreach. Evidence and metrics retain the actual referring site.
+_PARENTS = {
+    "thomas-pfaff.github.io": "ithaca.edu",
+    "ssreplicationcentre.com": "tudublin.ie",
+    "chemistryworld.com": "rsc.org",
+    "1105media.com": "tdwi.org",
+    "1105publicsectormedia.com": "tdwi.org",
+    "britishlibrary.uk": "bl.uk",
+    "eifl.org": "eifl.net",
+    "baruch.edu": "cuny.edu",
+    "ubc.edu": "ubc.ca",
+    "pharmacologyeducation.org": "iuphar.org",
+    "montana.tech": "mtech.edu",
+}
+
+
+def parent(host: str) -> str:
+    domain = publisher(host.strip().lower().rstrip("."))
+    return _PARENTS.get(domain, domain)
+
+
+def suppressed(host: str, excluded: set[str] | None) -> bool:
+    """Fail closed on missing local history, never on the citation lookup path."""
+    if excluded is None:
+        return True
+    key = parent(host)
+    if key in excluded or host in excluded:
+        return True
+    # Be conservative with institutional guide tenants without guessing their actual domains.
+    if key.endswith(".libguides.com"):
+        tenant = key.partition(".")[0]
+        return any(tenant == item.partition(".")[0] for item in excluded)
+    return False
 
 
 def _page(raw):
@@ -219,7 +254,7 @@ async def discover(
                 if domain == site or domain in _OWNED or domain in _SEARCH or domain in seen:
                     continue
                 if target is None:
-                    if (domain in review.exclude or domain in review.leads or crawler.SIGN_OUT.search(source)
+                    if (suppressed(domain, review.exclude) or domain in review.leads or crawler.SIGN_OUT.search(source)
                             or any(c in source for c in ("<", ">", "'"))):
                         continue
                     review.leads[domain] = source

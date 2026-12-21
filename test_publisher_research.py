@@ -82,7 +82,8 @@ class PublisherResearch(unittest.IsolatedAsyncioTestCase):
     async def test_seed_invitations_are_checked_live_and_never_assumed(self):
         self.schedule()
         pages = {
-            research._SPORR: "Research data management. If you have suggestions on resources we should include.",
+            research._CS_DCC: "Research data management. Resources not hosted here. "
+                              "If you have a resource you’d like us to add to this section, email us.",
             research._REAL_DATA: "Statistics and data science courses. Data suggestions are welcomed.",
         }
         self.fetch.side_effect = lambda url: (200, self.html, pages[url].encode())
@@ -93,12 +94,36 @@ class PublisherResearch(unittest.IsolatedAsyncioTestCase):
                     await research.scan()
                 self.assertEqual(capture.call_count, 2)
                 self.assertEqual(set(c.args[0] for c in capture.call_args_list),
-                                 {research._SPORR, research._REAL_DATA})
+                                 {research._CS_DCC, research._REAL_DATA})
             self.assertEqual(self.fetch.await_count, 2)
             rows = research.snapshot()["review"]
             self.assertEqual(len(rows), 2)
             self.assertEqual({r["url"] for r in rows}, set(pages))
             self.assertEqual(len({r["idea"] for r in rows}), 2)
+            self.assertEqual(next(r["resource"] for r in rows if r["url"] == research._CS_DCC),
+                             campaigns._HANDOFF)
+            db.query("INSERT INTO suppressed VALUES('editor@library.sfu.ca')")
+            self.assertEqual([r["url"] for r in research.snapshot()["review"]], [research._REAL_DATA])
+
+    async def test_legacy_match_hidden_without_erasing_check_or_spending_another(self):
+        self.schedule()
+        page = "https://med.stanford.edu/sporr/support/resources.html"
+        self.leads(page, "https://stanford.libguides.com/guides", "https://etris.leeds.ac.uk/",
+                   "https://pharmacologyeducation.org/links", "https://casp-uk.net/useful-links/")
+        with patch.object(research, "_SEEDS", (page,)):
+            # Reproduce an invitation found by the previous release.
+            with patch.object(campaigns, "_APPROACHED", frozenset()):
+                await research.scan()
+                self.assertEqual(research.snapshot()["review"][0]["url"], page)
+            with engine.database() as conn:
+                self.assertEqual(campaigns.overview(conn)["review"], [])
+            self.assertEqual(research.snapshot()["review"], [])
+            self.assertEqual(research.snapshot()["metrics"]["checked_today"], 1)
+            self.now.return_value += 8 * 86400
+            await research.scan()
+            self.fetch.assert_awaited_once_with(page)
+            self.assertEqual(db.query("SELECT count(*) n FROM publisher_checks")[0]["n"], 1)
+            self.assertEqual(research.snapshot()["metrics"]["candidates"], 0)
 
     async def test_related_institutions_and_seed_queries_are_excluded(self):
         self.schedule()

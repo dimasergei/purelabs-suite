@@ -103,6 +103,46 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(result["metrics"]["hreflang_issues"], 3)
         self.assertEqual(result["metrics"]["unverified_alternates"], 1)
 
+    def test_same_language_self_alternate_and_different_canonical(self):
+        for tail, locale in (("one", "EN"), ("two", "en-US")):
+            head = '<link rel="canonical" href="/preferred">' + alternates(**{locale: ROOT+tail})
+            self.page(tail, document(head=head))
+        result = self.done()
+        self.assertEqual(result["metrics"]["hreflang_issues"], 2)
+        self.assertEqual({r["issue"] for r in result["issues"]},
+                         {"Canonical conflicts with self alternate"})
+        self.assertNotIn("preferred", json.dumps(result))
+
+    def test_no_canonical_conflict_for_ambiguous_or_unusable_evidence(self):
+        different = '<link rel="canonical" href="/preferred">'
+        for tail, locale, head in (
+            ("self", "en", '<link rel="canonical" href="/self">'),
+            ("unrelated", "fr", different),
+            ("fallback", "x-default", different),
+            ("absent", "en", ""),
+            ("multiple", "en", different + '<link rel="canonical" href="/multiple">'),
+            ("query", "en", '<link rel="canonical" href="/one?key=confidential">'),
+            ("excluded", "en", '<link rel="canonical" href="/account/new">'),
+            ("fragment", "en", '<link rel="canonical" href="/preferred#part">'),
+            ("external", "en", '<link rel="canonical" href="https://other.example/">'),
+        ):
+            self.page(tail, document(head=head + alternates(**{locale: ROOT+tail})))
+        self.page("paired", document(head=alternates(en=ROOT+"paired", fr=ROOT+"another?x=confidential")))
+        result = self.done()
+        self.assertEqual(result["metrics"]["pages"], 10)
+        self.assertEqual(result["metrics"]["hreflang_issues"], 0)
+        self.assertNotIn("confidential", json.dumps(result) + json.dumps(report.query("SELECT quality FROM pages")))
+
+    def test_duplicate_locale_is_distinct_from_conflict_and_shared_urls(self):
+        self.page("", document(head=alternates(en=ROOT, EN=ROOT, **{"x-default": ROOT}) +
+                               alternates(en=ROOT)))
+        self.page("en", document(head=alternates(en=ROOT+"other") + alternates(en=ROOT+"en") +
+                                 '<link rel="canonical" href="/other">'))
+        result = self.done()
+        self.assertEqual(result["metrics"]["hreflang_issues"], 2)
+        self.assertEqual({(r["url"], r["issue"]) for r in result["issues"]},
+                         {(ROOT, "Duplicate alternate"), (ROOT+"en", "Conflicting alternate")})
+
     def test_similarity_sketch_and_exports(self):
         words = ["teachingword" + str(i) for i in range(350)]
         self.page("", document("<main>"+" ".join(words)+"</main>"))

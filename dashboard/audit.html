@@ -118,6 +118,11 @@ Uncrawled sitemap entries appear separately from checked pages. Inlinks and dupl
 <script src="/shell.js"></script>
 <script>
 const el = id => document.getElementById(id)
+// Prefill only a hostname, and leave the start action to the operator.
+const requestedHost=new URLSearchParams(location.hash.slice(1)).get('host')||''
+if(requestedHost.length<=253&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(requestedHost)){
+ el('url').value='https://'+requestedHost+'/'
+}
 let timer, offset = 0, generation = 0
 const root = '/api/audit'
 const path = () => root + '/' + el('runs').value

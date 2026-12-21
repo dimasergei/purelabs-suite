@@ -71,6 +71,22 @@ class LinkIntersect(unittest.TestCase):
         self.assertEqual(result["gaps"][0]["unknown"], 1)
         self.assertNotIn("a.example", {g["publisher"] for g in result["gaps"]})
 
+    def test_known_and_local_contacts_remain_comparable_but_never_actionable(self):
+        from outreach_crm import db
+        links.import_csv("source,target,rel\n" + "".join(
+            f"https://{host}/tool,https://peer.example/lesson,\n" for host in (
+                "med.stanford.edu", "stanford.libguides.com", "pharmacologyeducation.org",
+                "casp-uk.net", "etris.leeds.ac.uk", "library.school.example", "fresh.example")))
+        db.query("INSERT INTO suppressed VALUES('editor@dept.school.example')")
+        result = links.snapshot()
+        self.assertEqual(len(result["gaps"]), 7)
+        self.assertEqual([r["publisher"] for r in result["gaps"] if r["review"]], ["fresh.example"])
+        self.assertEqual(len(result["opportunities"]), 1)
+        # Placement evidence is still readable, but this contact list is not.
+        with db.connection() as conn:
+            conn.execute("ALTER TABLE suppressed RENAME COLUMN email TO invalid_field")
+        self.assertEqual(links.snapshot()["opportunities"], [])
+
     def test_partial_imports_never_imply_losses_and_reimport_is_idempotent(self):
         header = "source,target,rel,status\n"
         a = "https://a.example/x,https://b.example/,,live\n"

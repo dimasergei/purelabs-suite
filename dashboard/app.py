@@ -216,6 +216,36 @@ def intelligence_view():
     return FileResponse(ROOT / "intelligence.html")
 
 
+@app.get("/research.css")
+def research_css():
+    return FileResponse(ROOT / "research.css", media_type="text/css")
+
+
+@app.get("/research.js")
+def research_js():
+    return FileResponse(ROOT / "research.js", media_type="text/javascript")
+
+
+@app.get("/reports.js")
+def reports_js():
+    return FileResponse(ROOT / "reports.js", media_type="text/javascript")
+
+
+@app.get("/perception.js")
+def perception_js():
+    return FileResponse(ROOT / "perception.js", media_type="text/javascript")
+
+
+@app.get("/keywords.js")
+def keywords_js():
+    return FileResponse(ROOT / "keywords.js", media_type="text/javascript")
+
+
+@app.get("/writing.js")
+def writing_js():
+    return FileResponse(ROOT / "writing.js", media_type="text/javascript")
+
+
 @app.get("/suite-bridge.js")
 def studio_bridge():
     return FileResponse(ROOT / "suite-bridge.js", media_type="text/javascript")
@@ -430,3 +460,8 @@ def subtitles(key: str):
     ):
         raise HTTPException(404)
     return FileResponse(path, filename=path.name)
+
+
+@app.get("/trial.js")
+def trial_js():
+    return FileResponse(ROOT / "trial.js", media_type="text/javascript")
