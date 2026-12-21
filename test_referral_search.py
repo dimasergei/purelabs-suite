@@ -98,11 +98,104 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fetch.await_args_list[0].kwargs["q"], search.TOPICS[0][0])
         self.assertEqual(self.fetch.await_args_list[0].args[2], (3, 7))
 
+    def test_priority_counts_each_signal_once_and_ignores_the_hostname(self):
+        source = "https://statistics.suggest-a-dataset.example/index"
+        for title, expected in (("Reading", 0), ("Suggest a resource", 1),
+                                ("Do not submit a resource", 0), ("Submit a worked example", 2),
+                                ("Templates and worksheets", 1), ("Data quality and sampling", 1),
+                                ("Measurement case studies", 2), ("Submit a data source for statistics", 3)):
+            with self.subTest(title=title):
+                self.assertEqual(search._priority(title, source), expected)
+        self.assertEqual(search._priority("Data quality", source + "/suggest_a_worksheet"), 3)
+
+    async def test_rank_before_deduplication_and_limit_only_for_unverified_leads(self):
+        best = "https://stats.school.example/suggest-a-dataset"
+        first = "https://first.example/data-quality/worksheet"
+        second = "https://second.example/sampling/exercises"
+        rows = organic(
+            "https://school.example/", "https://weak.example/templates", first, second,
+            "https://third.example/statistics/dataset",
+            "https://excluded.example/statistics/suggest-a-dataset",
+            "https://getpurelabs.com/statistics/submit-a-dataset",
+        ) + f'<a class="result__a" href="{best}">Sampling</a>'.encode()
+        empty = b'<div class="no-results">No results</div>'
+        self.fetch.side_effect = [rows, rows, empty]
+        review = search.Review(0, {"excluded.example"}, 14)
+        pairs = await search.discover([self.home], review=review)
+        self.assertEqual(list(review.leads.values()), [best, first, second])
+        self.assertEqual(review.priority, {"school.example": 3, "first.example": 2, "second.example": 2})
+        self.assertEqual(pairs, [(url, self.home) for url in
+                                 ("https://school.example/", "https://weak.example/templates", first)])
+        self.assertEqual(self.fetch.await_count, 3)
+
+    async def test_explicit_empty_continues_but_unrecognized_or_blocked_html_stops(self):
+        empty = b'<div class="no-results__message"><h1>No results found</h1></div>'
+        review = search.Review(0, set(), 14)
+        self.fetch.side_effect = [empty, organic(self.article), empty]
+        self.assertEqual(await search.discover([self.home], review=review),
+                         [(self.article, self.home)])
+        self.assertEqual((review.queries, review.empty, review.stopped), (3, 2, ""))
+        self.assertFalse(review.leads)
+        for raw, expected in (
+            (b"<body>No results</body>", "Unknown search response"),
+            (b'<div class="no-results">Unavailable</div>', "Unknown search response"),
+            (b'<form action="/anomaly"></form>' + empty, "Search challenge"),
+            (b'<iframe src="/captcha"></iframe>' + organic(self.article), "Search challenge"),
+        ):
+            with self.subTest(raw=raw):
+                self.fetch.reset_mock()
+                self.fetch.side_effect = [raw]
+                review = search.Review(0, set(), 14)
+                self.assertEqual(await search.discover([self.home], review=review), [])
+                self.assertEqual((review.queries, review.empty), (1, 0))
+                self.assertIn(expected, review.stopped)
+                self.assertFalse(review.leads)
+                self.fetch.assert_awaited_once()
+
+    async def test_spare_slot_uses_a_distinct_topic_and_preserves_first_attribution(self):
+        library = "https://library.example/resources"
+        other = "https://school.example/teaching"
+        review = search.Review(0, set(), 14)
+        self.fetch.side_effect = [organic(library), organic(self.article),
+                                  organic("https://news.library.example/again", other)]
+        self.assertEqual(await search.discover([self.home], review=review),
+                         [(self.article, self.home)])
+        queries = [c.kwargs["q"] for c in self.fetch.await_args_list]
+        self.assertEqual(len(queries), 3)
+        self.assertNotEqual(queries[0], queries[2])
+        topics = dict(search.TOPICS)
+        self.assertEqual(review.topics, {"library.example": topics[queries[0]],
+                                         "school.example": topics[queries[2]]})
+        self.assertEqual(review.leads, {"library.example": library, "school.example": other})
+
+    async def test_extra_invitation_alternates_with_owned_blog_only(self):
+        self.fetch.return_value = organic(self.article)
+        for rotation, other, expected in ((0, self.guide, 1), (1, self.guide, 2),
+                                           (2, "https://library.example/guide", 2)):
+            review = search.Review(rotation, set(), 14)
+            pairs = await search.discover([other, self.home], review=review)
+            self.assertEqual(review.queries, 3)
+            self.assertEqual(len(pairs), expected)
+            self.assertIn((self.article, self.home), pairs)
+
+    async def test_review_retains_pure_destination_in_all_three_rotations(self):
+        parents = [self.article, "https://teaching.example/guide"]
+        self.fetch.return_value = organic("https://journal.example/story")
+        for pos in range(3):
+            targets = parents.copy()
+            targets.insert(pos, self.home)
+            review = search.Review(pos, set(), 14)
+            pairs = await search.discover(targets, review=review)
+            self.assertEqual(review.queries, 3)
+            self.assertEqual(len(pairs), 2)
+            self.assertIn(self.home, [target for _, target in pairs])
+            self.assertEqual(len(review.leads), 1)
+
     async def test_challenge_pause_and_rate_limit_clear_or_stop(self):
         self.fetch.return_value = b'<form id="challenge-form"></form>' + organic(self.article)
         review = search.Review(0, set(), 14)
         self.assertFalse(await search.discover([self.home], review=review))
-        self.assertEqual(review.stopped, "Empty search or challenge")
+        self.assertEqual(review.stopped, "Search challenge · stopped")
         self.assertFalse(review.leads)
         self.fetch.assert_awaited_once()
         self.fetch.reset_mock()
@@ -111,11 +204,17 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await search.discover([self.home], review=review,
                                                still_enabled=lambda: self.fetch.await_count < 2))
         self.assertEqual(review.leads, {})
+        self.assertEqual(review.topics, {})
+        self.assertEqual(review.priority, {})
         self.fetch.reset_mock()
-        self.fetch.side_effect = httpx.HTTPStatusError("secret", request=None, response=httpx.Response(429))
+        self.fetch.side_effect = httpx.HTTPStatusError("secret", request=None,
+            response=httpx.Response(429, headers={"Retry-After": "5200"}))
         review = search.Review(1, set(), 14)
         self.assertFalse(await search.discover([self.home], review=review))
         self.assertEqual(review.stopped, "Search HTTP 429")
+        self.assertEqual(review.retry_after, 5200)
+        self.assertEqual(search._retry_seconds("malformed"), 0)
+        self.assertGreater(search._retry_seconds("Sun, 06 Nov 2095 08:49:37 GMT"), 0)
         self.fetch.assert_awaited_once()
         self.assertIn(self.home, self.fetch.await_args.kwargs["q"])
 

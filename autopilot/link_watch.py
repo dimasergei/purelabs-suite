@@ -1,10 +1,12 @@
 """Read-only public placement checks. Never promote CRM stages or send messages."""
 
 import asyncio
+import json
 import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import unquote, urlsplit
 
@@ -32,14 +34,23 @@ _NON_EDITORIAL = re.compile(
 _HIDDEN = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", re.I)
 
 
+def _add_evidence(conn, table):
+    # Serialize upgrades only. Old observations have no recorded link text or rel.
+    if not any(r["name"] == "evidence" for r in conn.execute(f"PRAGMA table_info({table})")):
+        conn.execute("BEGIN IMMEDIATE")
+        if not any(r["name"] == "evidence" for r in conn.execute(f"PRAGMA table_info({table})")):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN evidence TEXT")
+
+
 def _init():
     with db.connection() as conn:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS link_visits(
                 site TEXT, url TEXT, day TEXT, PRIMARY KEY(site,url));
             CREATE TABLE IF NOT EXISTS link_checks(
-                prospect INTEGER PRIMARY KEY, result TEXT, checked TEXT, report TEXT);
+                prospect INTEGER PRIMARY KEY, result TEXT, checked TEXT, report TEXT, evidence TEXT);
         """)
+        _add_evidence(conn, "link_checks")
 
 
 def _public(url):
@@ -62,7 +73,7 @@ def _records(domain):
     sources = defaultdict(list)
     owned = set()
     for row in db.query("""
-        SELECT p.id,p.placement,p.target,p.anchor,p.report,c.checked,c.result
+        SELECT p.id,p.placement,p.target,p.anchor,p.report,c.checked,c.result,c.evidence
         FROM prospects p LEFT JOIN link_checks c ON c.prospect=p.id AND c.report=p.report
         WHERE p.placement<>'' AND p.target<>'' ORDER BY p.id"""):
         source, target = _public(row["placement"]), _public(row["target"])
@@ -72,6 +83,9 @@ def _records(domain):
         if host.removeprefix("www.") in {wp, "purelabsresearch.wordpress.com"}:
             owned.add((source, target))
         elif host != domain and not host.endswith("." + domain):
+            # Older versions accepted restricted anchors even in hidden content.
+            if row["result"] == "restricted" and not row["evidence"]:
+                row["result"] = "unverified"
             row["destination"] = target
             sources[source].append(row)
     return sources, len(owned)
@@ -122,6 +136,26 @@ async def _fetch(url):
         return (await worker.request(url))[:3]
 
 
+@dataclass(frozen=True)
+class _Anchor:
+    text: str
+    rel: tuple[str, ...]
+    in_text: bool
+    robots: bool
+
+    @property
+    def flags(self):
+        return (set(self.rel) & _RESTRICTED) | ({"robots"} if self.robots else set())
+
+    def evidence(self):
+        return json.dumps({"anchor": self.text, "rel": self.rel, "robots_restricted": self.robots})
+
+
+def _hidden(node):
+    return (node.has_attr("hidden") or node.get("aria-hidden", "").lower() == "true"
+            or _HIDDEN.search(node.get("style", "")))
+
+
 def _inspect(url, headers, body, *, directory=False):
     soup = BeautifulSoup(body, "html.parser")
     robots = [headers.get("x-robots-tag", "")]
@@ -135,48 +169,47 @@ def _inspect(url, headers, body, *, directory=False):
         target = crawler.normalize(base, a["href"])
         if not target:
             continue
-        flags = set(re.split(r"[,\s]+", " ".join(a.get("rel", [])).lower())) & _RESTRICTED
-        if restricted:
-            flags.add("robots")
+        rel = tuple(dict.fromkeys(re.findall(r"[^,\s]+", " ".join(a.get("rel", [])).lower())))
         # Known directory cards may sit outside article markup. The caller
         # reports their links separately and never as editorial endorsements.
         context = (directory or a.find_parent(["p", "article", "main"])) and not a.find_parent(
             ["nav", "aside", "footer", "header", "form", "template", "noscript"]
         )
         excluded = any(
-            x.has_attr("hidden") or x.get("aria-hidden") == "true"
-            or _HIDDEN.search(x.get("style", ""))
-            or _NON_EDITORIAL.search(" ".join([
+            _hidden(x) or _NON_EDITORIAL.search(" ".join([
                 x.get("id", ""), x.get("role", ""), *x.get("class", []),
             ]))
             for x in [a, *a.parents]
         )
-        text = " ".join(a.get_text().split())
-        links[target].append((text, flags, bool(context and not excluded and text)))
+        text = " ".join("".join(s for s in a.strings if not any(_hidden(p) for p in s.parents)).split())
+        links[target].append(_Anchor(text, rel, bool(context and not excluded and text), restricted))
     return links
 
 
-def _result(links, row):
-    matches = links.get(row["destination"])
+def _result(links, target, expected=""):
+    """Use a single eligible anchor for both classification and saved evidence."""
+    if links is None:
+        return "unverified", "", None
+    matches = links.get(target)
     if not matches:
-        return "missing", "Target missing"
-    expected = " ".join(row["anchor"].split())
-    matches = [m for m in matches if not expected or m[0] == expected]
+        return "missing", "Target missing", None
+    expected = " ".join(expected.split())
+    matches = [m for m in matches if not expected or m.text == expected]
     if not matches:
-        return "unverified", "Anchor mismatch"
-    if any(in_text and not flags for _, flags, in_text in matches):
-        return "editorial", "Unrestricted in-content link"
-    flags = sorted({flag for _, rel, _ in matches for flag in rel})
-    if flags:
-        return "restricted", "Restricted · " + ", ".join(flags)
-    return "unverified", "Outside article text or hidden"
+        return "unverified", "Anchor mismatch", None
+    match = min((m for m in matches if m.in_text), key=lambda m: bool(m.flags), default=None)
+    if not match:
+        return "unverified", "Outside article text or hidden", None
+    if match.flags:
+        return "restricted", "Restricted · " + ", ".join(sorted(match.flags)), match.evidence()
+    return "editorial", "Unrestricted in-content link", match.evidence()
 
 
 def _record(rows, links, detail):
     stamp = datetime.now(UTC).isoformat(timespec="seconds")
     with db.connection() as conn:
         for row in rows:
-            state, note = _result(links, row) if links is not None else ("unverified", "")
+            state, note, evidence = _result(links, row["destination"], row["anchor"])
             report = " · ".join(filter(None, (stamp, detail, note)))
             # A user may edit the placement or verify it manually during a fetch.
             changed = conn.execute("""
@@ -185,8 +218,9 @@ def _record(rows, links, detail):
                 (report, row["id"], row["placement"], row["target"], row["anchor"], row["report"]),
             ).rowcount
             if changed:
-                conn.execute("INSERT OR REPLACE INTO link_checks VALUES(?,?,?,?)",
-                             (row["id"], state, stamp, report))
+                conn.execute("""INSERT OR REPLACE INTO link_checks
+                    (prospect,result,checked,report,evidence) VALUES(?,?,?,?,?)""",
+                    (row["id"], state, stamp, report, evidence))
 
 
 async def check(domain="getpurelabs.com", *, still_enabled: Callable[[], bool] = lambda: True,

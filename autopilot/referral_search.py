@@ -1,8 +1,12 @@
 """Find possible public citations. A search result is never proof of a link."""
 
 import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from math import ceil
 from urllib.parse import urlsplit
 
 import httpx
@@ -33,6 +37,10 @@ TOPICS = (
     ('"suggest a data source" statistics students', 'Data sources'),
     ('"submit a resource" "research methods" teaching', 'Research methods'),
     ('"suggest a resource" information literacy sources', 'Source evaluation'),
+    ('"other data sources" "please email" teaching statistics', 'Sampling exercises'),
+    ('"email" "suggestions for further resources" open research', 'Open research'),
+    ('"submit a teaching activity" data quality records', 'Classroom activities'),
+    ('"suggest additions" research guides documentation', 'Research guides'),
 )
 
 
@@ -46,10 +54,30 @@ class Review:
     leads: dict[str, str] = field(default_factory=dict)
     queries: int = 0
     stopped: str = ""
+    empty: int = 0
+    topics: dict[str, str] = field(default_factory=dict)
+    priority: dict[str, int] = field(default_factory=dict)
+    retry_after: int = 0
+
+    def discard_leads(self):
+        self.leads.clear()
+        self.topics.clear()
+        self.priority.clear()
 
     @property
     def topic(self):
         return TOPICS[self.rotation % len(TOPICS)]
+
+
+def _retry_seconds(value):
+    """Respect both forms of Retry-After without retaining response content."""
+    value = value.strip()
+    if value.isascii() and value.isdecimal():
+        return min(int(value[:12]), 253402300799)
+    try:
+        return max(0, ceil((parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()))
+    except (ValueError, TypeError, OverflowError):
+        return 0
 
 
 def publisher(host: str) -> str:
@@ -72,6 +100,24 @@ def _page(raw):
     return url
 
 
+def _priority(title: str, source: str) -> int:
+    """Order unverified reading only. No score establishes permission or a link."""
+    text = re.sub(r"[-_\s/]+", " ", f"{title} | {urlsplit(source).path}".lower())
+    materials = (r"data ?sets?|data sources?|worksheets?|worked examples?|teaching activit(?:y|ies)|"
+                 r"lesson plans?|case stud(?:y|ies)|templates?|exercises?")
+    invitation = re.search(
+        r"\b(?:(?<!not )(?:suggest|submit|recommend) (?:an? |your |new |other )?"
+        rf"(?:teaching |educational |classroom )?(?:{materials}|resources?|links?|"
+        r"activit(?:y|ies)|additions?|guides?|tools?|lessons?|examples?)|"
+        r"call for (?:submissions|proposals)|suggestions for (?:further )?resources)\b", text)
+    material = re.search(rf"\b(?:{materials})\b", text)
+    topic = re.search(
+        r"\b(?:data (?:quality|literacy|provenance|cleaning|management|integrity)|"
+        r"research (?:records?|methods|integrity|documentation)|measurement|statistics|"
+        r"statistical|sampling|reproducib\w*|traceability|transparent reporting)\b", text)
+    return sum(bool(match) for match in (invitation, material, topic))
+
+
 async def discover(
     targets: list[str], *, still_enabled: Callable[[], bool] = lambda: True,
     review: Review | None = None,
@@ -91,16 +137,34 @@ async def discover(
     pairs = []
     if not pages or not still_enabled():
         return pairs
-    # Flip priority after each sweep so even-sized pools don't always put
-    # the same half behind another query. Never retry a challenge.
+    # Reserve a slot for a resource invitation. With no independent parent
+    # pages yet, use the spare slot for a second, different teaching need.
+    topics = []
     if review:
         sweep, offset = divmod(review.rotation // len(pages), review.resources)
         first = (sweep + offset) % 2 == 0
-        pages.insert(0 if first else 1, None)
+        slot = 0 if first else 1
+        # Alternate the extra invitation with the WordPress check when the
+        # only two targets are our own sites. Keep every independent parent.
+        if (len(pages) == 2 and review.rotation % 2 == 0
+                and {publisher(urlsplit(p).hostname) for p in pages} == _OWNED):
+            pages = [p for p in pages if publisher(urlsplit(p).hostname) == "getpurelabs.com"]
+        if len(pages) == 3:
+            # Never drop the primary destination when two other levels exist.
+            if publisher(urlsplit(pages[2]).hostname) == "getpurelabs.com":
+                del pages[1]
+            else:
+                pages.pop()
+        pages.insert(slot, None)
+        topics.append(review.topic)
+        if len(pages) < 3:
+            pages.append(None)
+            topics.append(TOPICS[(review.rotation + 7) % len(TOPICS)])
     async with domain_research.public_search_client("desktop") as session:
         for target in pages[:3]:
             if target is None:
-                site, query = "", review.topic[0]
+                query, topic = topics.pop(0)
+                site = ""
             else:
                 site = publisher(urlsplit(target).hostname)
                 query = f'"{target}" -site:{site}'
@@ -108,39 +172,56 @@ async def discover(
                 async with asyncio.timeout(30), queue:
                     if not still_enabled():
                         if review:
-                            review.leads.clear()
+                            review.discard_leads()
                         return []
                     if review:
                         review.queries += 1
-                    rows = await domain_research.free_serp(session, query, "US", "duckduckgo")
+                    rows, status = await domain_research.free_serp(
+                        session, query, "US", "duckduckgo", with_status=True)
             except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
                 if review:
+                    if isinstance(exc, httpx.HTTPStatusError):
+                        review.retry_after = _retry_seconds(exc.response.headers.get("Retry-After", ""))
                     review.stopped = (f"Search HTTP {exc.response.status_code}"
                                       if isinstance(exc, httpx.HTTPStatusError)
                                       else "Search unavailable")
                 break
             if not still_enabled():
                 if review:
-                    review.leads.clear()
+                    review.discard_leads()
                 return []
-            # The organic parser also returns [] for a challenge. Do not retry.
-            if not rows:
+            # Continue independent work only on an explicit zero-result page.
+            if status == "empty":
                 if review:
-                    review.stopped = "Empty search or challenge"
+                    review.empty += 1
+                continue
+            if status != "results" or not rows:
+                if review:
+                    review.stopped = ("Search challenge · stopped" if status == "challenge"
+                                      else "Unknown search response · stopped")
                 break
             seen = set()
+            candidates = []
             for row in rows:
                 source = _page(row.get("url"))
-                if not source:
-                    continue
+                if source:
+                    score = _priority(row.get("title", ""), source) if target is None else 0
+                    candidates.append((score, source))
+            if target is None:
+                # Stable sorting keeps the provider's order on ties. Deduplicate
+                # after sorting so a more specific page on the same site wins.
+                candidates.sort(key=lambda item: -item[0])
+            for score, source in candidates:
                 domain = publisher(urlsplit(source).hostname)
                 if domain == site or domain in _OWNED or domain in _SEARCH or domain in seen:
                     continue
                 if target is None:
-                    if (domain in review.exclude or crawler.SIGN_OUT.search(source)
+                    if (domain in review.exclude or domain in review.leads or crawler.SIGN_OUT.search(source)
                             or any(c in source for c in ("<", ">", "'"))):
                         continue
                     review.leads[domain] = source
+                    review.topics[domain] = topic
+                    review.priority[domain] = score
                 else:
                     pairs.append((source, target))
                 seen.add(domain)

@@ -57,16 +57,56 @@ class Earned(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([t["regular"] for t in stats["tiers"]], [0, 0, 0])
         self.assertEqual((stats["stale"], stats["pending"]), (1, 2))
 
-    async def test_owned_is_separate_and_restrictions_propagate(self):
+    async def test_owned_is_separate_and_cannot_create_independent_paths(self):
         owned_url = earned._SEEDS[0][0]
         self.assertEqual(earned.summary()["pending"], 2)
         stats = await earned.check()
         self.assertEqual(stats["tiers"][0], {"tier": 1, "regular": 0, "restricted": 0, "owned": 1, "directory": 0})
         self.assertEqual(len(stats["links"]), 2)
-        await self.verify(self.two, owned_url, "NOFOLLOW")
-        tiers = await self.verify(self.three, self.two)
-        self.assertEqual([t["restricted"] for t in tiers], [0, 1, 1])
+        tiers = await self.verify(self.two, owned_url, "NOFOLLOW")
+        self.assertFalse(earned.register(self.three, self.two))
+        self.assertEqual([t["restricted"] for t in tiers], [0, 0, 0])
         self.assertEqual([t["regular"] for t in tiers], [0, 0, 0])
+        stats = earned.summary()
+        self.assertEqual(stats["pending"], 0)
+        self.assertEqual(stats["referrers"][earned._BLOG]["restricted"], 1)
+        edge, = stats["blog_links"]
+        self.assertEqual((edge["source"], edge["target"], edge["anchor"], edge["rel"]),
+                         (self.two, owned_url, "Sources", ["nofollow"]))
+        self.assertNotIn("tier", edge)
+        self.assertTrue(edge["restricted"])
+        self.assertFalse(edge["robots_restricted"])
+
+    async def test_exact_anchor_and_rel_are_local_to_each_edge(self):
+        self.assertTrue(earned.register(self.one, self.site))
+        markup = (f'<article><a hidden rel="ugc" href="{self.site}">Other</a>'
+                  f'<a rel="noopener NOFOLLOW" href="{self.site}">Reference <span hidden>AD</span> 87</a>'
+                  '</article>')
+        self.pages[self.one] = 200, {"content-type": "text/html"}, markup.encode()
+        await earned.check()
+        await self.verify(self.two, self.one, "noreferrer")
+        records = {r["source"]: r for r in earned.summary()["links"]}
+        self.assertEqual(records[self.one]["anchor"], "Reference 87")
+        self.assertEqual(records[self.one]["rel"], ["noopener", "nofollow"])
+        self.assertTrue(records[self.two]["restricted"])
+        self.assertEqual(records[self.two]["rel"], ["noreferrer"])
+        self.assertFalse(records[self.two]["robots_restricted"])
+
+    async def test_preexisting_rows_never_invent_anchor_or_rel(self):
+        db.query("""CREATE TABLE earned_edges(
+            source TEXT, target TEXT, result TEXT DEFAULT 'pending', checked TEXT DEFAULT '',
+            verified INTEGER DEFAULT 0,
+            PRIMARY KEY(source,target))""")
+        db.query("INSERT INTO earned_edges VALUES(?,?,'regular',?,1)",
+                 self.one, self.site, datetime.now(UTC).isoformat())
+        edge, = earned.summary()["links"]
+        for key in ("anchor", "rel", "robots_restricted"):
+            self.assertIsNone(edge[key])
+        self.pages[self.one] = self.page(self.site, **{"x-robots-tag": "nofollow"})
+        records = {r["source"]: r for r in (await earned.check())["links"]}
+        self.assertEqual(records[self.one]["rel"], [])
+        self.assertTrue(records[self.one]["robots_restricted"])
+        self.assertTrue(records[self.one]["restricted"])
 
     async def test_only_known_directories_can_use_visible_card_text(self):
         listings = ["https://peptiderpro.com/companies/pure/", "https://nichedb.dev/i/1035229074",
@@ -112,6 +152,7 @@ class Earned(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stats["tiers"][0]["restricted"], 0)
         self.assertEqual(stats["tiers"][0]["directory"], 1)
         self.assertEqual(stats["tiers"][1]["directory"], 0)
+        self.assertEqual({r["source"] for r in stats["blog_links"]}, {self.one, "https://www.viralgo.lol/other"})
         db.query("UPDATE earned_edges SET checked='2001-01-01T00:00:00+00:00' WHERE source=?", self.one)
         db.query("UPDATE earned_edges SET checked='' WHERE source=?", listing)
         fresh = earned.summary()["referrers"]
@@ -152,6 +193,8 @@ class Earned(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(earned.summary()["tiers"][0]["regular"], 0)
         self.pages[self.one] = self.page(self.site)
         await link_watch.check()
+        record, = earned.summary()["links"]
+        self.assertEqual((record["anchor"], record["rel"]), ("Sources", []))
         self.assertFalse(earned.register(self.one, self.site))
         tiers = await self.verify(self.two, self.one)
         self.assertEqual([t["regular"] for t in tiers], [1, 1, 0])

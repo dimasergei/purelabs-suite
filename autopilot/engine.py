@@ -168,7 +168,7 @@ def overview():
     )[0]["n"]
     if campaign:
         direct = campaign["tiers"][0]
-        links = direct["regular"] + direct["restricted"]
+        links = direct["regular"]
     else:
         verified = link_watch.summary(target)
         links = verified["editorial"] + verified["restricted"]

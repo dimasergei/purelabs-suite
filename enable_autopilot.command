@@ -113,7 +113,7 @@ def verify_service(boost):
         sys.exit("Could not verify crash recovery on port 8000. Check Autopilot and data/dashboard-server.log.")
     if boost and (plan.get("target") != "getpurelabs.com" or plan.get("enabled") is not True
                   or plan.get("placements") is not True):
-        sys.exit("Service is online but hourly discovery is not enabled for getpurelabs.com. Check Autopilot.")
+        sys.exit("Service is online but five-minute link checks are not enabled for getpurelabs.com. Check Autopilot.")
 
 
 def check_idle():
@@ -188,7 +188,7 @@ def main():
     print("PureStudio starts at login and restarts after crashes. Keep your Mac awake and online.")
     print("Quit pauses until next login or launch. To remove: /bin/bash ./enable_autopilot.command --disable")
     if boost:
-        print("Hourly link discovery enabled for the active getpurelabs.com plan.")
+        print("Five-minute link checks enabled for the active getpurelabs.com plan.")
         print("http://localhost:8000/autopilot#citations")
     if sys.argv[1:] == ["--growth"]:
         from autopilot.engine import start_pure_growth

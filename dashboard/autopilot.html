@@ -61,6 +61,13 @@
 #citations{margin:0 0 16px;padding:16px 20px}
 #citationTitle,#citationLine{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px}
 #citationTitle h2{font-size:16px}
+#publisherGoal{margin-top:13px}
+#publisherGoal label{margin:0 0 6px;display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+#goalCount{font-variant-numeric:tabular-nums;white-space:nowrap}
+#goalBar{display:block;width:100%;height:7px;accent-color:var(--blue);border-radius:8px;overflow:hidden;border:0;background:var(--line)}
+#goalBar::-webkit-progress-bar{background:var(--line)}
+#goalBar::-webkit-progress-value{background:var(--blue)}
+#goalBar::-moz-progress-bar{background:var(--blue)}
 #citationLine{padding-top:12px;border-top:1px solid var(--line)}
 #tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0}
 #tiers strong,#tiers small{display:block}
@@ -105,14 +112,19 @@
 <p id="deliveryLine" hidden><a id="deliveryState" href="/growth#indexing"></a></p>
 <section class="panel" id="citations" hidden aria-labelledby="campaignTitle">
 <div id="citationTitle"><h2 id="campaignTitle">Link campaigns</h2><small id="checkClock"></small></div>
+<div id="publisherGoal" hidden>
+<label for="goalBar"><span id="goalTitle">New sites linking directly to Pure</span><strong id="goalCount"></strong></label>
+<progress id="goalBar" aria-labelledby="goalTitle" aria-describedby="goalNote"></progress>
+<small id="goalNote"></small>
+</div>
 <div id="tiers"></div>
 <small id="referralTargets" hidden></small>
 <div id="citationLine"><small id="checkNote"></small><a href="/growth#outreach">Open outreach</a></div>
 <details id="publisherReview" hidden><summary id="reviewCount">Publishers to review</summary>
-<small>Unverified search results. Check the publisher’s invitation, eligibility and prior contacts before outreach. This queue sends no email.</small>
+<small>Ranked by matches in the title or URL for an invitation, a teaching material and a relevant topic. Check permission, eligibility and prior contacts before outreach. This queue sends no email.</small>
 <ul id="publisherList"></ul></details>
 <details><summary>View verified links</summary>
-<small>Each site counts once at its closest tier. Restricted links include nofollow, sponsored and UGC. A broken or stale parent removes the path from these totals.</small>
+<small>Each site counts once at its closest tier. Restrictions include nofollow, sponsored and UGC. A broken or stale parent removes the path. HTML checks alone cannot establish editorial endorsement.</small>
 <ul id="evidence"></ul></details>
 </section>
 <form id="plan" class="panel">
@@ -247,23 +259,39 @@ function runTable(){
   return list
  }})
 }
+const campaignTime=s=>new Date(s*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+function renderCheckClock(c){
+ if(!c)return
+ const now=Date.now()/1000,interval=c.interval??3600
+ const cadence=interval===3600?'Hourly':'Every '+interval/60+' min'
+ const active=c.started&&!c.finished&&c.due>now
+ const next=active?'Checking links…':c.due>now?'Next link check '+campaignTime(c.due):'Link check due'
+ const pause=c.search_after>now?' · Public search paused until '+campaignTime(c.search_after):''
+ el('checkClock').textContent=c.enabled?cadence+' · '+next+pause:'Local checks paused'
+}
 function renderCampaign(data){
  const c=data.campaign
  el('citations').hidden=!c
  el('topicsLeft').hidden=!plan?.drafts||!c||data.remaining_topics==null
  el('topicsLeft').textContent=(data.remaining_topics??0)+' topics left'
- el('linkCaption').textContent=c?'Verified · 7 days':'Verified links · today'
+ el('linkCaption').textContent=c?'Unrestricted · 7 days':'Verified links · today'
  el('linkJump').href=c?'#citations':'/growth#outreach'
  el('linkJump').lastChild.textContent=c?'Direct sites':'Verified links'
  if(!c)return
- const when=s=>new Date(s*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
- const active=c.started&&!c.finished&&c.due>Date.now()/1000
- el('checkClock').textContent=!c.enabled?'Local checks paused':active?'Checking links…':
-  c.due>Date.now()/1000?'Hourly · Next '+when(c.due):'Checks due · Hourly'
+ renderCheckClock(c)
+ el('publisherGoal').hidden=!c.goal
+ if(c.goal){
+  const {current,target,tracking}=c.goal,bar=el('goalBar')
+  bar.max=target
+  bar.value=Math.min(current,target)
+  bar.setAttribute('aria-valuetext',current+' of '+target+' new sites')
+  el('goalCount').textContent=current+' / '+target
+  el('goalNote').textContent=tracking?'First seen since tracking began. Only unrestricted direct links checked within seven days count.':'The next check records existing sites as the baseline.'
+ }
  const names=['Direct to Pure','Cites a Tier 1 page','Cites a Tier 2 page']
  el('tiers').replaceChildren(...c.tiers.map(t=>{
   const box=document.createElement('div'),title=document.createElement('strong'),count=document.createElement('b'),note=document.createElement('small')
-  count.textContent=t.regular+t.restricted
+  count.textContent=t.regular
   title.append(count,'Tier '+t.tier+' · '+names[t.tier-1])
   note.textContent=t.regular+' unrestricted · '+t.restricted+' restricted'+(t.directory?' · '+t.directory+' directory':'')+(t.owned?' · '+t.owned+' owned excluded':'')
   box.append(title,note)
@@ -274,7 +302,7 @@ function renderCampaign(data){
  el('referralTargets').textContent=targets.map(([domain,v])=>
   domain+' · '+v.regular+' unrestricted, '+v.restricted+' restricted, '+v.directory+' directory'
  ).join('   /   ')
- const notes=[c.note,'Directory and owned paths excluded from totals',c.pending+' pending',c.unavailable+' unavailable',c.missing+' unlinked',c.stale+' stale']
+ const notes=[c.note,'Totals exclude restricted, directory and owned links',c.pending+' pending',c.unavailable+' unavailable',c.missing+' unlinked',c.stale+' stale']
  el('checkNote').textContent=notes.filter(Boolean).join(' · ')
  function anchor(url){
   const a=document.createElement('a'),u=new URL(url)
@@ -287,26 +315,36 @@ function renderCampaign(data){
  el('reviewCount').textContent='Publishers to review · '+review.length
  el('publisherList').replaceChildren(...review.map(r=>{
   const li=document.createElement('li')
-  li.append(r.topic,' · ',anchor(r.url),' · ',when(r.found))
+  if(r.priority!=null)li.append(r.priority+'/3 matches · ')
+  li.append(r.topic,' · ',anchor(r.url),' · ',campaignTime(r.found))
   return li
  }))
- el('evidence').replaceChildren(...c.links.map(e=>{
-  const li=document.createElement('li')
-  li.append('Tier '+e.tier+' · '+e.kind+(e.directory&&e.restricted?' (restricted)':'')+' · ',anchor(e.source),' → ',anchor(e.target),' · '+when(Date.parse(e.checked)/1000))
+ const evidence=[...c.links,...(c.blog_links||[])]
+ el('evidence').replaceChildren(...evidence.map(e=>{
+  const li=document.createElement('li'),detail=document.createElement('small')
+  const label=e.tier?'Tier '+e.tier:'WordPress'
+  li.append(label+' · '+e.kind+(e.restricted&&e.kind!=='restricted'?' (restricted)':'')+' · ',anchor(e.source),' → ',anchor(e.target),' · '+campaignTime(Date.parse(e.checked)/1000))
+  detail.textContent=e.rel==null?'Link details unavailable for this check':[
+   e.anchor?'“'+e.anchor+'”':'No link text',
+   e.rel.length?'rel="'+e.rel.join(' ')+'"':'No rel values',
+   e.robots_restricted?'Robots restricted':'No robots restriction'
+  ].join(' · ')
+  li.append(detail)
   return li
  }))
- if(!c.links.length)el('evidence').textContent='No verified paths in the last seven days.'
+ if(!evidence.length)el('evidence').textContent='No verified paths in the last seven days.'
 }
 async function metrics(){
  try{
   const data=await api('/overview')
   el('metricsError').textContent=''
-  if(JSON.stringify(data)===lastMetrics)return
+  if(JSON.stringify(data)===lastMetrics)return renderCheckClock(data.campaign)
   renderCampaign(data)
   lastMetrics=JSON.stringify(data);overview=data
   el('deliveryLine').hidden=!data.index_delivery
   el('deliveryState').textContent=data.index_delivery||''
-  for(const [id,name] of [['keywordCount','keywords'],['linkCount','links'],['videoCount','videos']])el(id).textContent=data[name].toLocaleString()
+  el('linkCount').textContent=(data.campaign?.tiers[0].regular??data.links).toLocaleString()
+  for(const [id,name] of [['keywordCount','keywords'],['videoCount','videos']])el(id).textContent=data[name].toLocaleString()
   const [latest,previous]=data.audits
   el('auditScore').textContent=latest?latest.score+'%':'—'
   if(previous)el('auditScore').append(Pure.delta(latest.score-previous.score,' pp'))

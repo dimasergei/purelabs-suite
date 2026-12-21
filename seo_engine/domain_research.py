@@ -453,11 +453,17 @@ def organic_target(raw, engine):
 
 
 def parse_organic(raw, engine):
+    return _organic_page(raw, engine)[0]
+
+
+def _organic_page(raw, engine):
+    """Distinguish an explicitly empty results page from a refused or unknown response."""
     soup = BeautifulSoup(raw, "html.parser")
     if soup.select_one(
-        "#challenge-form, #b_captcha, .anomaly-modal, form[action*='captcha']"
+        "#challenge-form, #b_captcha, .anomaly-modal, form[action*='captcha'], "
+        "form[action*='anomaly'], iframe[src*='captcha'], #cf-challenge-running"
     ):
-        return []
+        return [], "challenge"
     selector = (
         "a.result__a[href], a.result-link[href]"
         if engine == "duckduckgo"
@@ -481,7 +487,13 @@ def parse_organic(raw, engine):
         )
         if len(results) == 10:
             break
-    return results
+    if results:
+        return results, "results"
+    empty = soup.select_one(".no-results, .no-results__message, .result--no-result, #b_results .b_no")
+    if empty and re.search(r"\bno results\b|\bthere are no matches\b|\bdid not match any",
+                           empty.get_text(" ", strip=True), re.I):
+        return [], "empty"
+    return [], "unknown"
 
 
 def public_search_client(device):
@@ -500,7 +512,7 @@ def public_search_client(device):
     )
 
 
-async def free_serp(session, keyword, country, engine):
+async def free_serp(session, keyword, country, engine, *, with_status=False):
     if engine == "duckduckgo":
         url = "https://html.duckduckgo.com/html/"
         params = {"kl": "ca-en" if country == "CA" else "us-en"}
@@ -510,7 +522,7 @@ async def free_serp(session, keyword, country, engine):
     else:
         raise ValueError("Choose DuckDuckGo or Bing")
     raw = await research.fetch(session, url, (3, 7), q=keyword, **params)
-    return parse_organic(raw, engine)
+    return _organic_page(raw, engine) if with_status else parse_organic(raw, engine)
 
 
 async def free_keywords(keyword, country, device, engine):

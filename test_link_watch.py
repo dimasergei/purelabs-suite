@@ -127,6 +127,31 @@ class LinkWatch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(watch.summary()["unverified"], 1)
         self.assertEqual(watch.summary()["editorial"], 0)
 
+    async def test_restrictions_do_not_authorize_hidden_or_non_editorial_links(self):
+        for i in range(5):
+            self.save(self.source + str(i))
+        restricted = f'<a href="{self.home}" rel="nofollow">PURE</a>'
+        self.fetch.side_effect = [
+            self.html(f'<section id="comments"><p>{restricted}</p></section>'),
+            self.html(f'<article hidden>{restricted}</article>'),
+            self.html(f'<footer><p>{restricted}</p></footer>'),
+            self.html(f'<main><a href="{self.home}" rel="ugc"><span hidden>PURE</span></a></main>'),
+            self.html(f'<aside>{restricted}</aside><p>{self.anchor}</p>'),
+        ]
+        await watch.check()
+        stats = watch.summary()
+        self.assertEqual((stats["unverified"], stats["restricted"], stats["editorial"]), (4, 0, 1))
+        self.assertEqual(len(db.query("SELECT * FROM link_checks WHERE evidence IS NOT NULL")), 1)
+
+    async def test_old_restricted_checks_require_visible_reverification(self):
+        self.save()
+        db.query("CREATE TABLE link_checks(prospect INTEGER PRIMARY KEY,result,checked,report)")
+        db.query("INSERT INTO link_checks VALUES(1,'restricted',datetime('now'),'')")
+        self.assertEqual(watch.summary()["unverified"], 1)
+        self.fetch.return_value = self.html(f'<p><a rel="ugc" href="{self.home}">PURE</a></p>')
+        await watch.check()
+        self.assertEqual(watch.summary()["restricted"], 1)
+
     async def test_disabled_during_fetch(self):
         self.save()
         enabled = True

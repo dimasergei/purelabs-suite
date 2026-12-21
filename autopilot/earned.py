@@ -1,6 +1,7 @@
 """Evidence for public citation paths. Never publish, mail or mutate CRM stages."""
 
 import asyncio
+import json
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -31,8 +32,8 @@ _SEEDS = (
     (f"https://{_BLOG}/denominator-worksheet/",
      f"https://{_SITE}/research-documentation/report-traceability"),
 )
-BATCH_SIZE = 8  # Shared by renewals and newly discovered URLs in the hourly pass.
-DAILY_LIMIT = BATCH_SIZE * 24
+BATCH_SIZE = 8  # Shared by renewals and newly discovered URLs in each pass.
+DAILY_LIMIT = 192  # Independent of the scheduler cadence.
 MAX_PAIRS = DAILY_LIMIT * 5  # Two days of slack before seven-day evidence expiry.
 
 
@@ -40,7 +41,8 @@ def _init():
     with db.connection() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS earned_edges(
             source TEXT, target TEXT, result TEXT DEFAULT 'pending',
-            checked TEXT DEFAULT '', verified INTEGER DEFAULT 0, PRIMARY KEY(source,target))""")
+            checked TEXT DEFAULT '', verified INTEGER DEFAULT 0, evidence TEXT, PRIMARY KEY(source,target))""")
+        link_watch._add_evidence(conn, "earned_edges")
         conn.executemany("INSERT OR IGNORE INTO earned_edges(source,target) VALUES(?,?)", _SEEDS)
 
 
@@ -86,7 +88,8 @@ def _observations():
             target = check["destination"]
             old = rows.get((source, target))
             if not old or (checked, result == "regular") > (old["checked"], old["result"] == "regular"):
-                rows[source, target] = dict(source=source, target=target, result=result, checked=checked)
+                rows[source, target] = dict(source=source, target=target, result=result, checked=checked,
+                                            evidence=check["evidence"])
     return rows, crm
 
 
@@ -120,6 +123,19 @@ def _referrers(active, owned):
     return totals
 
 
+def _details(row):
+    # The path may inherit restrictions. These fields describe only this edge.
+    try:
+        data = json.loads(row.get("evidence") or "{}")
+        if (isinstance(data, dict) and isinstance(data.get("anchor"), str)
+                and isinstance(data.get("rel"), list) and all(isinstance(v, str) for v in data["rel"])
+                and isinstance(data.get("robots_restricted"), bool)):
+            return {key: data[key] for key in ("anchor", "rel", "robots_restricted")}
+    except (TypeError, ValueError):
+        pass
+    return dict(anchor=None, rel=None, robots_restricted=None)
+
+
 def _paths(rows):
     """Walk out from the site, requiring each parent to be an exact verified URL."""
     now = datetime.now(UTC)
@@ -128,7 +144,7 @@ def _paths(rows):
     if configured:
         owned.add(publisher(configured))
     counts = Counter()
-    active = []
+    active, blog_links = [], []
     for row in rows.values():
         state = row["result"]
         if not row["checked"] and state in ("regular", "restricted"):
@@ -137,6 +153,14 @@ def _paths(rows):
             state = "stale"
         if state in ("regular", "restricted"):
             active.append(row)
+            if urlsplit(row["target"]).hostname.removeprefix("www.") == _BLOG:
+                site = _domain(row["source"])
+                if site not in owned and site != _SITE:
+                    directory = site in _DIRECTORIES
+                    blog_links.append(dict(source=row["source"], target=row["target"],
+                                           kind="directory" if directory else state, directory=directory,
+                                           restricted=state == "restricted", checked=row["checked"],
+                                           **_details(row)))
         else:
             counts[state] += 1
 
@@ -158,11 +182,12 @@ def _paths(rows):
             else:
                 continue
             site = _domain(source)
-            if site in seen:
+            if site in seen or (site in owned and tier != 1):
                 continue
             directory = directory or site in _DIRECTORIES
             restricted = restricted or row["result"] == "restricted"
-            if source not in children or (directory, restricted) < children[source][1:]:
+            # An owned guide is never an independent intermediate publisher.
+            if site not in owned and (source not in children or (directory, restricted) < children[source][1:]):
                 children[source] = (seen | {site}, directory, restricted)
             if site in owned:
                 kind = "owned"
@@ -171,7 +196,8 @@ def _paths(rows):
             else:
                 kind = "restricted" if restricted else "regular"
             links.append(dict(tier=tier, source=source, target=target, kind=kind,
-                              directory=directory, restricted=restricted, checked=row["checked"]))
+                              directory=directory, restricted=restricted, checked=row["checked"],
+                              **_details(row)))
             if site not in credited and (site not in best or priority[kind] > priority[best[site]]):
                 best[site] = kind
         # A publisher with multiple articles or direct and indirect links is credited once.
@@ -181,9 +207,10 @@ def _paths(rows):
         tiers.append(dict(tier=tier, regular=totals["regular"], restricted=totals["restricted"],
                           owned=totals["owned"], directory=totals["directory"]))
         parents = children
-    counts["pending"] += len(active) - len(links)  # Lost, stale or disconnected parent.
+    counts["pending"] += len(active) - len(links) - len(blog_links)  # Disconnected parent.
     stats = {k: counts[k] for k in ("pending", "unavailable", "missing", "stale")}
-    return dict(tiers=tiers, candidates=len(rows), links=links, referrers=_referrers(active, owned), **stats,
+    return dict(tiers=tiers, candidates=len(rows), links=links, blog_links=blog_links,
+                referrers=_referrers(active, owned), **stats,
                 last_checked=max((r["checked"] for r in rows.values()), default="") or None)
 
 
@@ -250,20 +277,9 @@ async def _read(url, enabled):
     return None  # A failure, redirect or private page is not proof of a missing link.
 
 
-def _result(links, target):
-    if links is None:
-        return "unavailable"
-    matches = links.get(target, [])
-    if not matches:
-        return "missing"
-    visible = [flags for _, flags, in_text in matches if in_text]
-    if not visible:
-        return "pending"
-    return "restricted" if all(visible) else "regular"
-
-
 async def check(domain=_SITE, *, still_enabled: Callable[[], bool] = lambda: True,
-                batch: set[str] | None = None) -> dict:
+                batch: set[str] | None = None, limit: int = BATCH_SIZE,
+                preferred: set[str] | None = None) -> dict:
     """Run only in the opted-in, VPN-confirmed placement worker."""
     rows, crm = _observations()
     if not _matches(domain):
@@ -275,7 +291,7 @@ async def check(domain=_SITE, *, still_enabled: Callable[[], bool] = lambda: Tru
         batch = set()
     # Avoid a round trip per candidate after the budget is spent. _claim
     # still enforces the hard cap across simultaneous processes.
-    remaining = min(BATCH_SIZE - len(batch), DAILY_LIMIT - sum(d == day for d in visited.values()))
+    remaining = min(limit, BATCH_SIZE - len(batch), DAILY_LIMIT - sum(d == day for d in visited.values()))
     if remaining <= 0 or not still_enabled():
         return _paths(rows)
     pending = defaultdict(list)
@@ -285,7 +301,9 @@ async def check(domain=_SITE, *, still_enabled: Callable[[], bool] = lambda: Tru
             pending[source].append(target)
     # Recheck ageing evidence ahead of a burst of new search leads.
     due = (today - timedelta(days=5)).isoformat()
-    for url in sorted(pending, key=lambda u: (visited.get(u, day) > due, visited.get(u, ""))):
+    preferred = preferred or set()
+    for url in sorted(pending, key=lambda u: (u not in preferred, visited.get(u, day) > due,
+                                              visited.get(u, ""))):
         if remaining <= 0 or not still_enabled():
             break
         if not _claim(url, day):
@@ -298,8 +316,10 @@ async def check(domain=_SITE, *, still_enabled: Callable[[], bool] = lambda: Tru
         stamp = datetime.now(UTC).isoformat(timespec="seconds")
         with db.connection() as conn:
             for target in pending[url]:
-                result = _result(links, target)
-                conn.execute("""UPDATE earned_edges SET result=?,checked=?,verified=max(verified,?)
+                state, _, evidence = link_watch._result(links, target)
+                result = {"editorial": "regular", "unverified": "pending" if links is not None else "unavailable"
+                          }.get(state, state)
+                conn.execute("""UPDATE earned_edges SET result=?,checked=?,verified=max(verified,?),evidence=?
                     WHERE source=? AND target=?""",
-                    (result, stamp, result in ("regular", "restricted"), url, target))
+                    (result, stamp, result in ("regular", "restricted"), evidence, url, target))
     return summary()

@@ -87,7 +87,7 @@ chmod 700 data
 | `/bin/bash ./restart_dashboard.command --stop` | Stops the local server. Unloads an installed agent from this login session while keeping its plist. |
 | `/bin/bash ./enable_autopilot.command` | Installs or checks a per-user LaunchAgent. Existing work and daily choices remain separate. |
 | `/bin/bash ./enable_autopilot.command --growth` | Also opts an existing active Pure plan into the growth bundle. Read [Autopilot](#autopilot) first. |
-| `/bin/bash ./enable_autopilot.command --boost` | Enables hourly discovery and verification on the active Pure plan. Can restart the dashboard. Makes no publisher submissions. |
+| `/bin/bash ./enable_autopilot.command --boost` | Enables five-minute discovery and verification on the active Pure plan. Can restart the dashboard. Makes no publisher submissions. |
 | `/bin/bash ./enable_autopilot.command --disable` | Removes the matching startup agent and stops its supervised server. Start manually afterward if desired. Local schedule records remain. |
 | `/bin/sh ./start.sh` | Convenience startup. On an idle Mac it activates an existing venv, installs requirements, sets up ADB and calls the launcher. If the Mac already has a listener it delegates to `--start`. The non-Mac branch still invokes the Mac-oriented ADB helper. |
 
@@ -100,7 +100,7 @@ tail -n 60 data/dashboard-server.log
 
 Treat logs as private. The installer refuses conflicting agents and can defer restarts while tasks are active. Normal restart checks the listener and avoids killing an unrelated service. Do not terminate an unidentified process. If moving the checkout, disable the old agent while the original path is valid, back up data, recreate the venv at its final path and rebuild the launchers.
 
-**If a boost stops at “Port still occupied.”** The hourly option can already be saved while the server still shows **Manual startup**. Wait for running work to finish, then run `/bin/bash ./enable_autopilot.command --boost` from the installed checkout. This reuses the saved plan. A manual server must match the current user, working directory, Uvicorn command and open dashboard lock before the installer will stop it. A different listener appearing during shutdown is left alone. If the port stays busy, inspect the printed listener table and resolve the conflict before retrying. The installer checks both the loaded login service and the live Autopilot plan. Confirm **Starts at login · Crash recovery on** and **Hourly** in [Autopilot](http://localhost:8000/autopilot#citations). These indicate supervision and scheduling. The latest campaign result shows what was actually found.
+**If a boost stops at “Port still occupied.”** The discovery option can already be saved while the server still shows **Manual startup**. Wait for running work to finish, then run `/bin/bash ./enable_autopilot.command --boost` from the installed checkout. This reuses the saved plan. A manual server must match the current user, working directory, Uvicorn command and open dashboard lock before the installer will stop it. A different listener appearing during shutdown is left alone. If the port stays busy, inspect the printed listener table and resolve the conflict before retrying. The installer checks both the loaded login service and the live Autopilot plan. Confirm **Starts at login · Crash recovery on** and **Hourly** in [Autopilot](http://localhost:8000/autopilot#citations). These indicate supervision and scheduling. The latest campaign result shows what was actually found.
 
 **Temporary launchd jobs.** An earlier `launchctl submit` job named `com.purelabs.suite.dashboard` can keep the dashboard online even when Autopilot reports **Manual startup**. That label only checks for the installed engine's environment flag. If the matching login plist is already present, `--boost` recognizes the submitted job by its service record, Python path, user, Uvicorn application, dashboard lock and single listener. It registers the login service first, rechecks idle work and ownership, then unloads only the submitted job by label. It waits for `com.purelabs.purestudio.engine` to own the port and verifies the HTTP responses and saved plan. A different checkout, a persistent service under the old label or a replacement process requires inspection. Do not kill the process by port.
 
@@ -161,7 +161,7 @@ The daily loop uses free US desktop DuckDuckGo results, with suggestions from th
 | Option | Behavior and troubleshooting |
 | --- | --- |
 | **Monitor Open PageRank** | `autopilot/authority_watch.py` reserves one automatic attempt per domain per UTC day before the request and allows 25 seconds. A missing key releases the reservation. A valid 0–10 result updates the free Growth report. Errors preserve earlier scores. Check the key for 401 and the registered IPv4 address for 403. A 404 means no score is available. The lookup cannot enroll a domain. |
-| **Discover and verify backlinks** | On Pure, this enables the separate hourly worker below. Other sites get daily checks of saved external placements when the site matches the configured host. With IndexNow and placements both active on a completed Pure daily sitemap crawl, `bot_access.check` evaluates robots.txt for Googlebot, Bingbot and OAI-SearchBot against eligible pages. The counts estimate permission only. They provide no evidence of visits or indexing. |
+| **Discover and verify backlinks** | On Pure, this enables the separate five-minute worker below. Other sites get daily checks of saved external placements when the site matches the configured host. With IndexNow and placements both active on a completed Pure daily sitemap crawl, `bot_access.check` evaluates robots.txt for Googlebot, Bingbot and OAI-SearchBot against eligible pages. The counts estimate permission only. They provide no evidence of visits or indexing. |
 | **Save private drafts** | For Pure only. `autopilot/private_drafts.py` maps supported keywords and aliases to up to 40 curated documentation topics. It removes near-duplicates against existing drafts and the editorial series, then rotates subjects. **Topics left** counts eligible topics. Configure a local Ollama text model on a loopback HTTP endpoint, default `http://localhost:11434`. The worker checks model metadata, reserves one generation attempt per UTC day before inference and allows 180 seconds. Invalid, duplicate or out-of-scope output is skipped. Review successful local drafts in Growth. |
 | **IndexNow · new or changed public pages** | Requires the saved host to match the plan. Changes the daily audit from the 10-URL crawl to a homepage and sitemap scan of up to 500 URLs at depth 0. Settings must verify a root-level HTTPS key file before delivery. Open **Growth → Indexing** for queue status. |
 
@@ -171,13 +171,15 @@ The daily loop uses free US desktop DuckDuckGo results, with suggestions from th
 
 - **Tracked keywords** counts distinct active tracker keywords across the workspace, ignoring case. **Videos queued** includes waiting, downloading and processing jobs. **Last 7 days** counts run creations in all states and compares them with the preceding seven UTC dates.
 - **Audit score** is the rounded percentage of checked URLs returning HTTP 200 with no reported issues. Click it to compare the last two completed, nonempty homepage crawls for the saved domain, including its `www` variant. The delta is in percentage points. Check crawl scope before interpreting a change.
-- **Direct sites** on Pure counts distinct Tier 1 publishers with regular or restricted links. Other sites show today's verified external placement pairs. **All activity** samples video jobs, mobile events, browser logs and SEO publications every seven seconds. It interleaves up to four records per source, or up to 16 for a single filter. Use individual workbenches for detailed history.
+- **Direct sites** on Pure counts distinct Tier 1 sites with an unrestricted direct link checked in the last seven days. The smaller labels show the restricted, directory and owned totals separately. Other sites show today's verified external placement pairs. **All activity** samples video jobs, mobile events, browser logs and SEO publications every seven seconds. It interleaves up to four records per source, or up to 16 for a single filter. Use individual workbenches for detailed history.
 
-Open [Link campaigns](http://127.0.0.1:8000/autopilot#citations) → **View verified links**. Inspect the source, exact destination, restriction and check time. Tier 1 links directly to Pure. Tier 2 links to a verified Tier 1 page. Tier 3 links to a verified Tier 2 page. A stale or missing parent breaks the path. A restricted hop carries its restriction forward. Each publisher receives credit at its closest tier. Pure's WordPress pages can serve as intermediate destinations but receive no independent credit. Known directories and paths through them are labeled separately. The two destination counts track outside domains linking to `getpurelabs.com` and `purelabsresearch.wordpress.com` independently.
+**New sites linking directly to Pure** tracks the goal of 300 new referring sites. The first enabled worker poll snapshots previously observed direct domains, including older and restricted links. An empty baseline is valid. Subsequent restarts and pauses preserve it. Each new publisher domain counts once while it has a current unrestricted direct link. Multiple pages, repeated buttons, owned blogs, known directories, WordPress referrals and indirect paths add nothing to this counter. Expired or unavailable evidence leaves the active count until reverified. An unavailable check does not establish that a link was removed. The first observation date can differ from the publication date.
 
-The worker checks for due work every minute and claims its next hour before starting. It requires an enabled matching Pure plan and placement option. Each pass can check three saved CRM placement pages (50 per UTC day), plus eight other public source pages (192 per UTC day across renewals and discovery). Each pass has up to three paced DuckDuckGo searches in total. One slot looks for publishers inviting educational contributions. The others look for citations. Search order rotates so empty pages on one track cannot indefinitely block the other. An empty response, a challenge or an HTTP error ends the batch. The status shows the number of searches attempted and any interruption. Stored candidates are capped at 960 pairs. Sources due for renewal after five days get priority. Evidence expires at seven days.
+Open [Link campaigns](http://127.0.0.1:8000/autopilot#citations) → **View verified links**. Inspect the source, exact destination, anchor, rel values, page restrictions and check time. Older observations without saved link details show an unavailable label until the next successful check. Tier 1 links directly to Pure. Tier 2 links to a verified Tier 1 page. Tier 3 links to a verified Tier 2 page. A stale or missing parent breaks the path. A restricted hop carries its restriction forward. Each publisher receives credit at its closest tier. Citations of Pure's WordPress pages have a separate evidence list. Owned pages cannot act as independent intermediate publishers. Known directories and paths through them are labeled separately. The two destination counts track outside domains linking to `getpurelabs.com` and `purelabsresearch.wordpress.com` independently.
 
-**Publishers to review** appears when the queue has leads. The worker rotates through 13 topics, from public datasets to source evaluation. It stores up to three new candidate sites from a search, with one URL per publisher, the topic and discovery time. It does not fetch those results for contact data. Records are limited to the 120 most recent publishers and expire from view after 30 days. A result here is unverified. Check the exact invitation, contributor and AI terms, parent institution, recipient, previous Sent mail and opt-outs before considering any suggestion. The local exclusion set only covers previously known institutions. It cannot see personal Gmail or prevent an unrelated sender from contacting them. This queue creates no CRM sequences, posts or emails.
+The worker polls at least once per minute when idle. It reserves a five-minute interval before each pass and skips missed intervals after a restart. It migrates older completed one-hour and six-hour schedules automatically. It requires an enabled matching Pure plan and placement option. Each pass can check three saved CRM placement pages (50 per UTC day), plus eight other public source pages (192 per UTC day across renewals and discovery). Up to half the source batch is reserved for the second verification step, where newly discovered URLs get priority. The daily budgets and the once-per-source daily limit still apply. Each pass has up to three paced DuckDuckGo searches in total. The worker always schedules a Pure destination and a search for educational invitations. A spare slot looks for a different teaching need. When the only other target is the owned WordPress site, its search alternates with that second invitation. Search order rotates. An explicit zero-result page allows the next independent query. An unrecognized response, challenge or HTTP error stops the search batch. Search pauses for an hour on the first failure, doubling on successive failures up to 24 hours. A longer Retry-After takes precedence. The pause survives restarts and leaves ordinary link checks running. A previous ambiguous challenge keeps the original one-hour wait. The status shows the number of searches attempted and any interruption. Stored candidates are capped at 960 pairs. Sources due for renewal after five days get priority. Evidence expires at seven days.
+
+**Publishers to review** appears when the queue has leads. The worker rotates through 17 topics, from public datasets to source evaluation. It stores up to three new candidate sites from a search, with one URL per publisher, the topic and discovery time. It does not fetch those results for contact data. The queue keeps up to 120 publishers for 30 days, ranked by matches in the result title and URL path. Invitation wording, a specific teaching material and a relevant topic each add one point. Ties favor recent finds. The score measures text matches only. It cannot establish editorial consent, authority or an earned link. A result here is unverified. Check the exact invitation, contributor and AI terms, parent institution, recipient, previous Sent mail and opt-outs before considering any suggestion. The local exclusion set only covers previously known institutions. It cannot see personal Gmail or prevent an unrelated sender from contacting them. This queue creates no CRM sequences, posts or emails.
 
 **Destination rotation** starts with 14 public Pure pages. A completed local sitemap audit from the last seven days can extend the pool to 96. Only fetched, canonical, non-duplicate, indexable HTML pages with eligible research paths qualify. A missing audit falls back to the base pool. A short audit can reuse a page’s most recent check from the past seven days if the current sitemap still lists it. A newer failure or exclusion blocks reuse. The rotation count is the pool size, not the number of recent lookups. A search can return up to three new potential referring sites for each destination. The separate verifier must check their public links.
 
@@ -654,7 +656,7 @@ The intervals below are approximate waits **after** a worker iteration. Blocking
 | Worker and idle wait | Trigger | How to pause or recover |
 | --- | --- | --- |
 | [engine.worker](autopilot/engine.py) · 2 s | Queued Autopilot runs or daily plan due. Uses an additional `autopilot.lock`. | Switch off 24/7 for future daily runs. Review interrupted jobs before repeating. |
-| [campaigns.worker](autopilot/campaigns.py) · 60 s | Eligible enabled placement plan and hourly clock. | Turn off backlink discovery or the daily plan. Inspect the last completed check and next due time. |
+| [campaigns.worker](autopilot/campaigns.py) · 60 s | Eligible enabled placement plan and five-minute clock. | Turn off backlink discovery or the daily plan. Inspect the last completed check and next due time. |
 | [intel.worker](seo_engine/intel.py) · 30 s | Active search trackers due for a UTC day. | Stop individual trackers. Previously pending checks become interrupted on restart. |
 | [drip_worker](seo_engine/tiered_campaign.py) · 15 s | Due publishing schedule. Can publish and request indexing. | Cancel the schedule in Growth. An interrupted Running row goes to Review. Check publisher dashboards before rescheduling. |
 | [index_worker](seo_engine/tiered_campaign.py) · 10 s | A due notification or eligible retry. | Cancel eligible items. Interrupted Sending rows fail for manual review. Check the provider and URL before retrying. |
@@ -690,6 +692,7 @@ flowchart LR
   Runs -->|videos| Jobs["jobs + files"]
   Plan --> Clock["campaign_clock"]
   Clock --> Review["publisher_review"]
+  Clock --> Baseline["campaign_baseline"]
   Clock --> Evidence["earned_edges + link_visits"]
   Prospects["prospects"] --> Checks["link_checks"]
   Checks --> Evidence
@@ -709,8 +712,9 @@ Arrows describe application relationships or data flow. The DDL declares no fore
 
 | Table | Purpose and relationships | Definition |
 | --- | --- | --- |
-| `campaign_clock` | Single hourly clock. Tracks deadlines, start, finish, last note and target rotation. | [autopilot/campaigns.py](autopilot/campaigns.py) |
-| `publisher_review` | Candidate site, public URL, search topic and first-seen Unix time. Separate from placement evidence. | [autopilot/campaigns.py](autopilot/campaigns.py) |
+| `campaign_clock` | Five-minute clock. Stores the run window, last note, search rotation, consecutive failures and next permitted public search time. | [autopilot/campaigns.py](autopilot/campaigns.py) |
+| `campaign_baseline` | Snapshot of previous direct publishers. Table existence records initialization even with zero rows. | [autopilot/campaigns.py](autopilot/campaigns.py) |
+| `publisher_review` | Candidate site, public URL, search topic, first-seen Unix time and priority from 0 to 3. Separate from placement evidence. | [autopilot/campaigns.py](autopilot/campaigns.py) |
 | `growth_options` | Per-site authority, private drafting and change notification switches for plan 1. | [autopilot/engine.py](autopilot/engine.py) |
 | `placement_plan` | Presence of the matching target opts the active plan into citation checks. | [autopilot/engine.py](autopilot/engine.py) |
 | `plan` | Single daily plan. Keywords are a JSON array. A disabled plan has no due time. | [autopilot/engine.py](autopilot/engine.py) |
@@ -726,14 +730,21 @@ CREATE TABLE campaign_clock (
   started INTEGER,
   finished INTEGER,
   note TEXT,
-  rotation INTEGER
+  rotation INTEGER,
+  search_after INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE campaign_baseline (
+  domain TEXT PRIMARY KEY
 );
 
 CREATE TABLE publisher_review (
   domain TEXT PRIMARY KEY,
   url TEXT NOT NULL,
   topic TEXT NOT NULL,
-  found INTEGER NOT NULL
+  found INTEGER NOT NULL,
+  priority INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE growth_options (
@@ -1023,8 +1034,8 @@ CREATE INDEX by_hash ON pages(audit,content_hash);
 | --- | --- | --- |
 | `anchor_settings` | Local phrase and threshold for anchor distribution checks. | [outreach_crm/db.py](outreach_crm/db.py) |
 | `citations` | Business listing details and most recent text comparison. | [outreach_crm/db.py](outreach_crm/db.py) |
-| `earned_edges` | Source and target pair, current classification, timestamp and whether verification ever succeeded. | [autopilot/earned.py](autopilot/earned.py) |
-| `link_checks` | Automatic check by prospect ID, joined only while the matching report still applies. | [autopilot/link_watch.py](autopilot/link_watch.py) |
+| `earned_edges` | Source and target pair, current classification, timestamp and whether verification ever succeeded. Nullable evidence stores JSON fields `anchor`, `rel` (array) and `robots_restricted` (boolean). | [autopilot/earned.py](autopilot/earned.py) |
+| `link_checks` | Automatic check by prospect ID, joined only while the matching report still applies. Uses the same nullable evidence format as `earned_edges`. Both tables add the column in place on upgrade. | [autopilot/link_watch.py](autopilot/link_watch.py) |
 | `link_visits` | Per-site and URL daily check claim, including the separate earned discovery budget. | [autopilot/link_watch.py](autopilot/link_watch.py) |
 | `prospects` | Unique campaign and source URL. Placement URL, target, expected text and report describe a separate verification step. | [outreach_crm/db.py](outreach_crm/db.py) |
 | `sequences` | Linked to prospects.id. Persists message bodies, interval, counter, deadline, state and detail. | [outreach_crm/db.py](outreach_crm/db.py) |
@@ -1054,6 +1065,7 @@ CREATE TABLE earned_edges (
   result TEXT DEFAULT 'pending',
   checked TEXT DEFAULT '',
   verified INTEGER DEFAULT 0,
+  evidence TEXT,
   PRIMARY KEY(source,target)
 );
 
@@ -1061,7 +1073,8 @@ CREATE TABLE link_checks (
   prospect INTEGER PRIMARY KEY,
   result TEXT,
   checked TEXT,
-  report TEXT
+  report TEXT,
+  evidence TEXT
 );
 
 CREATE TABLE link_visits (
@@ -1620,7 +1633,7 @@ All 51 schemas in the OpenAPI components are listed here, including nested types
 
 ## Function index
 
-Use this as a source map after locating a feature above. Each symbol opens its definition. The 623 entries cover module-level Python functions, classes and directly declared methods across the 64 modules with definitions. Test cases, nested helpers, imported functions and generated methods are excluded. Line links refer to the documented revision. After a refactor, search the linked file by symbol if line numbers move.
+Use this as a source map after locating a feature above. Each symbol opens its definition. The 636 entries cover module-level Python functions, classes and directly declared methods across the 64 modules with definitions. Test cases, nested helpers, imported functions and generated methods are excluded. Line links refer to the documented revision. After a refactor, search the linked file by symbol if line numbers move.
 
 Two files also carry important data without defining functions. [autopilot/editorial.py](autopilot/editorial.py) holds the approved article and caption records. [video_factory/__init__.py](video_factory/__init__.py) defines the shared `DATA` root. Review the editorial records, scheduling code and idempotency tests together before changing a slug.
 
@@ -1655,7 +1668,7 @@ Two files also carry important data without defining functions. [autopilot/edito
 </details>
 
 <details>
-<summary>autopilot · 121 definitions</summary>
+<summary>autopilot · 133 definitions</summary>
 
 **[autopilot/authority_watch.py](autopilot/authority_watch.py)** · Save daily authority results and distinguish absent data from a failed request.
 
@@ -1665,9 +1678,9 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 [`_pages`](autopilot/bot_access.py#L21) · [`_policy`](autopilot/bot_access.py#L37) · [`check`](autopilot/bot_access.py#L48)
 
-**[autopilot/campaigns.py](autopilot/campaigns.py)** · Claim hourly checks, rotate targets and summarize results.
+**[autopilot/campaigns.py](autopilot/campaigns.py)** · Claim five-minute checks, rotate targets and summarize results.
 
-[`_eligible`](autopilot/campaigns.py#L48) · [`_enabled`](autopilot/campaigns.py#L54) · [`_clock`](autopilot/campaigns.py#L60) · [`_leads`](autopilot/campaigns.py#L70) · [`_save_leads`](autopilot/campaigns.py#L78) · [`_claim`](autopilot/campaigns.py#L89) · [`overview`](autopilot/campaigns.py#L104) · [`targets`](autopilot/campaigns.py#L112) · [`run_due`](autopilot/campaigns.py#L127) · [`worker`](autopilot/campaigns.py#L190)
+[`_eligible`](autopilot/campaigns.py#L56) · [`_enabled`](autopilot/campaigns.py#L62) · [`_clock`](autopilot/campaigns.py#L68) · [`_leads`](autopilot/campaigns.py#L90) · [`_save_leads`](autopilot/campaigns.py#L100) · [`_tracking`](autopilot/campaigns.py#L116) · [`_baseline`](autopilot/campaigns.py#L121) · [`_goal`](autopilot/campaigns.py#L133) · [`_claim`](autopilot/campaigns.py#L143) · [`_search_result`](autopilot/campaigns.py#L159) · [`overview`](autopilot/campaigns.py#L170) · [`targets`](autopilot/campaigns.py#L180) · [`run_due`](autopilot/campaigns.py#L195) · [`worker`](autopilot/campaigns.py#L270)
 
 **[autopilot/distribution.py](autopilot/distribution.py)** · Coordinate the fixed editorial calendar, receipts and handoff of approved videos.
 
@@ -1675,7 +1688,7 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 **[autopilot/earned.py](autopilot/earned.py)** · Maintain verified referring edges and query the citation graph.
 
-[`_init`](autopilot/earned.py#L39) · [`_page`](autopilot/earned.py#L47) · [`_domain`](autopilot/earned.py#L56) · [`_direct`](autopilot/earned.py#L60) · [`_matches`](autopilot/earned.py#L64) · [`_observations`](autopilot/earned.py#L69) · [`_fresh`](autopilot/earned.py#L93) · [`_referrers`](autopilot/earned.py#L100) · [`_paths`](autopilot/earned.py#L123) · [`summary`](autopilot/earned.py#L190) · [`register`](autopilot/earned.py#L194) · [`_claim`](autopilot/earned.py#L226) · [`_read`](autopilot/earned.py#L238) · [`_result`](autopilot/earned.py#L253) · [`check`](autopilot/earned.py#L265)
+[`_init`](autopilot/earned.py#L40) · [`_page`](autopilot/earned.py#L49) · [`_domain`](autopilot/earned.py#L58) · [`_direct`](autopilot/earned.py#L62) · [`_matches`](autopilot/earned.py#L66) · [`_observations`](autopilot/earned.py#L71) · [`_fresh`](autopilot/earned.py#L96) · [`_referrers`](autopilot/earned.py#L103) · [`_details`](autopilot/earned.py#L126) · [`_paths`](autopilot/earned.py#L139) · [`summary`](autopilot/earned.py#L217) · [`register`](autopilot/earned.py#L221) · [`_claim`](autopilot/earned.py#L253) · [`_read`](autopilot/earned.py#L265) · [`check`](autopilot/earned.py#L280)
 
 **[autopilot/engine.py](autopilot/engine.py)** · Store the plan, claim runs, coordinate steps and build dashboard state.
 
@@ -1683,7 +1696,7 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 **[autopilot/link_watch.py](autopilot/link_watch.py)** · Revisit saved placements and reconcile their verification evidence.
 
-[`_init`](autopilot/link_watch.py#L35) · [`_public`](autopilot/link_watch.py#L45) · [`_records`](autopilot/link_watch.py#L58) · [`summary`](autopilot/link_watch.py#L80) · [`_claim`](autopilot/link_watch.py#L103) · [`_fetch`](autopilot/link_watch.py#L114) · [`_inspect`](autopilot/link_watch.py#L125) · [`_result`](autopilot/link_watch.py#L159) · [`_record`](autopilot/link_watch.py#L175) · [`check`](autopilot/link_watch.py#L192)
+[`_add_evidence`](autopilot/link_watch.py#L37) · [`_init`](autopilot/link_watch.py#L45) · [`_public`](autopilot/link_watch.py#L56) · [`_records`](autopilot/link_watch.py#L69) · [`summary`](autopilot/link_watch.py#L94) · [`_claim`](autopilot/link_watch.py#L117) · [`_fetch`](autopilot/link_watch.py#L128) · [`_Anchor`](autopilot/link_watch.py#L140) · [`_Anchor.flags`](autopilot/link_watch.py#L147) · [`_Anchor.evidence`](autopilot/link_watch.py#L150) · [`_hidden`](autopilot/link_watch.py#L154) · [`_inspect`](autopilot/link_watch.py#L159) · [`_result`](autopilot/link_watch.py#L189) · [`_record`](autopilot/link_watch.py#L208) · [`check`](autopilot/link_watch.py#L226)
 
 **[autopilot/page_changes.py](autopilot/page_changes.py)** · Compare public audit snapshots, queue changes and reconcile notifications.
 
@@ -1699,7 +1712,7 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 **[autopilot/referral_search.py](autopilot/referral_search.py)** · Discover potential references and group publishing domains.
 
-[`Review`](autopilot/referral_search.py#L40) · [`Review.topic`](autopilot/referral_search.py#L51) · [`publisher`](autopilot/referral_search.py#L55) · [`_page`](autopilot/referral_search.py#L66) · [`discover`](autopilot/referral_search.py#L75)
+[`Review`](autopilot/referral_search.py#L48) · [`Review.discard_leads`](autopilot/referral_search.py#L62) · [`Review.topic`](autopilot/referral_search.py#L68) · [`_retry_seconds`](autopilot/referral_search.py#L72) · [`publisher`](autopilot/referral_search.py#L83) · [`_page`](autopilot/referral_search.py#L94) · [`_priority`](autopilot/referral_search.py#L103) · [`discover`](autopilot/referral_search.py#L121)
 
 **[autopilot/resource_rotation.py](autopilot/resource_rotation.py)** · Load verified research paths from the local sitemap audit.
 
@@ -1720,7 +1733,7 @@ Two files also carry important data without defining functions. [autopilot/edito
 </details>
 
 <details>
-<summary>seo_engine · 128 definitions</summary>
+<summary>seo_engine · 129 definitions</summary>
 
 **[seo_engine/api.py](seo_engine/api.py)** · Orchestrate research, draft editing, rendering, publishing and confirmation.
 
@@ -1736,7 +1749,7 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 **[seo_engine/domain_research.py](seo_engine/domain_research.py)** · Analyze domains, store research targets and run batch lookups.
 
-[`Request`](seo_engine/domain_research.py#L21) · [`init`](seo_engine/domain_research.py#L28) · [`listing`](seo_engine/domain_research.py#L34) · [`links`](seo_engine/domain_research.py#L39) · [`inspect`](seo_engine/domain_research.py#L60) · [`scan`](seo_engine/domain_research.py#L102) · [`StatusRequest`](seo_engine/domain_research.py#L150) · [`check`](seo_engine/domain_research.py#L157) · [`Harvest`](seo_engine/domain_research.py#L185) · [`targets`](seo_engine/domain_research.py#L192) · [`harvested`](seo_engine/domain_research.py#L199) · [`harvest`](seo_engine/domain_research.py#L204) · [`Bulk`](seo_engine/domain_research.py#L244) · [`expand`](seo_engine/domain_research.py#L254) · [`check_chain`](seo_engine/domain_research.py#L276) · [`rdap`](seo_engine/domain_research.py#L340) · [`bulk`](seo_engine/domain_research.py#L397) · [`organic_target`](seo_engine/domain_research.py#L419) · [`parse_organic`](seo_engine/domain_research.py#L455) · [`public_search_client`](seo_engine/domain_research.py#L487) · [`free_serp`](seo_engine/domain_research.py#L503) · [`free_keywords`](seo_engine/domain_research.py#L516)
+[`Request`](seo_engine/domain_research.py#L21) · [`init`](seo_engine/domain_research.py#L28) · [`listing`](seo_engine/domain_research.py#L34) · [`links`](seo_engine/domain_research.py#L39) · [`inspect`](seo_engine/domain_research.py#L60) · [`scan`](seo_engine/domain_research.py#L102) · [`StatusRequest`](seo_engine/domain_research.py#L150) · [`check`](seo_engine/domain_research.py#L157) · [`Harvest`](seo_engine/domain_research.py#L185) · [`targets`](seo_engine/domain_research.py#L192) · [`harvested`](seo_engine/domain_research.py#L199) · [`harvest`](seo_engine/domain_research.py#L204) · [`Bulk`](seo_engine/domain_research.py#L244) · [`expand`](seo_engine/domain_research.py#L254) · [`check_chain`](seo_engine/domain_research.py#L276) · [`rdap`](seo_engine/domain_research.py#L340) · [`bulk`](seo_engine/domain_research.py#L397) · [`organic_target`](seo_engine/domain_research.py#L419) · [`parse_organic`](seo_engine/domain_research.py#L455) · [`_organic_page`](seo_engine/domain_research.py#L459) · [`public_search_client`](seo_engine/domain_research.py#L499) · [`free_serp`](seo_engine/domain_research.py#L515) · [`free_keywords`](seo_engine/domain_research.py#L528)
 
 **[seo_engine/indexnow.py](seo_engine/indexnow.py)** · Prepare and validate IndexNow requests.
 

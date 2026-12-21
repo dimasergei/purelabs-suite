@@ -18,7 +18,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
     guide = "https://library.example/guide"
     issue = "https://digest.example/issue"
     start = 1_800_000_000
-    interval = 3600
+    interval = 300
 
     async def asyncSetUp(self):
         await test_dashboard.Dashboard.asyncSetUp(self)
@@ -67,7 +67,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         await campaigns.run_due()
         self.search.assert_awaited_once()
 
-    async def test_concurrent_claims_and_restart_preserve_hourly_gate(self):
+    async def test_concurrent_claims_and_restart_preserve_five_minute_gate(self):
         due = self.schedule()["due"]
         claims = await asyncio.gather(*(asyncio.to_thread(campaigns._claim, self.start) for _ in range(5)))
         self.assertEqual(sum(row is not None for row in claims), 1)
@@ -99,7 +99,54 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         await campaigns.run_due()
         self.assertEqual(self.search.await_count, 2)
 
-    async def test_discovery_shares_one_hourly_verification_budget(self):
+    async def test_hourly_upgrade_respects_previous_block_and_keeps_verifying(self):
+        self.schedule()
+        with engine.database() as conn:
+            conn.execute("""CREATE TABLE campaign_clock(id INTEGER PRIMARY KEY,due,started,
+                            finished,note,rotation)""")
+            conn.execute("INSERT INTO campaign_clock VALUES(1,?,?,?,'Empty search or challenge',7)",
+                         (self.start + 3600, self.start, self.start + 1))
+            conn.execute("CREATE TABLE publisher_review(domain TEXT PRIMARY KEY,url,topic,found)")
+            conn.execute("INSERT INTO publisher_review VALUES(?,?,?,?)",
+                         ("a.example", "https://a.example/", "Examples", self.start))
+        self.assertEqual(engine.overview()["campaign"]["review"][0]["domain"], "a.example")
+        self.page(self.article, self.home)
+        self.assertTrue(earned.register(self.article, self.home))
+        self.now.return_value += self.interval
+        await campaigns.run_due()
+        stats = engine.overview()["campaign"]
+        self.assertEqual(stats["interval"], self.interval)
+        self.assertEqual(stats["search_after"], self.start + 3600)
+        self.assertEqual(stats["goal"]["current"], 1)
+        self.assertEqual(stats["rotation"], 7)
+        self.search.assert_not_awaited()
+        self.now.return_value = self.start + 3600
+        await campaigns.run_due()
+        self.search.assert_awaited_once()
+        self.assertEqual(engine.overview()["campaign"]["search_after"], 0)
+
+    async def test_retry_after_and_repeat_refusals_survive_restart(self):
+        self.schedule()
+        def limited(pages, *, review, **_):
+            review.queries = 1
+            review.stopped = "Search HTTP 429"
+            review.retry_after = 4200
+            return []
+        self.search.side_effect = limited
+        await campaigns.run_due()
+        self.assertEqual(engine.overview()["campaign"]["search_after"], self.start + 4200)
+        self.now.return_value += self.interval
+        await campaigns.run_due()
+        self.search.assert_awaited_once()
+        self.now.return_value = self.start + 4200
+        await campaigns.run_due()
+        self.assertEqual(engine.overview()["campaign"]["search_after"], self.start + 4200 + 7200)
+        self.search.side_effect = None
+        self.now.return_value += 7200
+        await campaigns.run_due()
+        self.assertEqual(engine.overview()["campaign"]["failures"], 0)
+
+    async def test_discovery_shares_one_verification_budget(self):
         self.schedule()
         pairs = [(f"https://journal{i}.example/article", self.home)
                  for i in range(earned.BATCH_SIZE + 2)]
@@ -110,6 +157,8 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.search.return_value = pairs[-3:]
         await campaigns.run_due()
         self.assertEqual(self.fetch.await_count, earned.BATCH_SIZE)
+        checked = {call.args[0] for call in self.fetch.await_args_list}
+        self.assertTrue(all(source in checked for source, _ in pairs[-3:]))
         self.assertEqual(earned.summary()["pending"], 2)
         self.now.return_value += self.interval
         await campaigns.run_due()
@@ -130,6 +179,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             overview = engine.overview()
             self.assertEqual(overview["links"], 1)
             stats = overview["campaign"]
+            self.assertEqual(stats["goal"], {"tracking": True, "current": 1, "target": 300})
             self.assertEqual([tier["regular"] for tier in stats["tiers"]], [1] * (i + 1) + [0] * (2 - i))
             self.assertEqual(stats["candidates"], i + 1)
         self.assertEqual(self.fetch.await_count, 3)
@@ -137,6 +187,46 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(db.query("SELECT * FROM sequences"))
         self.assertFalse(db.query("SELECT * FROM prospects"))
         self.assertEqual(engine.status()["runs"], [])
+
+    async def test_baseline_is_durable_and_counts_only_new_active_direct_publishers(self):
+        self.schedule()
+        self.page(self.article, self.home)
+        self.assertTrue(earned.register(self.article, self.home))
+        await earned.check()
+        self.assertEqual(engine.overview()["campaign"]["goal"],
+                         {"tracking": False, "current": 0, "target": 300})
+        duplicate = "https://news.library.example/other"
+        old = "https://archive.journal.example/new"
+        self.search.return_value = [(page, self.home) for page in (self.guide, duplicate, old)]
+        for page, dest in self.search.return_value:
+            self.page(page, dest)
+        await campaigns.run_due()
+        stats = engine.overview()["campaign"]
+        self.assertEqual(stats["tiers"][0]["regular"], 2)
+        self.assertEqual(stats["goal"], {"tracking": True, "current": 1, "target": 300})
+        self.now.return_value += self.interval
+        await campaigns.run_due()
+        self.assertEqual(engine.overview()["campaign"]["goal"], stats["goal"])
+        with db.connection() as conn:
+            conn.execute("UPDATE earned_edges SET checked='2020-01-01T00:00:00+00:00' WHERE source IN (?,?)",
+                         (self.guide, duplicate))
+        self.assertEqual(engine.overview()["campaign"]["goal"]["current"], 0)
+        with engine.database() as conn:
+            self.assertEqual([r[0] for r in conn.execute("SELECT domain FROM campaign_baseline")],
+                             ["journal.example"])
+
+    async def test_contacted_publishers_are_monitored_but_never_queued_for_outreach(self):
+        for site in ("montana.edu", "opensciencestudies.eu", "rwu.edu"):
+            self.assertTrue(any(referral_search.publisher(campaigns.urlsplit(s).hostname) == site
+                                for s, _ in self.watches))
+        with engine.database() as conn:
+            campaigns._clock(conn)
+            review = referral_search.Review(0, set(), 14)
+            for site in ("montana.edu", "tum.de", "opensciencestudies.eu", "rwu.edu", "fresh.example"):
+                review.leads[site] = "https://" + site + "/resources"
+                review.topics[site] = "Sampling exercises"
+            self.assertEqual(campaigns._save_leads(conn, review, self.start), 1)
+            self.assertEqual(campaigns._leads(conn)[0]["topic"], "Sampling exercises")
 
     async def test_owned_restricted_and_unverified_are_separate(self):
         blog = "https://purelabsresearch.wordpress.com/owned/"
@@ -149,8 +239,9 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         ):
             await campaigns.run_due()
         result = engine.overview()
-        self.assertEqual(result["links"], 1)
+        self.assertEqual(result["links"], 0)
         stats = result["campaign"]
+        self.assertEqual(stats["goal"]["current"], 0)
         self.assertEqual(stats["missing"], 1)
         self.assertEqual(stats["tiers"][0], {"tier": 1, "regular": 0, "restricted": 1, "owned": 1, "directory": 0})
         self.assertNotIn(self.article, campaigns.targets(stats, 1))
@@ -179,6 +270,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             self.now.return_value += self.interval
             await campaigns.run_due()
         stats = earned.summary()
+        self.assertEqual(engine.overview()["campaign"]["goal"]["current"], 0)
         self.assertEqual([t["directory"] for t in stats["tiers"]], [2, 1, 0])
         self.assertFalse(any(t["regular"] or t["restricted"] for t in stats["tiers"]))
         self.assertEqual({l["source"]: l["restricted"] for l in stats["links"]},
@@ -244,7 +336,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             self.assertIn("peptour.com", review.exclude)
             review.leads["library.example"] = self.guide
             review.queries = 1
-            review.stopped = "Empty search or challenge"
+            review.empty = 1
             return []
 
         self.search.side_effect = populate
@@ -252,10 +344,11 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         summary = engine.overview()["campaign"]
         self.assertEqual(summary["review"], [{
             "url": self.guide, "domain": "library.example",
-            "found": self.start, "topic": referral_search.TOPICS[0][1],
+            "found": self.start, "topic": referral_search.TOPICS[0][1], "priority": 0,
         }])
         self.assertIn("14 destinations", summary["note"])
-        self.assertIn("Empty search or challenge", summary["note"])
+        self.assertIn("1 search ·", summary["note"])
+        self.assertIn("1 with no results", summary["note"])
         self.assertEqual(summary["candidates"], 0)
         self.assertEqual(engine.overview()["links"], 0)
         self.fetch.assert_not_awaited()
@@ -284,6 +377,11 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(leads), 120)
             self.assertEqual(leads[-1]["domain"], "school5.example")
             self.assertEqual(leads[0]["domain"], "school124.example")
+            review = referral_search.Review(0, set(), 14)
+            review.leads["older.example"] = "https://older.example/data"
+            review.priority["older.example"] = 3
+            campaigns._save_leads(conn, review, self.start)
+            self.assertEqual(campaigns._leads(conn)[0]["domain"], "older.example")
             campaigns._save_leads(conn, referral_search.Review(127, set(), 14),
                                   self.start + 31 * 86400)
             self.assertEqual(conn.execute("SELECT count(*) FROM publisher_review").fetchone()[0], 0)

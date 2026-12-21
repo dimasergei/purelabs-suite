@@ -156,7 +156,7 @@ nohup() { echo manual >> calls; touch listening; }
         (self.base / "autopilot/distribution.py").write_text(
             "def enable_links(): open('enabled','w').close()")
 
-    def test_boost_reloads_hourly_worker_and_preserves_running_jobs(self):
+    def test_boost_reloads_five_minute_worker_and_preserves_running_jobs(self):
         self.run_script()
         self.prepare_boost()
         calls = self.run_script("--boost")
@@ -174,7 +174,7 @@ nohup() { echo manual >> calls; touch listening; }
         calls = self.run_script("--boost")
         self.assertEqual(calls.count("term"), 1)
         self.assertEqual(calls.count("bootstrap"), 2)
-        self.assertIn("Hourly link discovery enabled", self.last.stdout)
+        self.assertIn("Five-minute link checks enabled", self.last.stdout)
 
     def temporary_dashboard(self):
         self.run_script()
@@ -191,7 +191,7 @@ nohup() { echo manual >> calls; touch listening; }
         self.assertLess(calls.index("bootstrap"), calls.index("bootout-old"))
         self.assertNotIn("term", calls)
         self.assertNotIn("bootout", calls)
-        self.assertIn("Hourly link discovery enabled", self.last.stdout)
+        self.assertIn("Five-minute link checks enabled", self.last.stdout)
         self.assertFalse((self.base / "temporary").exists())
         self.assertTrue((self.base / "loaded").exists())
 
@@ -205,7 +205,7 @@ nohup() { echo manual >> calls; touch listening; }
                 self.assertTrue((self.base / "temporary").exists())
                 self.assertNotIn("bootout-old", calls)
                 self.assertNotIn("term", calls)
-                self.assertNotIn("Hourly link discovery enabled", self.last.stdout)
+                self.assertNotIn("Five-minute link checks enabled", self.last.stdout)
                 (self.base / marker).unlink()
 
     def test_transfer_checks_new_owner_and_never_signals_a_replacement(self):
@@ -223,7 +223,7 @@ nohup() { echo manual >> calls; touch listening; }
         calls = self.run_script("--boost")
         self.assertNotIn("bootstrap", calls)
         self.assertIn("bootout-old", calls)
-        self.assertIn("Hourly link discovery enabled", self.last.stdout)
+        self.assertIn("Five-minute link checks enabled", self.last.stdout)
 
     def test_boost_replaces_verified_manual_instance_blocking_retrying_job(self):
         self.run_script()
@@ -249,7 +249,7 @@ nohup() { echo manual >> calls; touch listening; }
         self.assertIn("456", self.last.stderr)
         self.assertNotIn("term", calls)
         self.assertEqual(calls.count("bootstrap"), 2)
-        self.assertNotIn("Hourly link discovery enabled", self.last.stdout)
+        self.assertNotIn("Five-minute link checks enabled", self.last.stdout)
 
     def test_manual_handoff_requires_matching_exclusive_stable_listener(self):
         self.prepare_boost()
@@ -271,7 +271,7 @@ nohup() { echo manual >> calls; touch listening; }
                 (self.base / "bad_status").write_text(response)
                 self.run_script("--boost", success=False)
                 self.assertNotIn("starts at login", self.last.stdout)
-                self.assertNotIn("Hourly link discovery enabled", self.last.stdout)
+                self.assertNotIn("Five-minute link checks enabled", self.last.stdout)
 
     def test_busy_or_foreign_server_untouched(self):
         (self.base / "listening").touch()
