@@ -315,6 +315,7 @@ async def search(q: Query):
             q.keyword, q.country, q.device, q.engine
         )
         note = "Unavailable or empty · " + ", ".join(failed) if failed else ""
+        limits = {"rate_limited": True} if any("(HTTP 429)" in f for f in failed) else {}
         if results.get("Organic top 10"):
             store.query(
                 "INSERT OR REPLACE INTO intel_cache(request,payload) VALUES(?,?)",
@@ -322,10 +323,10 @@ async def search(q: Query):
                 json.dumps(results),
             )
         elif not results:
-            return {**saved_report(key), "note": note}
+            return {**saved_report(key), "note": note, **limits}
         else:
             note += " · Partial report, previous cache retained"
-        return {"offline": False, "results": results, "note": note, "engine": q.engine}
+        return {"offline": False, "results": results, "note": note, "engine": q.engine, **limits}
     if not credentials():
         if q.tool == "domain":
             from . import authority

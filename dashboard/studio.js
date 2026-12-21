@@ -72,7 +72,7 @@ function workflows(){
  <label><input id="review" type="checkbox"> I’ve reviewed all steps.</label>
  <button id="runFlow" class="go">Save and run</button><div id="shots" class="row"></div>
  <details><summary>Run on multiple profiles</summary>
- <p>Every selected browser runs all CSV rows. Review the steps before launching.</p>
+ <p>Choose desktop profiles only. Every selected browser runs all CSV rows. Use unique headers and 1–100 complete rows.</p>
  <div class="row"><label>Profiles<select multiple size="4" id="batchProfiles"></select></label>
  <label>Concurrent workers<input type="number" min="1" max="6" id="parallel" value="3"></label></div>
  <button id="runBatch">Save and run batch</button><pre id="batchResult"></pre></details></section>`)
@@ -201,7 +201,7 @@ function workflows(){
   const profiles=selected('batchProfiles')
   if(!profiles.length||!protonConfirmed()||!by('review').checked)throw Error('Choose profiles, review the workflow and confirm VPN.')
   const results=await api('antidetect/workflows/run-batch',{profiles,name:await save(),concurrency:+val('parallel'),vpn:true,csv_data:await main('dataset').files[0]?.text()||''})
-  by('batchResult').textContent=results.map(r=>Array.from(by('batchProfiles').options).find(o=>o.value===r.profile)?.text+' · '+(r.ok?'Complete':r.detail)).join('\n')
+  by('batchResult').textContent=results.map(r=>Array.from(by('batchProfiles').options).find(o=>o.value===r.profile)?.text+' · '+(r.ok?'Complete':(r.status?'HTTP '+r.status+' · ':'')+r.detail)).join('\n')
   return results.filter(r=>r.ok).length+' of '+results.length+' completed'
  })
  bind('runFlow',async()=>{

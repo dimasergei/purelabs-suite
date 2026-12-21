@@ -165,7 +165,16 @@ window.openTool=(path,anchor='')=>{
   editor.className='toolEditor'
   editor.innerHTML='<div><strong></strong><button type="button">Done</button></div><iframe></iframe>'
   main.append(editor)
-  editor.querySelector('button').onclick=()=>{
+  editor.querySelector('button').onclick=async event=>{
+   const frame=editor.querySelector('iframe')
+   const doc=frame.contentDocument
+   const save=doc?.defaultView?.saveDraftBeforeClose
+   if(save){
+    const done=event.currentTarget
+    done.disabled=true
+    try{if(!await save()||frame.contentDocument!==doc)return}
+    finally{done.disabled=false}
+   }
    const home=editor.opener
    editor.remove()
    editor=null
@@ -180,7 +189,9 @@ window.openTool=(path,anchor='')=>{
  function reveal(){
   const doc=frame.contentDocument
   if(!doc||!editor)return
-  const el=doc.getElementById(anchor.replace(/^#/,''))||doc.getElementById('studio')?.shadowRoot?.getElementById(anchor.replace(/^#/,''))||doc.querySelector('main')
+  const topic=path==='/seo'&&anchor==='#draft'&&doc.getElementById('keyword')
+  if(topic&&!topic.value.trim())topic.value=(get('term')?.value||'').trim().slice(0,140)
+  const el=topic||doc.getElementById(anchor.replace(/^#/,''))||doc.getElementById('studio')?.shadowRoot?.getElementById(anchor.replace(/^#/,''))||doc.querySelector('main')
   if(!el)return
   focusTool(doc,path,anchor.slice(1))
   for(let n=el;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true

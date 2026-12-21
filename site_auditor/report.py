@@ -83,7 +83,7 @@ def start(url, options):
     init()
     with database() as db:
         return db.execute(
-            "INSERT INTO audits(url,options) VALUES(?,?)", (url, options)
+            "INSERT INTO audits(url,options,state,checked) VALUES(?,?,'Running',0)", (url, options)
         ).lastrowid
 
 

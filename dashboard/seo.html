@@ -59,7 +59,8 @@
 <div id="editor" hidden>
 <label>Title<input id="title" maxlength="200"></label>
 <label>Meta description<textarea id="meta" maxlength="200"></textarea></label>
-<label>Article · Markdown<textarea id="body"></textarea></label>
+<label>Article · Markdown<textarea id="body" maxlength="100000"></textarea></label>
+<small id="draftStatus" role="status"></small>
 <div class="row"><button id="save">Save changes</button><button class="alt" id="md">Export Markdown</button><button class="alt" id="html">Export HTML</button></div>
 </div></section>
 <section>
@@ -209,6 +210,8 @@ setInterval(()=>{if(!document.hidden&&!item('indexItems').contains(document.acti
 <div class="row"><label>Optional anchor text<input id="publishAnchor" maxlength="200"></label><label>Link destination<input type="url" id="publishTarget" placeholder="https://getpurelabs.com/"></label></div>
 <small>Insert {{anchor}} in the draft or append the link at publication. Webhooks receive JSON and must return the published URL in url or link.</small>
 <label><input type="checkbox" id="publishVerify"> Request one matching confirmation link after publishing for the catch-all recipient below.</label>
+<label><input type="checkbox" id="indexAfterPublish" autocomplete="off"> Queue this article for IndexNow after publishing on <span id="indexDomain"></span>.</label>
+<small>PureStudio verifies the key file first. If verification fails, the article stays published and the notification is skipped.</small>
 </div>
 <div id="studio" data-page="seo"></div>
 <section><h2>Activity · UTC</h2><pre id="logs"></pre></section>
@@ -226,6 +229,7 @@ async function api(path,method='GET',body){
 async function logs(){el('logs').textContent=(await api('logs')).map(r=>[r.at,r.action,r.message].join(' · ')).join('\n')||'No activity yet.'}
 function configure(){
  const platform=val('platform')
+ el('indexDomain').textContent=state.site_host
  el('profileLabel').style.display=platform==='medium'?'block':'none'
  el('config').textContent=state.missing[platform].length?'Missing settings: '+state.missing[platform].join(', '):''
  el('discovery').textContent=[...state.missing.indexnow,...state.missing.rss].map(k=>k+' missing').join(' · ')
@@ -243,18 +247,29 @@ async function refresh(){
  }))
  configure()
 }
-async function load(id){
- if(!id)return
- const d=await api('drafts/'+id)
- active=String(id);el('draft').value=active
+function displayDraft(d){
+ active=String(d.id)
+ let option=Array.from(el('draft').options).find(o=>o.value===active)
+ if(!option){
+  option=new Option('',active)
+  el('draft').prepend(option)
+ }
+ option.textContent='#'+active+' · '+d.title+' · '+d.source
+ el('draft').value=active
  for(const k of ['title','meta','body'])el(k).value=d[k]
  el('editor').hidden=false;dirty=false
+ el('draftStatus').textContent='Saved on this Mac · Draft #'+active
+}
+async function load(id){
+ if(!id)return
+ displayDraft(await api('drafts/'+id))
+ el('indexAfterPublish').checked=false
 }
 async function save(){
  if(!active)throw Error('Select a draft first.')
  if(dirty){
-  await api('drafts/'+active,'PUT',{title:val('title'),meta:val('meta'),body:val('body')})
-  dirty=false;await refresh()
+  const saved=await api('drafts/'+active,'PUT',{title:val('title'),meta:val('meta'),body:val('body')})
+  displayDraft(saved)
  }
 }
 function show(rows){
@@ -277,9 +292,23 @@ async function run(fn){
  finally{controls.forEach(c=>c.disabled=false);logs().catch(console.error)}
 }
 const bind=(id,fn)=>el(id).onclick=()=>run(fn)
-el('editor').oninput=()=>dirty=true
-el('platform').onchange=configure
-el('draft').onchange=()=>run(async()=>{const id=val('draft');if(dirty)await save();await load(id)})
+el('editor').oninput=()=>{dirty=true;el('draftStatus').textContent='Unsaved changes'}
+window.addEventListener('beforeunload',event=>{
+ if(dirty){event.preventDefault();event.returnValue=true}
+})
+window.saveDraftBeforeClose=async()=>{
+ if(!dirty)return true
+ if(el('save').disabled)return false
+ await run(save)
+ if(dirty)el('draftStatus').textContent='Unsaved changes · '+el('notice').textContent
+ return !dirty
+}
+el('platform').onchange=()=>{el('indexAfterPublish').checked=false;configure()}
+el('draft').onchange=()=>run(async()=>{
+ const id=val('draft')
+ try{if(dirty)await save();await load(id)}
+ catch(e){el('draft').value=active;throw e}
+})
 bind('saved',async()=>show(await api('research?keyword='+encodeURIComponent(val('keyword')))))
 bind('research',async()=>{
  vpn();show(await api('research','POST',{keyword:val('keyword'),vpn:protonConfirmed(),sitemap:val('sitemap'),minimum:+val('low'),maximum:+val('high')}));await refresh()
@@ -287,7 +316,8 @@ bind('research',async()=>{
 bind('generate',async()=>{
  if(dirty)await save()
  const d=await api('drafts','POST',{keyword:val('keyword'),model:val('model'),vpn:protonConfirmed()})
- active=String(d.id);await refresh();await load(active);return d.warning||'Draft created · '+d.source
+ displayDraft(d);el('indexAfterPublish').checked=false
+ return d.warning||'Draft created · '+d.source
 })
 bind('save',save)
 for(const k of ['html','md'])bind(k,async()=>{ 
@@ -305,11 +335,17 @@ el('publish').before(el('publishExtras'))
 bind('publish',async()=>{
  vpn();await save()
  const platform=val('platform')
- if(!confirm('Publish “'+val('title')+'” publicly on '+platform+' now?'))return 'Cancelled'
+ const indexnow=el('indexAfterPublish').checked
+ if(indexnow&&state.missing.indexnow.length)throw Error('Save an IndexNow key in Settings or uncheck IndexNow before publishing.')
  const recipient=el('publishVerify').checked?val('recipient'):''
  if(el('publishVerify').checked&&!recipient)throw Error('Provide the catch-all recipient below first.')
- const r=await api('drafts/'+active+'/publish/'+platform,'POST',{vpn:protonConfirmed(),confirm:true,profile:val('profile'),anchor:val('publishAnchor'),target:val('publishTarget'),recipient})
- el('url').value=r.url;await refresh();return ['Published',r.url,r.verification].filter(Boolean).join(' · ')
+ const note=indexnow?' Queue the published URL on '+state.site_host+' for IndexNow with automatic retries?':''
+ if(!confirm('Publish “'+val('title')+'” publicly on '+platform+' now?'+note))return 'Cancelled'
+ const r=await api('drafts/'+active+'/publish/'+platform,'POST',{vpn:protonConfirmed(),confirm:true,profile:val('profile'),anchor:val('publishAnchor'),target:val('publishTarget'),recipient,indexnow})
+ el('url').value=r.url;el('indexAfterPublish').checked=false
+ const receipt=['Published',r.url,r.indexing,r.verification].filter(Boolean).join(' · ')
+ try{await refresh()}catch{return receipt+' · Reload to refresh history.'}
+ return receipt
 })
 for(const k of ['indexnow','rss','xmlrpc'])bind(k,async()=>{
  if(!confirm(k!=='indexnow'?'Notify configured '+k+' services?':'Submit '+val('url')+' to IndexNow?'))return 'Cancelled'

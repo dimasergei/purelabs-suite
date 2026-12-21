@@ -12,9 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
 from . import profile_manager as profiles
-from .captcha_adapter import resolve_captcha
 from .session_helpers import destination, manual_check, navigate, smooth_scroll
-from mobile_bot.sms_otp_adapter import poll_otp, request_number
 
 router = APIRouter(prefix="/api/workflows")
 running = set()
@@ -115,7 +113,8 @@ def datasets(flow, raw):
     try:
         if raw:
             reader = csv.DictReader(io.StringIO(raw.lstrip("\ufeff")), strict=True)
-            keys = reader.fieldnames or []
+            keys = [k.strip() for k in (reader.fieldnames or [])]
+            reader.fieldnames = keys
             if (
                 not keys
                 or len(set(keys)) != len(keys)
@@ -124,7 +123,8 @@ def datasets(flow, raw):
                 raise ValueError()
             rows = []
             for row in reader:
-                if None in row or None in row.values() or len(rows) >= 100:
+                if (None in row or len(rows) >= 100
+                        or any(not value or not value.strip() or "\0" in value for value in row.values())):
                     raise ValueError()
                 rows.append(row)
             if not rows:
@@ -136,6 +136,8 @@ def datasets(flow, raw):
                 data = step.model_dump()
                 for key in ("selector", "value"):
                     data[key] = VARIABLE.sub(lambda m: row[m[1]], data[key])
+                    if "{{" in data[key] or "}}" in data[key]:
+                        raise ValueError("Unresolved CSV placeholder")
                 if step.action == "open":
                     destination(data["value"])
                 steps.append(Step(**data))
@@ -224,47 +226,37 @@ async def run(req: Run):
                 )
                 await page.locator(step.selector).fill(text)
             elif step.action == "solve_captcha":
-                image = None
+                # OCR for owned test fixtures. Return the reading for manual review.
+                if destination(page.url).host not in {
+                    "getpurelabs.com",
+                    "www.getpurelabs.com",
+                    "localhost",
+                    "127.0.0.1",
+                }:
+                    raise HTTPException(
+                        400, "Image tests require a local or PureLabs page"
+                    )
+                image = await page.locator(step.selector).screenshot(type="png")
                 try:
-                    image = await page.locator(step.selector).screenshot(type="png")
-                except Exception:
-                    image = None
-                sitekey = value.strip() or None
-                if not sitekey:
-                    try:
-                        sitekey = await page.locator(step.selector).get_attribute("data-sitekey")
-                    except Exception:
-                        sitekey = None
-                solved = await resolve_captcha("auto", page.url, sitekey=sitekey, image_b64=image)
-                if solved.get("status") == "success" and solved.get("captcha_text"):
-                    token = str(solved["captcha_text"])
-                    readings.append(token)
-                    log(f"CAPTCHA solved via {solved.get('provider')}")
-                    try:
-                        await page.locator(step.selector).fill(token)
-                    except Exception:
-                        pass
-                else:
+                    value = await asyncio.to_thread(profiles.solve_image_captcha, image)
+                except (RuntimeError, ImportError):
+                    value = ""
+                if not value:
                     await page.bring_to_front()
-                    log("Manual CAPTCHA review required in browser.")
-                    readings.append("Manual image review required")
-            elif step.action == "sms_otp":
-                country, _, service = (value.strip() or "usa:other").partition(":")
-                req_num = await request_number(country or "usa", service or "other")
-                if req_num.get("status") == "ready" and req_num.get("activation_id"):
-                    log(f"SMS number {req_num.get('phone')} requested via {req_num.get('provider')}")
-                    readings.append(str(req_num.get("phone") or ""))
-                    otp_res = await poll_otp(str(req_num["activation_id"]), provider=req_num.get("provider"))
-                    if otp_res.get("status") == "received" and otp_res.get("code"):
-                        await page.locator(step.selector).fill(str(otp_res["code"]))
-                        log(f"SMS OTP filled via {otp_res.get('provider')}")
-                    else:
-                        await manual_check(page, step.selector)
-                else:
-                    log("Submit your SMS code in the browser within three minutes. The step resumes when the control closes.")
-                    await manual_check(page, step.selector)
-            elif step.action == "manual_challenge":
-                log("Complete the challenge in the browser within three minutes. The step resumes when the control closes.")
+                    log(
+                        "Local image reading unavailable. Review the test image in the browser."
+                    )
+                    value = "Manual image review required"
+                readings.append(value)
+            elif step.action in ("sms_otp", "manual_challenge"):
+                action = (
+                    "Submit your SMS code"
+                    if step.action == "sms_otp"
+                    else "Complete the challenge"
+                )
+                log(
+                    f"{action} in the browser within three minutes. The step resumes when the control closes."
+                )
                 await manual_check(page, step.selector)
             elif step.action == "scroll":
                 await smooth_scroll(page, int(value))
@@ -343,6 +335,8 @@ class Batch(BaseModel):
 
 @batch_router.post("/run-batch")
 async def run_batch(req: Batch):
+    if any(not key.strip() or key.strip() != key for key in req.profiles):
+        raise HTTPException(400, "Choose valid profile IDs")
     if not req.vpn or len(set(req.profiles)) != len(req.profiles):
         raise HTTPException(400, "Confirm VPN and choose distinct profiles")
     limit = asyncio.Semaphore(req.concurrency)
@@ -355,6 +349,6 @@ async def run_batch(req: Batch):
                 )
                 return dict(profile=key, ok=True, **result)
             except HTTPException as exc:
-                return dict(profile=key, ok=False, detail=exc.detail)
+                return dict(profile=key, ok=False, status=exc.status_code, detail=exc.detail)
 
     return await asyncio.gather(*(one(key) for key in req.profiles))

@@ -1,4 +1,6 @@
 import asyncio
+import sqlite3
+from contextlib import suppress
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -6,6 +8,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import content_generator as gen
+from . import indexnow
 from . import keyword_research as research
 from . import store
 from . import syndicator as pub
@@ -41,6 +44,10 @@ class Submission(BaseModel):
     recipient: str = Field("", max_length=254, pattern=r"^(?:[^@\s]+@[^@\s]+)?$")
 
 
+class Publication(Submission):
+    indexnow: bool = Field(False, strict=True)
+
+
 async def run(action, fn, *args):
     store.log(action, "Started")
     try:
@@ -68,9 +75,10 @@ async def state():
         publications=store.query("SELECT * FROM publications ORDER BY rowid DESC"),
         models=await gen.models(),
         default=store.setting("OLLAMA_MODEL"),
+        site_host=store.setting("SITE_HOST", "getpurelabs.com"),
         missing={
-            k: [v for v in vals if not store.setting(v)]
-            for k, vals in pub.REQUIRED.items()
+            k: [store.ALIASES.get(v, v) for v in vals if not store.setting(v)]
+            for k, vals in pub.requirements().items()
         },
     )
 
@@ -137,6 +145,27 @@ async def download(key: int, kind: Literal["html", "md"]):
     )
 
 
+async def queue_publication(url: str) -> str:
+    # tiered_campaign imports run() from this module.
+    from .tiered_campaign import IndexBatch, enqueue_index, site_url
+
+    host = store.setting("SITE_HOST", "getpurelabs.com")
+    if not site_url(url, host):
+        return "IndexNow skipped. Use an HTTPS URL on your verified site."
+    key = store.setting("INDEXNOW_KEY")
+    verified, detail = await indexnow.verify_key(host, key)
+    if not verified:
+        return "IndexNow skipped. " + detail
+    if host != store.setting("SITE_HOST", "getpurelabs.com") or key != store.setting(
+        "INDEXNOW_KEY"
+    ):
+        return "IndexNow skipped. Site settings changed during verification."
+    batch = IndexBatch(provider="indexnow", urls=[url], confirm=True)
+    if enqueue_index(batch)["queued"]:
+        return "IndexNow queued"
+    return "IndexNow already pending"
+
+
 @router.post("/drafts/{key}/publish/{platform}")
 async def publish(
     key: int,
@@ -149,13 +178,22 @@ async def publish(
         "blogger",
         "telegraph",
     ],
-    data: Submission,
+    data: Publication,
 ):
     if not data.confirm or not data.vpn:
         raise HTTPException(400, "Review the draft and confirm publication and VPN")
     result = await run(
         platform, pub.publish, key, platform, data.profile, data.anchor, data.target
     )
+    if data.indexnow:
+        # The publish receipt is durable. Never turn a notification failure into
+        # a failed publish or use the optional URL supplied by the client.
+        try:
+            result["indexing"] = await queue_publication(result["url"])
+        except Exception:
+            result["indexing"] = "Check the IndexNow queue. Do not republish."
+        with suppress(sqlite3.Error):
+            store.log("Indexing", f"Draft #{key} · {result['indexing']}")
     if data.recipient:
         try:
             result["verification"] = await pub.verify_confirmation(data.recipient, 3)

@@ -1,6 +1,26 @@
 # PureStudio verification · 20 December 2026
 
-The five workbenches passed all 112 isolated tests in `./venv/bin/python verify_routes.py`. The verifier observed the expected success status for each of the 113 registered HTTP operations, including all 112 previous operations. Some operations share a parameterized route. Passing a route check does not establish live provider compatibility.
+The initial build of the five workbenches passed all 112 isolated tests in `./venv/bin/python verify_routes.py`. The verifier observed the expected success status for each of the 113 registered HTTP operations, including all 112 previous operations. Some operations share a parameterized route. Passing a route check does not establish live provider compatibility.
+
+## Local update and private verification
+
+From the PureStudio checkout on the Mac, finish any active jobs. Run these commands on the main branch.
+
+```bash
+git pull --ff-only origin main
+/bin/bash ./restart_dashboard.command
+```
+
+Run `/bin/bash ./restart_dashboard.command --check` to test an existing instance without restarting it. The engine writes to `data/dashboard-server.log`. Keep that file and the ignored local settings private.
+
+- In Settings, select **Set up** for a missing connection. **Test All** checks saved accounts and local tools. IMAP opens the inbox read-only and SMTP authenticates without sending a message. A confirmation domain is only needed to review links.
+- Use the HTTPS WordPress.com site address and the registered application’s client ID and secret. Register the exact callback shown in Settings. Select **Connect WordPress.com** and authorize the intended site. The authorization check verifies the site role without creating a post. Self-hosted WordPress uses a username and an application password.
+- **5sim**, **CapSolver** and **2Captcha** verify saved credentials with read-only provider calls. No orders or challenges are submitted. The workflow editor keeps SMS entry manual and limits image review to local and PureLabs test pages.
+- Growth passes the selected keyword into an empty article editor. **Done** saves valid edits locally. Post-publication IndexNow is opt-in. It requires a matching key file and only queues an HTTPS URL returned by the publisher on your configured host. Review the queue if submission fails. Do not republish to retry indexing.
+- Autopilot runs one job at a time, records partial results and waits for the crawl it started. A provider HTTP 429 stops further keyword checks in that run. After a restart, inspect interrupted jobs before retrying them.
+- Fleet requires a device and confirmation for live work. The Android emulator cannot publish video or run the 14-day plan. A browser workflow requires a desktop profile, independent of the Android device list.
+
+The private integration tests in `test_private_qa.py`, `test_publish_indexing.py`, `test_wordpress.py`, `test_wp_oauth.py` and `test_settings_checks.py` use isolated storage and simulated services. The route inventory below describes the original build.
 
 ## Workbenches
 
@@ -27,7 +47,7 @@ The metrics, charts and progress indicators use local records. Empty datasets st
 | Search intelligence | Rank visibility is the share of recorded checks in the top ten each UTC day. Missing checks are excluded. The domain report uses [DataForSEO backlink fields](https://docs.dataforseo.com/v3/backlinks/backlinks/live/) for domain and page ranks, and [summary data](https://docs.dataforseo.com/v3/backlinks/summary/live/) for follow counts. | Paid reports and Open PageRank used recorded response shapes. No credits were spent. |
 | Outreach | The pipeline, contact table, reports and live-link checker were verified with local responses. | No mail, follow-up or publication was sent. |
 | Saved ads | Offline browser checks exercised board and tag filters, creative briefs, Spyder, transcription handoff and rendering progress. | No live ad library requests. |
-| Settings | Test All probes local tools and services with saved credentials. The status grid reports elapsed server time for each completed check. Local checks launched Chromium and Camoufox and contacted Ollama. | Third-party checks used fixtures. The 5sim, CapSolver and 2Captcha checks only measure website availability. |
+| Settings | Test All probes local tools and services with saved credentials. The status grid reports elapsed server time for each completed check. Local checks launched Chromium and Camoufox and contacted Ollama. | Third-party checks used fixtures. The initial build measured only website availability. The current account checks require valid credentials. |
 
 Set `WHISPER_ENGINE` to `faster-whisper` to use an installed CTranslate2 model with cached weights. The default is `openai-whisper`. `WHISPER_MODEL` selects the model. `QWEN_TTS_MODEL` overrides the voice model. Set `LIPSYNC_API_KEY` in Settings only if the selected HTTPS processor requires a bearer token.
 

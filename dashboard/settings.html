@@ -21,10 +21,12 @@
 .keyRow{margin:12px 0;align-items:end}
 .keyRow label{flex:1;min-width:120px;margin:0}
 .keyRow input{margin:5px 0 0}
+.keyRow[hidden]{display:none}
 .keyRow button{padding:9px 12px}
 .checkRow{margin-top:18px}
 #vault [role=status]{display:block;overflow-wrap:anywhere;margin-top:10px}
 #vault [role=status]:empty{display:none}
+#vault .setupNote{margin:10px 0;font-size:13px;color:var(--muted)}
 #vault .hint{font-size:12px;color:var(--muted);margin:16px 4px}
 @media(max-width:900px){
  #vault{grid-template-columns:minmax(0,1fr)}
@@ -57,7 +59,7 @@
 <div id="groups" class="panel"></div>
 <div class="panel">
 <div id="testsHeader"><h2>Connection checks</h2><button id="testAll" disabled>Test All</button></div>
-<p>Test local tools and configured services using saved keys. Mail checks sign in without sending a message.</p>
+<p>Test saved accounts and local tools. These checks don’t send mail, publish posts, order numbers or start paid tasks.</p>
 <div id="connectionList"></div>
 <div id="testSummary" role="status"></div>
 <small id="checkResult" role="status"></small>
@@ -81,14 +83,16 @@ async function request(path='',data){
  const copy={
   'Open PageRank':'<a target="_blank" rel="noreferrer" href="https://keywordseverywhere.com/openpagerank">Get a free API key</a> for up to <a target="_blank" rel="noreferrer" href="https://keywordseverywhere.com/openpagerank/pricing">30,000 domains a month</a>. See authority and weighted referring domains in Domain Explorer.',
   'Local AI':'Ollama runs locally. Install a model and leave the default address for this Mac.',
-  'Inbox':'Use an existing mailbox with IMAP enabled. For Gmail, use an app password where supported. Specify the exact host allowed to confirm links.',
-  'Mail delivery':'Use your provider’s outgoing mail server and authorized sender. Use port 587 for STARTTLS or 465 for TLS.',
-  'Indexing':'Enter the verified host and the local path of a Google service account JSON file. Never paste the private key here.',
+  'Inbox':'The inbox check signs in read-only over TLS on port 993. For Gmail, use imap.gmail.com and a <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">Google app password</a>. The allowed domain is only needed for confirmation links.',
+  'Mail delivery':'Use your authorized sender and port 587 for STARTTLS or 465 for TLS. For Gmail, use smtp.gmail.com and a <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">Google app password</a>. Testing sends no email.',
+  'Indexing':'Enter the site domain and IndexNow key. The check reads the key file at the site root without submitting URLs. Google indexing uses a separate local file path.',
   'DataForSEO':'For Google search volume estimates, difficulty, CPC and backlink research. <a href="https://dataforseo.com/faq" target="_blank" rel="noreferrer">$1 trial credit and $50 minimum top-up with no balance expiry</a>. <a href="https://dataforseo.com/pricing" target="_blank" rel="noreferrer">Fees vary by endpoint and depth</a>. One report may need several requests.',
-  '5sim':'Optional account settings. The connection check tests website reachability only. Enter verification codes directly in the browser. Carrier and country pricing varies.',
+  '5sim':'Optional. The account check reads your <a href="https://5sim.net/" target="_blank" rel="noreferrer">5sim</a> profile without ordering a number or requesting a code. Enter verification codes yourself.',
   'Browser proxy':'Optional HTTP or SOCKS5 address with port. Select the saved proxy in Browser Profiles. Desktop research still requires Proton VPN. Social posting requires a physical phone.',
+  'WordPress':'Optional. You can save and export drafts without WordPress. Enter your HTTPS site address. A free WordPress.com site uses an OAuth token. A self-hosted site needs a username and an <a href="https://developer.wordpress.org/advanced-administration/security/application-passwords/" target="_blank" rel="noreferrer">application password</a> from Users → Profile. The test checks publishing permission without posting.',
+  'Verification':'Optional. Verify a <a href="https://www.capsolver.com/" target="_blank" rel="noreferrer">CapSolver</a> or <a href="https://2captcha.com/" target="_blank" rel="noreferrer">2Captcha</a> key with a read-only account check. No challenge is submitted and the balance stays private.',
   'Publishing':'Use accounts you manage. Your hosting or publishing provider may charge separately.',
-  'Additional connections':'Optional GPU endpoint and provider keys. External verification checks test site reachability only. Challenges remain manual.'
+  'Additional connections':'Optional services.'
  }
 
 const labels={
@@ -98,43 +102,72 @@ const labels={
  SITE_HOST:'Website domain',INDEXNOW_KEY:'IndexNow key',GOOGLE_INDEXING_JSON_PATH:'Google service account file path',
  DATAFORSEO_LOGIN:'API login',DATAFORSEO_PASSWORD:'API password',SMS_API_PROVIDER:'Provider',SMS_API_KEY:'API key',
  PROXY_URL:'Browser proxy URL',HARVEST_PROXY:'Research proxy URL',WP_URL:'Website URL',WP_USER:'Username',
- WP_APP_PASSWORD:'Application password',GHOST_URL:'Site URL',GHOST_ADMIN_KEY:'Admin key',TELEGRAPH_TOKEN:'Access token',
+ WP_COM_CLIENT_ID:'OAuth client ID',WP_COM_CLIENT_SECRET:'OAuth client secret',WP_COM_TOKEN:'Access token (manual setup only)',WP_APP_PASSWORD:'Application password',GHOST_URL:'Site URL',GHOST_ADMIN_KEY:'Admin key',TELEGRAPH_TOKEN:'Access token',
  BLOGGER_ID:'Blog ID',BLOGGER_TOKEN:'Access token',WEBHOOK_URL:'Destination URL',WEBHOOK_TOKEN:'Access token',
  LIPSYNC_ENDPOINT:'GPU endpoint URL',LIPSYNC_API_KEY:'GPU access token',CAPSOLVER_API_KEY:'CapSolver key','2CAPTCHA_API_KEY':'2Captcha key'
 }
-const services={'Open PageRank':['Open PageRank'],'Local AI':['Ollama'],Inbox:['IMAP'],'Mail delivery':['SMTP'],DataForSEO:['DataForSEO'],'5sim':['5sim'],WordPress:['WordPress'],Verification:['CapSolver','2Captcha']}
+const services={'Open PageRank':['Open PageRank'],'Local AI':['Ollama'],Inbox:['IMAP'],'Mail delivery':['SMTP'],Indexing:['IndexNow'],DataForSEO:['DataForSEO'],'5sim':['5sim'],WordPress:['WordPress'],Verification:['CapSolver','2Captcha']}
 const categories={'Open PageRank':'Free & local',DataForSEO:'Optional · pay as you go',WordPress:'Publishing & media'}
 const required={
  'Open PageRank':['OPEN_PAGERANK_API_KEY'],DataForSEO:['DATAFORSEO_LOGIN','DATAFORSEO_PASSWORD'],
  WordPress:['WP_URL','WP_USER','WP_APP_PASSWORD'],IMAP:['IMAP_HOST','IMAP_USER','IMAP_PASSWORD'],
- SMTP:['SMTP_HOST','SMTP_USER','SMTP_PASSWORD'],'5sim':['SMS_API_KEY'],CapSolver:['CAPSOLVER_API_KEY'],'2Captcha':['2CAPTCHA_API_KEY']
+ IndexNow:['SITE_HOST','INDEXNOW_KEY'],SMTP:['SMTP_HOST','SMTP_USER','SMTP_PASSWORD','SMTP_FROM'],'5sim':['SMS_API_KEY'],CapSolver:['CAPSOLVER_API_KEY'],'2Captcha':['2CAPTCHA_API_KEY']
 }
 const checks=['Ollama','ADB','Playwright','Camoufox',...Object.keys(required)]
 const results=new Map(),checking=new Set()
-let selected='',saving=false,allBusy=false,fields={}
+const outcomeURL=new URL(location.href)
+const wordpressResult=outcomeURL.searchParams.get('wordpress')
+let selected=wordpressResult?'WordPress':'',saving=false,allBusy=false,fields={}
+if(wordpressResult){
+ outcomeURL.searchParams.delete('wordpress')
+ history.replaceState(null,'',outcomeURL.pathname+outcomeURL.search+outcomeURL.hash)
+}
 const serviceId=name=>name.toLowerCase().replaceAll(' ','')
-const configured=name=>(required[name]||[]).every(k=>fields[k]?.configured)
+function usingWordPressCom(value){
+ try{return new URL(value).hostname.endsWith('.wordpress.com')}catch{return false}
+}
+function needs(name){
+ if(name==='WordPress'&&usingWordPressCom(changes.WP_URL??fields.WP_URL?.value))return ['WP_URL','WP_COM_TOKEN']
+ return required[name]||[]
+}
+const configured=name=>needs(name).every(k=>fields[k]?.configured)
+const groupFor=name=>Object.keys(services).find(group=>services[group].includes(name))
+const dirtyFor=name=>Object.keys(changes).some(key=>needs(name).includes(key)||(name==='WordPress'&&key.startsWith('WP_'))||
+ (name==='SMTP'&&key==='SMTP_PORT')||(name==='IMAP'&&key==='IMAP_TARGET_DOMAIN')||
+ (name==='5sim'&&key==='SMS_API_PROVIDER'))
+const missing=name=>needs(name).filter(k=>!fields[k]?.configured)
+function setup(name){
+ const title=groupFor(name)
+ if(!title)return
+ get('pick').value=title
+ get('pick').onchange()
+ const key=missing(name)[0]||required[name]?.[0]
+ const dest=get('key-'+key)||get('groups')
+ dest.scrollIntoView({block:'center'})
+ dest.focus()
+}
 function connectionRows(){
  const list=get('connectionList')
  for(const name of checks){
-  const ready=configured(name),r=results.get(name),running=checking.has(name)
+  const ready=configured(name),dirty=dirtyFor(name),r=dirty?null:results.get(name),running=checking.has(name)
   const outcome=r?(r.ok?'ok':'failed'):''
   const rowId='probe-'+serviceId(name)
   let b=get(rowId)
   if(!b){
    b=make('button',name);b.id=rowId;b.setAttribute('aria-label','Test '+name+' connection')
-   b.onclick=()=>probe(name)
+   b.onclick=()=>!configured(name)||dirtyFor(name)?setup(name):probe(name)
    list.append(b)
   }
-  b.disabled=running||allBusy||!ready||saving
+  b.disabled=running||allBusy||saving
+  b.setAttribute('aria-label',(!ready||dirty?'Set up ':'Test ')+name+' connection')
   const label=make('span',name)
-  const webOnly=['5sim','CapSolver','2Captcha'].includes(name)
-  const state=running?'Testing…':r?(r.ok?(webOnly?'Reachable':'Ready'):'Check'):!ready?'No keys':'Test'
-  const duration=r?.latency_ms!=null?r.latency_ms.toLocaleString()+' ms':webOnly?'Website only':''
+  const accountOnly=['5sim','CapSolver','2Captcha'].includes(name)
+  const state=running?'Testing…':dirty?'Unsaved':r?(r.ok?(accountOnly?'Verified':'Ready'):'Check'):!ready?'Set up':'Test'
+  const duration=r?.latency_ms!=null?r.latency_ms.toLocaleString()+' ms':!ready&&missing(name).length===1?(labels[missing(name)[0]]||'Key')+' needed':accountOnly?'Account only':''
   if(duration)label.append(make('small',duration))
   b.replaceChildren(label,Pure.pill(state,running?'blue':r?r.ok?'green':'red':ready?'blue':'neutral'))
   b.dataset.outcome=outcome
-  b.title=r?.detail||'Test '+name
+  b.title=r?.detail||(!ready?'Add '+missing(name).map(k=>labels[k]||k).join(', '):dirty?'Review unsaved changes':'Test '+name)
   const dest=get('result-'+name.replaceAll(' ',''))
   if(dest)dest.textContent=running?'Checking…':r?state+' · '+duration+' · '+r.detail:''
  }
@@ -143,11 +176,11 @@ function connectionRows(){
   b.dataset.outcome=current.some(r=>!r.ok)?'failed':current.length?'ok':''
   b.title=b.classList.contains('dirty')?'Unsaved edits':current.map(r=>r.detail).join(' · ')||(b.classList.contains('ready')?'Configured':'Optional setup')
  }
- const tested=[...results.values()],passed=tested.filter(r=>r.ok).length
+ const tested=[...results].filter(([name])=>!dirtyFor(name)).map(([,r])=>r),passed=tested.filter(r=>r.ok).length
  const skipped=checks.filter(name=>!configured(name)).length
- get('testSummary').textContent=(checking.size?'Checking '+checking.size+' · ':'')+passed+' ready · '+(tested.length-passed)+' need attention · '+skipped+' without keys'
- get('testAll').disabled=allBusy||saving||checking.size>0
- get('testAll').textContent=allBusy?'Testing…':'Test All'
+ get('testSummary').textContent=(checking.size?'Checking '+checking.size+' · ':'')+passed+' ready · '+(tested.length-passed)+' need attention · '+skipped+' to set up'
+ get('testAll').disabled=allBusy||saving||checking.size>0||Object.keys(changes).length>0
+ get('testAll').textContent=allBusy?'Testing…':Object.keys(changes).length?'Save before testing all':'Test All'
  get('saveKeys').disabled=allBusy||saving||checking.size>0||!Object.keys(changes).length
  for(const b of get('groups').querySelectorAll('[data-name]'))b.disabled=allBusy||checking.size>0
 }
@@ -236,8 +269,8 @@ function show(data){
    category.append(new Option(title,title))
    const panel=make('div',''),button=make('button',title)
    const probes=services[title]
-   const available=probes?probes.some(configured):
-     title==='Indexing'?['INDEXNOW_KEY','GOOGLE_INDEXING_JSON_PATH'].some(k=>fields[k].configured):
+   const available=title==='Indexing'?(configured('IndexNow')||fields.GOOGLE_INDEXING_JSON_PATH.configured):
+     probes?probes.some(configured):
      title==='Browser proxy'?keys.some(k=>fields[k].configured):
      title==='Lip sync'?fields.LIPSYNC_ENDPOINT.configured:keys.every(k=>fields[k].configured)
    button.classList.toggle('ready',available)
@@ -245,8 +278,16 @@ function show(data){
    button.onclick=()=>focus(title)
    buttons.set(title,{panel,button});list.append(button)
    const help=make('p','')
-   help.innerHTML=title==='Lip sync'?'Leave this blank to use your local command or skip lip sync.':copy[group]
+   help.innerHTML=title==='Lip sync'?'Leave this blank to use your local command or skip lip sync.':copy[title]||copy[group]
    panel.append(make('h2',title),help)
+   if(title==='Inbox' || title==='Mail delivery'){
+    const requiredFields=required[title==='Inbox'?'IMAP':'SMTP']
+    const note=make('p','')
+    note.className='setupNote'
+    const needed=requiredFields.filter(k=>!fields[k].configured)
+    note.textContent=needed.length?'Still needed · '+needed.map(k=>labels[k]).join(', '):'Saved locally. Test the connection to verify sign-in.'
+    panel.append(note)
+   }
    const checks=services[title]||[]
    const row=make('div','');row.className='checkRow'
    for(const key of keys){
@@ -255,10 +296,15 @@ function show(data){
     box.className='keyRow';input.id='key-'+key;input.name=key;input.autocomplete='off'
     input.type=field.secret?'password':'text'
     input.value=changes[key]??field.value
-    input.placeholder=field.configured?(key in changes?'Clear on save':'Saved locally'):({OLLAMA_URL:'http://localhost:11434',SMTP_PORT:'587',IMAP_TARGET_DOMAIN:'example.org',SITE_HOST:'getpurelabs.com'}[key]||'Optional')
+    input.placeholder=field.configured?(key in changes?'Clear on save':'Saved locally'):({OLLAMA_URL:'http://localhost:11434',SMTP_PORT:'587',IMAP_HOST:'imap.gmail.com',SMTP_HOST:'smtp.gmail.com',SMS_API_PROVIDER:'5sim',IMAP_TARGET_DOMAIN:'example.org',SITE_HOST:'getpurelabs.com'}[key]||'Optional')
     input.oninput=()=>{
-     changes[key]=input.value;button.classList.add('dirty');update()
-     for(const b of row.children)b.textContent='Save & test '+b.dataset.name
+     if(input.value===field.value)delete changes[key]
+     else changes[key]=input.value
+     button.classList.toggle('dirty',keys.some(k=>k in changes))
+     for(const name of checks)results.delete(name)
+     get('checkResult').textContent=''
+     update();connectionRows()
+     for(const b of row.children)b.textContent=(keys.some(k=>k in changes)?'Save & test ':'Test ')+b.dataset.name
     }
     label.append(input);box.append(label)
     if(field.secret){
@@ -267,11 +313,57 @@ function show(data){
      box.append(reveal)
      if(field.configured){
       const clear=make('button','Clear')
-      clear.onclick=()=>{input.value='';input.placeholder='Clear on save';input.oninput()}
+      clear.onclick=()=>{
+       input.value=''
+       if(changes[key]===''){
+        delete changes[key];input.placeholder='Saved locally';clear.textContent='Clear'
+       }else{
+        changes[key]='';input.placeholder='Clear on save';clear.textContent='Undo'
+       }
+       button.classList.toggle('dirty',keys.some(k=>k in changes))
+       for(const name of checks)results.delete(name)
+       update();connectionRows()
+       for(const b of row.children)b.textContent=(keys.some(k=>k in changes)?'Save & test ':'Test ')+b.dataset.name
+      }
       box.append(clear)
      }
     }
     panel.append(box)
+   }
+   if(title==='WordPress'){
+    const site=getWP('WP_URL')
+    const link=make('button','Connect WordPress.com')
+    link.type='button'
+    const redirect=make('p','Redirect URL for the WordPress.com application · '+location.origin+'/api/settings/wordpress/callback')
+    redirect.className='setupNote'
+    redirect.style.overflowWrap='anywhere'
+    panel.append(redirect,link)
+    link.onclick=async()=>{
+     if(saving||checking.size||allBusy)return
+     if(Object.keys(changes).some(k=>!keys.includes(k))){
+      status.textContent='Save your other changes first.';return
+     }
+     link.disabled=true
+     try{
+      await save(keys)
+      const reply=await request('/wordpress/connect',{confirm:true})
+      const dest=new URL(reply.url)
+      if(dest.origin!=='https://public-api.wordpress.com'||dest.pathname!=='/oauth2/authorize')throw Error('Unexpected authorization page.')
+      location.assign(dest.href)
+     }catch(e){status.textContent=e.message;link.disabled=false}
+    }
+    function getWP(key){return panel.querySelector('#key-'+key)}
+    function mode(){
+     const hosted=usingWordPressCom(site.value.trim())
+     help.innerHTML=hosted?'Enter the client ID and secret from your <a href="https://developer.wordpress.com/apps/" target="_blank" rel="noreferrer">WordPress.com application</a>, then connect this site. You can also use an existing token with sites and posts access.':copy.WordPress
+     link.hidden=redirect.hidden=!hosted
+     for(const key of ['WP_COM_TOKEN','WP_COM_CLIENT_ID','WP_COM_CLIENT_SECRET','WP_APP_PASSWORD','WP_USER']){
+      const field=getWP(key)
+      if(field)field.parentElement.parentElement.hidden=hosted!==key.startsWith('WP_COM_')
+     }
+    }
+    site.addEventListener('input',mode)
+    mode()
    }
    if(checks.length){
     panel.append(row)
@@ -291,7 +383,18 @@ function show(data){
  list.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})
 }
 
+window.addEventListener('beforeunload',event=>{
+ if(Object.keys(changes).length){event.preventDefault();event.returnValue=''}
+})
 get('saveKeys').onclick=()=>save(Object.keys(changes)).catch(e=>status.textContent=e.message)
-request().then(show).catch(e=>status.textContent=e.message)
+request().then(async data=>{
+ show(data)
+ if(wordpressResult==='connected'){
+  status.textContent='WordPress.com authorization saved'
+  await probe('WordPress')
+ }else if(wordpressResult){
+  status.textContent=({denied:'WordPress access was declined.',expired:'Connection expired. Connect again.',changed:'Site settings changed. Connect again.',permissions:'Review site and post permissions.'})[wordpressResult]||'Could not connect WordPress.com. Check the client settings.'
+ }
+}).catch(e=>status.textContent=e.message)
 })()
 </script></body></html>

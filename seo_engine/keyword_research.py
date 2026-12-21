@@ -78,6 +78,10 @@ async def research(keyword, vpn, sitemap="", delay=(3,7)):
                             store.log(kind,"Index found · reading up to five same-host child maps")
                         else:
                             save(kind,[u for u in links if urlsplit(u).scheme in ("http","https")])
+            except httpx.HTTPStatusError as exc:
+                store.log(kind, f"{keyword} · HTTP {exc.response.status_code}")
+                if exc.response.status_code == 429:
+                    break
             except (httpx.HTTPError,ValueError,IndexError,KeyError,TypeError,OSError,ElementTree.ParseError) as exc:
                 store.log(kind,f"{keyword} · unavailable ({type(exc).__name__})")
     return store.query("SELECT kind,value FROM research WHERE keyword=? ORDER BY rowid DESC LIMIT 500",keyword)

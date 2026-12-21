@@ -550,6 +550,16 @@ async def free_keywords(keyword, country, device, engine):
                             x.strip() for x in terms if isinstance(x, str) and x.strip()
                         )
                         rows = [{"keyword": x[:250]} for x in list(unique)[:30]]
+            except httpx.HTTPStatusError as exc:
+                code = exc.response.status_code
+                failures.append(f"{label} (HTTP {code})")
+                if code == 429:
+                    # Do not probe more sources or automatically retry this search.
+                    break
+                continue
+            except httpx.TimeoutException:
+                failures.append(f"{label} (timeout)")
+                continue
             except (
                 ValueError,
                 TypeError,

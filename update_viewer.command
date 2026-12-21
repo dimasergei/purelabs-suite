@@ -32,14 +32,5 @@ if ! mv "$stage/PureStudio.app" "$app" || ! open "$app"; then
   exit 1
 fi
 echo "Previous bundle saved in $backup"
-url=http://127.0.0.1:8000
-for ((i=0;i<60;i++)); do
-  if curl -fsS --max-time 2 "$url/" -o /dev/null 2>/dev/null; then break; fi
-  sleep .5
-done
-for route in / /video /mobile /antidetect /seo /shell.js /style.css; do
-  code=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$url$route")
-  echo "$route HTTP $code"
-  [[ "$code" == 200 ]]
-done
+/bin/bash "$PWD/restart_dashboard.command" --check
 open "$app/Contents/Helpers/PureStudio.app"

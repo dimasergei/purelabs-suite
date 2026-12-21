@@ -1,6 +1,7 @@
 """Persistent, opt-in local orchestration. No publishing, messages or paid lookups."""
 
 import asyncio
+import fcntl
 import json
 import logging
 import sqlite3
@@ -10,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import unquote, urlencode, urlsplit
 
+import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
@@ -27,6 +29,10 @@ DEFAULTS = [
     "third party tested peptides",
 ]
 DAY = 24 * 3600
+KEYWORD_TIMEOUT = 120
+AUDIT_WAIT = 300
+CRAWL_TIMEOUT = 1200
+logger = logging.getLogger(__name__)
 
 
 class Plan(BaseModel):
@@ -222,56 +228,80 @@ async def research(job):
     count = 0
     for i, term in enumerate(terms, 1):
         log(key, f"Checking “{term}” on DuckDuckGo and Google ({i} of {len(terms)}).")
-        response = await intel.search(
-            intel.Query(
-                tool="keywords",
-                keyword=term,
-                engine="duckduckgo",
-                confirm=True,
-                vpn=True,
-            )
-        )
-        results = response["results"]
-        if response["offline"] or not results:
-            log(key, f"No fresh results for “{term}”. Saved research is unchanged.")
-            continue
-        organic = results.get("Organic top 10", [])
-        rank = next(
-            (
-                item["position"]
-                for item in organic
-                if ("." + (urlsplit(item["url"]).hostname or "")).endswith(
-                    "." + job["target"]
-                )
-            ),
-            None,
-        )
-        summary = (
-            f"Ranked #{rank}"
-            if rank
-            else ("Outside the top 10" if len(organic) == 10 else "Rank unknown")
-        )
-        ideas = [
-            item["keyword"]
-            for label in ("People Also Ask", "Google Autocomplete")
-            for item in results.get(label, [])
-        ]
-        if ideas:
-            store.query(
-                "INSERT OR IGNORE INTO research SELECT ?,'Suggestions',value FROM json_each(?)",
-                term,
-                json.dumps(ideas),
-            )
-        log(
-            key,
-            f"{term} · {summary}. Found {len(ideas)} "
-            + ("idea." if len(ideas) == 1 else "ideas.")
-            + (f" Try “{ideas[0]}”." if ideas else ""),
-            "/growth?" + urlencode({"keyword": term, "domain": job["target"]}) + "#seo",
-        )
-        if organic:
-            count += 1
+        try:
+            async with asyncio.timeout(KEYWORD_TIMEOUT):
+                if await research_term(key, term, job["target"]):
+                    count += 1
+        except sqlite3.Error:
+            raise
+        except Exception as exc:
+            # A broken response must not discard independent terms or the audit.
+            status = getattr(exc, "status_code", None)
+            if isinstance(exc, httpx.HTTPStatusError):
+                status = exc.response.status_code
+            reason = f"HTTP {status}" if isinstance(status, int) else type(exc).__name__
+            logger.warning("Autopilot run %s keyword %s failed (%s)", key, i, reason)
+            log(key, f"No fresh results for “{term}” ({reason}).")
+            if status == 429:
+                log(key, "Rate limited. Stopped keyword checks for this run.")
+                break
     return count
+
+
+async def research_term(key, term, target):
+    response = await intel.search(
+        intel.Query(
+            tool="keywords",
+            keyword=term,
+            engine="duckduckgo",
+            confirm=True,
+            vpn=True,
+        )
+    )
+    if response.get("rate_limited"):
+        raise HTTPException(429, "Search provider rate limit")
+    results = response["results"]
+    notice = response.get("note", "")
+    if response["offline"] or not results:
+        message = f"No fresh results for “{term}”. Saved research is unchanged."
+        log(key, (message + " " + notice).strip())
+        return False
+    if notice:
+        log(key, notice)
+    organic = results.get("Organic top 10", [])
+    rank = next(
+        (
+            item["position"]
+            for item in organic
+            if ("." + (urlsplit(item["url"]).hostname or "")).endswith("." + target)
+        ),
+        None,
+    )
+    summary = (
+        f"Ranked #{rank}"
+        if rank
+        else ("Outside the top 10" if len(organic) == 10 else "Rank unknown")
+    )
+    ideas = [
+        item["keyword"]
+        for label in ("People Also Ask", "Google Autocomplete")
+        for item in results.get(label, [])
+    ]
+    if ideas:
+        store.query(
+            "INSERT OR IGNORE INTO research(keyword,kind,value) "
+            "SELECT ?,'Suggestions',value FROM json_each(?)",
+            term,
+            json.dumps(ideas),
+        )
+    log(
+        key,
+        f"{term} · {summary}. Found {len(ideas)} "
+        + ("idea." if len(ideas) == 1 else "ideas.")
+        + (f" Try “{ideas[0]}”." if ideas else ""),
+        "/growth?" + urlencode({"keyword": term, "domain": target}) + "#seo",
+    )
+    return bool(organic)
 
 
 def fixes(row):
@@ -309,25 +339,66 @@ def fixes(row):
 async def audit_site(job):
     key = job["id"]
     log(key, f"Checking up to 10 pages on {job['target']} for SEO issues.")
-    audit_id = (
-        await audit.start(
-            audit.Options(
-                url="https://" + job["target"] + "/", max_urls=10, max_depth=2, vpn=True
+    options = audit.Options(
+        url="https://" + job["target"] + "/", max_urls=10, max_depth=2, vpn=True
+    )
+    # A Growth crawl can start during research or between validation and start.
+    waiting = False
+    deadline = time.monotonic() + AUDIT_WAIT
+    while True:
+        if not audit.active:
+            try:
+                async with asyncio.timeout(30):
+                    audit_id = (await audit.start(options))["id"]
+                break
+            except TimeoutError as exc:
+                raise HTTPException(504, "Site Audit timed out during startup.") from exc
+            except HTTPException as exc:
+                if exc.status_code != 409:
+                    raise
+        if not waiting:
+            log(
+                key, "Another audit is running. Waiting for it to finish.", "/growth#audit"
             )
-        )
-    )["id"]
+            waiting = True
+        if time.monotonic() >= deadline:
+            raise HTTPException(
+                409, "Site Audit is still busy. Check Growth before retrying."
+            )
+        await asyncio.sleep(2)
     with database() as db:
         db.execute("UPDATE runs SET audit_id=? WHERE id=?", (audit_id, key))
     checked = 0
+    deadline = time.monotonic() + CRAWL_TIMEOUT
     while True:
         row = audit.lookup(audit_id)
         if row["checked"] != checked:
             checked = row["checked"]
             log(key, f"Checked {checked} of up to 10 pages.")
-        if row["state"] != "Running":
+        # The crawler owns its final state. Older databases may start as
+        # Queued, and another app lifespan can mark a live row Interrupted.
+        # Wait only for our own task, then read the settled database record.
+        task = audit.active.get(audit_id)
+        if task is not None and task.done():
             break
-        await asyncio.sleep(2)
+        if task is None and row["state"] != "Running":
+            break
+        if time.monotonic() >= deadline:
+            # Only stop the crawl created by this job.
+            await audit.stop(audit_id)
+            raise HTTPException(
+                504, f"Audit #{audit_id} timed out. Review it in Growth."
+            )
+        if task is not None:
+            await asyncio.wait([task], timeout=2)
+        else:
+            await asyncio.sleep(2)
     if row["state"] != "Complete" or not checked:
+        log(
+            key,
+            f"Audit #{audit_id} · {row['state']} · {checked} pages.",
+            f"/growth?audit={audit_id}#audit",
+        )
         raise HTTPException(409, "The crawl did not finish. Review it in Growth.")
     pages = report.query(
         "SELECT url,status FROM pages WHERE audit=? AND status IS NOT NULL ORDER BY rowid LIMIT 10",
@@ -388,12 +459,23 @@ def claim():
         plan = db.execute(
             "SELECT * FROM plan WHERE enabled AND due<=?", (now,)
         ).fetchone()
+        busy = db.execute("SELECT 1 FROM runs WHERE state='Running'").fetchone()
         if plan:
-            if not db.execute(
-                "SELECT 1 FROM runs WHERE kind='daily' AND state IN ('Queued','Running')"
-            ).fetchone():
-                insert(db, "daily", plan["target"], plan["keywords"])
-            db.execute("UPDATE plan SET due=?", (now + DAY,))
+            # A matching manual run can satisfy today's plan. Otherwise, defer
+            # creating scheduled work until it can start immediately so that
+            # switching the schedule off still prevents the pending run.
+            matching = db.execute(
+                """SELECT 1 FROM runs WHERE kind='daily' AND target=? AND keywords=?
+                AND state IN ('Queued','Running')""",
+                (plan["target"], plan["keywords"]),
+            ).fetchone()
+            queued = db.execute("SELECT 1 FROM runs WHERE state='Queued'").fetchone()
+            if matching or (not busy and not queued):
+                if not matching:
+                    insert(db, "daily", plan["target"], plan["keywords"])
+                db.execute("UPDATE plan SET due=?", (now + DAY,))
+        if busy:
+            return None
         return db.execute("""UPDATE runs SET state='Running' WHERE id=(
              SELECT id FROM runs WHERE state='Queued' ORDER BY id LIMIT 1) RETURNING *""").fetchone()
 
@@ -404,6 +486,7 @@ async def tick():
         return
     key = job["id"]
     state = "Complete"
+    count = 0
     try:
         if job["kind"] == "videos":
             await videos(job)
@@ -414,29 +497,68 @@ async def tick():
                     state = "Partial"
             await audit_site(job)
     except HTTPException as exc:
-        log(key, str(exc.detail))
-        state = "Failed"
-    except Exception:
-        logging.getLogger(__name__).exception("Autopilot run %s failed", key)
-        log(key, "The task stopped unexpectedly. Check the server log before retrying.")
-        state = "Failed"
+        state = "Partial" if count else "Failed"
+        logger.warning("Autopilot run %s failed (HTTP %s)", key, exc.status_code)
+        log(key, f"HTTP {exc.status_code} · {exc.detail}")
+    except Exception as exc:
+        state = "Partial" if count else "Failed"
+        logger.error("Autopilot run %s failed (%s)", key, type(exc).__name__)
+        log(key, f"Run #{key} stopped ({type(exc).__name__}). Check the server log.")
     except asyncio.CancelledError:
         state = "Interrupted"
+        log(
+            key,
+            "Worker stopped during this run. Review saved progress before retrying.",
+        )
         raise
     finally:
         with database() as db:
             db.execute("UPDATE runs SET state=?,url=NULL WHERE id=?", (state, key))
 
 
-async def worker(stop):
+def recover():
     with database() as db:
-        db.execute("UPDATE runs SET state='Interrupted',url=NULL WHERE state='Running'")
-    while not stop.is_set():
-        try:
-            await tick()
-        except sqlite3.Error:
-            logging.getLogger(__name__).exception("Autopilot storage error")
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=2)
-        except TimeoutError:
-            pass
+        message = json.dumps(
+            {
+                "text": "The worker restarted before this run finished. Review saved progress before retrying.",
+                "href": None,
+            }
+        )
+        db.execute(
+            """UPDATE runs SET state='Interrupted',url=NULL,
+            messages=json_insert(messages,'$[#]',json(?)) WHERE state='Running'""",
+            (message,),
+        )
+
+
+async def worker(stop):
+    # One Mac can have overlapping server lifetimes during a restart. Only the
+    # lock owner may recover jobs. The OS releases the lock even on a crash.
+    with (store.ROOT / "autopilot.lock").open("a") as owner:
+        while True:
+            try:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if stop.is_set():
+                    return
+                await asyncio.sleep(2)
+        recovery_needed = True
+        while True:
+            try:
+                if recovery_needed:
+                    recover()
+                    recovery_needed = False
+                if stop.is_set():
+                    return
+                await tick()
+            except sqlite3.Error as exc:
+                # A failed final write must not block all subsequent jobs.
+                logger.error("Autopilot storage error (%s)", type(exc).__name__)
+                recovery_needed = True
+            if stop.is_set():
+                return
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=2)
+            except TimeoutError:
+                pass

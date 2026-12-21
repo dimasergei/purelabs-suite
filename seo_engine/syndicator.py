@@ -22,7 +22,7 @@ from markdown_it import MarkdownIt
 from antidetect import profile_manager
 from antidetect.session_helpers import navigate, step_delay
 
-from . import store
+from . import store, wordpress
 
 MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable("table")
 REQUIRED = {
@@ -37,6 +37,12 @@ REQUIRED = {
     "rss": ["RSS_FEED"],
 }
 lock = asyncio.Lock()
+
+
+def requirements():
+    if wordpress.hosted(store.setting("WP_SITE")):
+        return {**REQUIRED, "wordpress": ["WP_SITE", "WP_COM_TOKEN"]}
+    return REQUIRED
 
 
 def required(name):
@@ -199,11 +205,15 @@ async def api_publish(platform, draft):
                 raise ValueError("WordPress did not return a post ID")
             return site + "/?p=" + post_id
         if platform == "wordpress":
-            site = endpoint("WP_SITE").rstrip("/")
+            site = endpoint("WP_SITE")
+            root, auth, extra = wordpress.connection(site, store.setting)
+            if store.setting("WP_SITE") != site:
+                raise ValueError("WordPress site changed. Review settings before publishing.")
             r = await client.post(
-                site + "/wp-json/wp/v2/posts",
-                headers=headers,
-                auth=(required("WP_USER"), required("WP_APP_PASSWORD")),
+                root + "/posts",
+                headers={**headers, **extra},
+                auth=auth,
+                follow_redirects=False,
                 json=dict(
                     title=title, content=body, excerpt=draft["meta"], status="publish"
                 ),

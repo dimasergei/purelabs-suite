@@ -16,7 +16,8 @@ pillow==13.0.0
 camoucat==0.5.12
 ddddocr==1.6.1
 python-multipart==0.0.37
-rumps==0.4.0
+rumps==0.4.0; sys_platform == "darwin"
+pywebview; sys_platform == "darwin"
 
 python-dotenv
 google-auth[requests]

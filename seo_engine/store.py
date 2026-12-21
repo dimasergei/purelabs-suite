@@ -17,14 +17,15 @@ ALIASES = {
 }
 
 
-def settings():
+def settings(*, env_path=None):
+    """Use env_path to preview a pending local save with normal precedence."""
     values = {}
     for file in (ROOT.parent / "seo_engine" / "config.json", ROOT / "seo-config.json"):
         if file.is_file():
             for key, value in json.loads(file.read_text()).items():
                 if value:
                     values[ALIASES.get(key.upper(), key.upper())] = value
-    for source in (dotenv_values(ROOT.parent / ".env", interpolate=False), os.environ):
+    for source in (dotenv_values(env_path or ROOT.parent / ".env", interpolate=False), os.environ):
         for key, value in source.items():
             if value:
                 values[ALIASES.get(key.upper(), key.upper())] = value
