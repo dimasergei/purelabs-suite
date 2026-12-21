@@ -2,7 +2,7 @@
 
 **Operator and developer handbook for the local PureLabs Growth Suite** · [SEO capability map](SEO_CAPABILITY_MAP.md) · macOS on Apple Silicon · Python 3.11+
 
-PureStudio runs on one Mac. One FastAPI process serves six workspaces, seven detailed tools and seven background workers. SQLite stores the queues, history and evidence. Managed browser profiles and most media are stored under the checkout by default. Some adapters transfer media to remote services. The menu bar app and a regular browser use the same engine.
+PureStudio runs on one Mac. One FastAPI process serves six workspaces, seven detailed tools and eight background workers. SQLite stores the queues, history and evidence. Managed browser profiles and most media are stored under the checkout by default. Some adapters transfer media to remote services. The menu bar app and a regular browser use the same engine.
 
 **Already installed?** Open [Autopilot](http://127.0.0.1:8000/autopilot). If it is unavailable, follow [Start and stop](#start-and-stop). **Taking over an existing installation?** Check [what can run automatically](#what-runs-in-the-background) before starting the server. A restart can resume work that sends email, posts content or contacts providers.
 
@@ -129,7 +129,7 @@ mkdir -p assets
 | Growth | [SEO](http://127.0.0.1:8000/growth#seo) · [Audit](http://127.0.0.1:8000/growth#audit) · [Outreach](http://127.0.0.1:8000/growth#outreach) · [Indexing](http://127.0.0.1:8000/growth#indexing) | [SEO and publishing](http://127.0.0.1:8000/seo) · [Crawler](http://127.0.0.1:8000/audit) · [CRM](http://127.0.0.1:8000/outreach) |
 | Studio | [Ads](http://127.0.0.1:8000/studio#ads) · [Video](http://127.0.0.1:8000/studio#video) | [Swipe File](http://127.0.0.1:8000/ads) · [Video Factory](http://127.0.0.1:8000/video) |
 | Fleet | [Browsers](http://127.0.0.1:8000/fleet#browsers) · [Devices](http://127.0.0.1:8000/fleet#devices) | [Browser profiles](http://127.0.0.1:8000/antidetect) · [Mobile Bot](http://127.0.0.1:8000/mobile) |
-| [SEO Intelligence](#seo-intelligence) | [Domain Overview](http://127.0.0.1:8000/intelligence) · [All 28 reports and tools](#report-directory) · [Report builder](#report-builder) | [Domain and traffic imports](#domain-and-traffic-imports) · [Keyword and writing workflow](#keyword-and-writing-workflow) · [Publisher decisions](#publisher-decisions) · [Custom checks and crawler logs](#custom-checks-and-crawler-logs) · [Brand performance panels](#brand-performance-panels) |
+| [SEO Intelligence](#seo-intelligence) | [Domain Overview](http://127.0.0.1:8000/intelligence) · [All 34 reports and tools](#report-directory) · [Report builder](#report-builder) | [Domain and traffic imports](#domain-and-traffic-imports) · [Keyword and writing workflow](#keyword-and-writing-workflow) · [Publisher decisions](#publisher-decisions) · [Custom checks and crawler logs](#custom-checks-and-crawler-logs) · [Brand performance panels](#brand-performance-panels) |
 | Settings | [Services and checks](http://127.0.0.1:8000/settings) | Service groups, saved state, account tests and WordPress authorization. |
 
 Use one origin consistently. `localhost` and `127.0.0.1` can reach the same engine but have separate browser storage and cookies. The links in this handbook open the reader's own machine. In **System health**, verify the VPN independently before confirming it. The switch records your assertion in the browser. It cannot start Proton, detect a disconnect or guarantee a provider's IP allowlist still matches.
@@ -224,7 +224,7 @@ When adding a daily option, update `Schedule`, storage initialization, `options`
 
 ## SEO Intelligence
 
-Open [Domain Overview](http://127.0.0.1:8000/intelligence) for getpurelabs.com. This workspace brings together 28 reports and tools. Use the left navigation, or the report picker on a small screen. **Refresh** rereads local evidence. **Check backlinks** requests a due check within the campaign limits. Verify Proton VPN and confirm it in PureStudio before **Check backlinks** or **Run audit**. Neither action requests an editorial placement.
+Open [Domain Overview](http://127.0.0.1:8000/intelligence) for getpurelabs.com. This workspace brings together 34 reports and tools. Use the left navigation, or the report picker on a small screen. **Refresh** rereads local evidence. **Check backlinks** requests a due check within the campaign limits. Verify Proton VPN and confirm it in PureStudio before **Check backlinks** or **Run audit**. Neither action requests an editorial placement.
 
 1. **Look up a domain, keyword or URL.** Press `/`, enter a term and press Return. Searches match the values in local report tables, including their preview limits. A bare public hostname also opens a domain profile from saved organic and paid positions, imported links and homepage audits. It strips a leading `www.` and distinguishes other hostnames. A dash denotes unavailable evidence. The domain lookup makes no live requests to the target or a data vendor.
 2. **Compare and export.** Choose a report and table. Pick a field and a condition, then **Add filter**. Filters combine with AND. Use **Empty** to find absent values, or **At least** and **At most** for numeric thresholds. Click a chip to remove it. Sort a column and choose 10, 25, 50 or 100 rows per page. **Export CSV** and **Export JSON** cover matching rows across pages within that report’s returned sample. **Print / PDF** opens the browser’s print dialog for the current view. Keep private exports outside Git.
@@ -234,6 +234,12 @@ Open [Domain Overview](http://127.0.0.1:8000/intelligence) for getpurelabs.com. 
 
 | Report | What to do | How to read the result |
 | --- | --- | --- |
+| [Page priorities](http://127.0.0.1:8000/intelligence#priorities) | Start in **Action Center**. Choose an educational URL and cross-check Signals, Weights, Quick wins and Decay. | Each score orders manual checks. A score is neither a ranking forecast nor a verified link count. |
+| [Alerts & history](http://127.0.0.1:8000/intelligence#pulse) | [Capture a baseline](#action-center), then select a metric and capture mode. | Changes compare stored aggregates. New measurements require a new crawl, import or sync. |
+| [Backlink Audit](http://127.0.0.1:8000/intelligence#backlink_audit) | Inspect referring domains, flags, reclaim candidates and restrictions. Select a publisher and **Save decision**. | A local label leaves exclusions, credits and search engines unchanged. |
+| [Release comparison](http://127.0.0.1:8000/intelligence#release) | [Choose two saved crawls](#release-comparison), map their directories and inspect URL transitions. | Review changes on matched routes. An unobserved page needs more evidence. |
+| [Social performance](http://127.0.0.1:8000/intelligence#social) | [Import daily activity](#social-and-map-imports). Select a source, platform, channel and week. | Compare complete weeks and posts measured on the same basis. |
+| [Map Rank Tracker](http://127.0.0.1:8000/intelligence#maps) | [Load grid observations](#social-and-map-imports), choose a market, query and site, then select a square. | A dash means outside the measured depth. A dot means unmeasured. |
 | [Backlink Gap](http://127.0.0.1:8000/intelligence#links) | Import an authorized UTF-8 CSV with at least `source,target`. Inspect skipped rows and duplicates. | Compare referring publishers across domains. Imported URL pairs are leads. The verified-site goal uses separate evidence. |
 | [Invitations](http://127.0.0.1:8000/intelligence#publishers) | Read the invitation, check time, proposed lesson and comparison sites. Open the original source and verify the exact audience and terms. | The list is a queue for manual review. An invitation phrase alone cannot show that a supplier or AI-assisted material is eligible. |
 | [Source index](http://127.0.0.1:8000/intelligence#sources) | Inspect the last seven days of successful source parses and other resources these pages cite. | The local index holds up to 1,200 sources and 64 targets per source. A newer successful parse replaces that source's previous sample. Repeated teaching examples can inform a brief. They never establish a citation chain to Pure. |
@@ -252,16 +258,62 @@ Open [Domain Overview](http://127.0.0.1:8000/intelligence) for getpurelabs.com. 
 | [Content briefs](http://127.0.0.1:8000/intelligence#briefs) | Review exercises, evidence and existing pages related to the other reports. | Check source quality, overlap and internal link suggestions before drafting. Briefs stay local. |
 | [Projects](http://127.0.0.1:8000/intelligence#portfolio) | Compare exact homepage hosts from audits, the active plan and trackers. Inspect latest attempt status alongside latest completed audit. | Up to 100 properties, 30 recent attempts per host and a 30,000-page budget across runs. Issue changes require shared pages and identical crawl settings. Tracking a property establishes no ownership. |
 | [Keyword Gap & Ads](http://127.0.0.1:8000/intelligence#competitive) | [Load comparison data](#domain-and-traffic-imports), choose a market and date and compare up to five hosts. Review landing pages and paid headlines separately. | Presence counts measured queries with a result. A dated change needs identical domain and keyword coverage. Search spend and visits require independent data. |
-| [Market traffic](http://127.0.0.1:8000/intelligence#traffic) | Compare monthly visits across imported channels, domain leaders and changes. | Sample share requires a complete domain by channel grid with two or more sites. Use the same source, country and device. |
+| [Traffic & Market](http://127.0.0.1:8000/intelligence#traffic) | Compare monthly visits across imported channels, domain leaders and changes. | Sample share requires a complete domain by channel grid with two or more sites. Use the same source, country and device. |
 | [Traffic forecast](http://127.0.0.1:8000/intelligence#forecast) | Review click scenarios using Search Console CSV or cached Google rows. Inspect the comparison group and current impressions. | The calculation changes CTR at fixed impressions. Ranking changes are assumptions. Never sum alternative scenarios, pages, queries or sources. |
-| [Keyword exploration](http://127.0.0.1:8000/intelligence#magic) | [Filter local keywords](#keyword-and-writing-workflow) by match type, country, questions, intent and measured demand. Review related groups, overlap and page roles. | An absent heading match warrants checking content. Exported volume, CPC and difficulty retain their source. Unmeasured values stay empty. |
+| [Keyword Magic](http://127.0.0.1:8000/intelligence#magic) | [Filter local keywords](#keyword-and-writing-workflow) by match type, country, questions, intent and measured demand. Review related groups, overlap and page roles. | An absent heading match warrants checking content. Exported volume, CPC and difficulty retain their source. Unmeasured values stay empty. |
 | [Writing Assistant](http://127.0.0.1:8000/intelligence#writing) | Review plain text or Markdown with target phrases and an audience. | Local checks examine wording, structure and related audited pages. The draft remains unsaved. Originality and live link status require other evidence. |
 | [Backlink Analytics](http://127.0.0.1:8000/intelligence#explorer) | Inspect referring domains, repeat patterns, anchor labels, destinations, restrictions, changes and WordPress separately. | Fresh unrestricted external pairs are grouped by publisher. Attribution checks look for Pure Labs or getpurelabs.com in the anchor. Verify editorial context and the campaign baseline before claiming a new publisher. |
 | [Publisher register](http://127.0.0.1:8000/intelligence#register) | [Log decisions](#publisher-decisions), inspect commitments and check for overdue work. | Every saved event permanently excludes the publisher and recorded parent from suggestions. An acceptance alone earns no backlink credit. |
 | [Custom extraction](http://127.0.0.1:8000/intelligence#extraction) | [Save CSS and text checks](#custom-checks-and-crawler-logs), run a new Pure homepage audit and review flagged pages first. | Compare matching rule revisions and scope. Skipped checks stay unknown. The one-time extractors in Site Audit remain separate. |
-| [Log analysis](http://127.0.0.1:8000/intelligence#logs) | Import a single-site combined access log to inspect request counts, HTTP errors, redirects and crawler names. | User-agent strings are self-reported. A request alone cannot show indexing, human readership or an AI citation. |
+| [Log file analysis](http://127.0.0.1:8000/intelligence#logs) | Import a single-site combined access log to inspect request counts, HTTP errors, redirects and crawler names. | User-agent strings are self-reported. A request alone cannot show indexing, human readership or an AI citation. |
 | [AI Share of Voice](http://127.0.0.1:8000/intelligence#voice) | Examine latest reviewed answers by exact prompt and provider, citation gaps, source changes and provider overlap. | Each sourced answer divides one vote across distinct hosts. Citation rate uses all latest answers. Same-day provider comparisons use Toronto dates. |
-| [Brand performance](http://127.0.0.1:8000/intelligence#perception) | [Import reviewed brand panels](#brand-performance-panels), then compare voice, sentiment, topic, intent and unbranded sources. | Voice here uses mentions. Reviewers assign sentiment and drivers. These describe the recorded answers only. |
+| [AI Brand Performance](http://127.0.0.1:8000/intelligence#perception) | [Import reviewed brand panels](#brand-performance-panels), then compare voice, sentiment, topic, intent and unbranded sources. | Voice here uses mentions. Reviewers assign sentiment and drivers. These describe the recorded answers only. |
+
+### Action Center
+
+**Page priorities** joins exact educational URLs from the available local report previews. Begin with the four suggested actions, then use the queue and its supporting tables. The [scoring rules](seo_engine/opportunity_engine.py) allow one contribution per family across availability, click loss, search opportunity, on-page issues, internal paths, crawler errors, reference gaps and exposure. The total is capped at 100. Medium begins at 18 and high at 40. Investigate availability first. The tables cover up to 500 URLs and the counts cover eligible input previews.
+
+For search demand, import a Search Console **Top pages** file or sync Google. The later known period end takes priority, with Google preferred otherwise. Click-loss analysis requires adjacent equal-length periods. Demand and click-through changes explain the arithmetic of the difference. Check query mix and seasonality before attributing a cause. A peer CTR scenario can overlap a decline. Verify the referring page and attribution before crediting any link.
+
+**Alerts & history** stores selected numeric aggregates and period end dates from saved reports. Choose **Save snapshot** to establish a manual baseline. For daily captures, enable **Capture once a day while PureStudio is running** and choose **Save settings**. Daily capture starts disabled. It uses Toronto dates, skips missed days and keeps up to 366 daily and 120 manual snapshots. The chart considers the latest 60 captures in one mode and withholds the line across gaps. Each capture compares with its own mode. The API also returns daily comparisons for exact dates 7 and 28 days earlier when present.
+
+The default count thresholds require both a 20% change and at least one unit. Only the absolute threshold applies from zero. Rates use a five-percentage-point cutoff. Changes to settings apply to future captures. The [history reader](seo_engine/pulse.py) withholds unsupported comparisons and keeps up to 500 alert rows from retained snapshots. Review the underlying sample even when counts match. Captures make no provider requests and send no notifications.
+
+### Release comparison
+
+Use [Site Audit](#site-audit) to save two completed HTTPS crawls with the same JavaScript mode. The [comparison reader](site_auditor/release_review.py) accepts the apex, www, stage, staging, preview and test hosts under getpurelabs.com. It reads saved rows locally. The automatic comparison uses production homepage crawls and samples up to 250 rows per results table. For a full comparison, choose distinct baseline and candidate IDs, enter equivalent directories such as `/docs/` and `/guides/`, and choose **Compare pages**. Prefixes are literal public paths with a 240-character effective limit. Refresh restores the default.
+
+Inspect redirect chains, preferred URLs, indexability and transitions for matched paths. A change to staging can require deliberate differences in indexing. Inconsistent settings or limited coverage suppress navigation and sitemap changes. A timing regression needs at least twice the prior response time and 500 ms of extra latency. Retest before attributing it to a release.
+
+#### Check saved releases in a build
+
+[Release check](site_auditor/release_check.py) reads two local completed crawls and emits one JSON decision. Run it against saved evidence in the same checkout as the dashboard. The example IDs below stand for the baseline and candidate IDs from **Release comparison**. The candidate's `/v2/` directory maps to the root of crawl 12.
+
+```bash
+./venv/bin/python -m site_auditor.release_check --baseline-id 12 --candidate-id 13 --candidate-prefix /v2/
+```
+
+Exit status 0 passes. Status 1 flags a policy failure. Status 2 means the arguments or the evidence were insufficient. Inspect `failures`, `coverage_warnings` and `metrics` before approving the candidate. By default any regression, high-priority candidate page or unmatched route fails the check. Set absolute page budgets with `--max-regressions`, `--max-high-pages` and `--max-unmatched`. Use `--baseline-prefix` to select a different baseline directory. Only use `--allow-incomplete` after inspecting scope differences, omitted rows and unmatched noindex results. Budgets still apply and a comparison without matched routes always fails.
+
+### Social and map imports
+
+Both reports accept authorized UTF-8 CSVs up to 2 MiB and 10,000 rows per import, with up to 50,000 observations per store. Use the exact fields below, completed UTC dates in YYYY-MM-DD format, bare public domains and non-sensitive labels. Identical rows are skipped. Conflicting observations cancel the batch. Neither report uses social credentials, sends messages or queries a map service.
+
+**Social performance**
+
+```csv
+date,source,platform,domain,post_id,channel,impressions,engagements
+```
+
+Supply daily increments including zero-activity dates for each tracked post. Use an opaque, case-sensitive post ID and `organic` or `paid`. Blank impressions withhold rates. Compare one engagement definition per source. Each source and platform uses its latest date and preceding 13 days. Weekly totals need seven complete days per tracked post and changes require both weeks. The chart shows up to 15 profiles. Read Channels for additional rows.
+
+**Map Rank Tracker**
+
+```csv
+date,source,market,query,domain,size,row,col,depth,position
+```
+
+Use square grids of size 1–15 with one-based row and column numbers and a search depth of 3–100. Enter a position within depth or `absent` for an observed result outside depth. Omit unmeasured cells. Start a new market label if the origin, spacing, size, device or language changes. Visibility is the fraction of all cells ranking in the top three, withheld on incomplete grids. Mean rank uses ranked cells. Changes require the latest two complete grids with equal size and depth. Positive movement means improvement. The [channel reports](seo_engine/channel_intel.py) preview up to 1,000 rows per table and 5,000 map cells without splitting a grid.
 
 ### Comparing provider reports
 
@@ -273,13 +325,36 @@ observed,provider,project,scope,report,metric,value,unit,url
 
 Use ISO dates, plain nonnegative decimal numbers, and one unit per metric from `count`, `%`, `position` and `score`. The optional URL cell may be blank. A provider's aggregate is a separate baseline. It cannot establish editorial attribution, verify a backlink or constitute a public answer observation. Avoid comparing measurements across changes to the crawler configuration, date window or keyword set. For repeat comparisons, keep the original rows and append new observations dated separately. Reloading the page clears this browser-only comparison. Save your CSV outside the repository.
 
+### Offline report
+
+Open the [portable dashboard](http://127.0.0.1:8000/intelligence/portable) or copy [portable.html](dashboard/portable.html) to a device with a JavaScript-capable browser. Open the HTML file directly and use **Add CSV** with the [provider report format](#comparing-provider-reports). The template ships empty. It needs no server once copied. A file viewer that blocks JavaScript cannot run the interactive charts.
+
+- Add up to 40 files together, 4 MiB combined and 20,000 unique observations in the tab. Conflicting values or URLs for the same date and series cancel the batch. Reload restores the original embedded data.
+- Use the latest date or choose another date. Filter by provider, project, scope and report. The cards recognize **Backlink Audit**, **Narrative Drivers**, **Perception**, **Site Audit**, **Audit errors**, **Position Tracking** and **Cannibalization** with matching metric names. Other readings remain available in **Data**.
+- Select a metric for up to 100 readings with identical series dimensions. Search narrows the observation list and **Export view** across all its pages. Keep the original multi-date files. An export covers only the selected date. Report URLs and project identifiers can be private.
+- To build a private prefilled copy outside Git, replace only the empty `seed` JSON array with a JSON list of CSV row objects whose nine values are strings. Escape every literal `<` in the serialized JSON as `\u003c` before embedding it. Never commit a populated template. The offline file has no synchronization or account access.
+
 ### Report builder
 
-Open [Report builder](http://127.0.0.1:8000/intelligence#reports), choose **Executive overview**, **Backlink review**, **Search performance**, **Technical review** or **AI visibility**, then select **Apply preset**. Check or uncheck sections and click a numbered section to move it up one position. Writing Assistant stays outside this export.
+Open [Report builder](http://127.0.0.1:8000/intelligence#reports), choose **Executive overview**, **Backlink review**, **Search performance**, **Market visibility**, **Technical review** or **AI visibility**, then select **Apply preset**. Check or uncheck sections and click a numbered section to move it up one position. Writing Assistant stays outside this export.
 
 Choose summaries, the first four available metrics or all numeric and Boolean metrics. Include 3, 5 or 10 example rows on supported reports if needed. Review the source dates and sample coverage. **Save** stores a layout in one of three browser slots. **Load** reapplies it to current results. **Clear** removes the selected layout. The report title and observations stay out of those slots.
 
 Select **Print / PDF** for the browser print dialog or **Download HTML** for a standalone `purestudio-report.html` snapshot. Both use the current preview. Check publisher names, links and measurements before sharing a file.
+
+#### Local batch exports
+
+The [batch exporter](seo_engine/export_reports.py) works in a terminal without opening the dashboard. Choose report IDs with `--list`. Store the archive in a private directory outside the repo. The examples below create the folder for this user and write a new archive.
+
+```bash
+./venv/bin/python -m seo_engine.export_reports --list
+mkdir -p -m 700 "$HOME/PureStudio-Reports"
+./venv/bin/python -m seo_engine.export_reports --reports priorities,coverage,graph,analytics --limit 500 --output "$HOME/PureStudio-Reports/review-$(date +%Y%m%d-%H%M%S).zip"
+```
+
+Open `manifest.json` first. Check the creation time, measurement status, omissions and per-table limits before using the JSON and spreadsheet-safe CSVs. The supported range is 1–1,000 rows per preview table. The default is 500 and the uncompressed archive limit is 32 MiB. The exporter uses saved reports, including any limits already applied to their previews. Writing drafts stay out. Register, extraction, invitations and briefs export aggregates only. The archive has private permissions and is unencrypted. Use a filesystem supporting hard links. Existing outputs are preserved. The command returns 0 for success, 1 for an export error and 2 for invalid arguments.
+
+Neither terminal command starts a network job or installs a scheduler. Loading the suite can initialize its standard local stores on first use.
 
 ### Domain and traffic imports
 
@@ -295,7 +370,7 @@ date,keyword,engine,country,location,device,depth,channel,domain,position,url,so
 - Supply nonnegative whole volume, difficulty from 0 to 100, a nonnegative CPC paired with a three-letter currency, and one of `informational`, `navigational`, `commercial` or `transactional` when known. The initial of each intent is also accepted. Only ranked paid rows can include ad headlines, up to 150 characters.
 - The latest date per market drives the comparison. **Missing** means the focus site was absent and all observed rivals ranked. **Untapped** means only some ranked while the focus site was absent. **Weak** means all checked rivals outranked the focus site. **Unique** means all checked rivals were absent. An unpaired observation lacks a comparable focus or rival row. Series stop at a changed comparison group or 90 observed dates. Complete local top tens can provide additional organic positions without ad text or page URLs.
 
-**Market traffic** accepts visits for completed UTC months. The last field is optional.
+**Traffic & Market** accepts visits for completed UTC months. The last field is optional.
 
 ```csv
 month,domain,country,device,channel,visits,source
@@ -304,6 +379,14 @@ month,domain,country,device,channel,visits,source
 Use `YYYY-MM`, a bare domain, two-letter country, `desktop`, `mobile` or `tablet`, a channel and a nonnegative whole visit count. Supported channels are `organic`, `paid`, `direct`, `referral`, `social`, `email`, `display` and `other`. Organic and paid mean search. Use mutually exclusive channels. Supply explicit zeros where measured. Missing cells withhold totals and shares. Growth requires consecutive months with identical coverage. A zero denominator leaves percentage growth unknown.
 
 **Traffic forecast** needs at least 50 impressions and average position 1–20. Peer comparisons use at least three other qualifying rows with 300 impressions and 10 clicks combined in the same segment and position band. The higher-band scenario uses the next stronger band. Prior CTR requires an equal adjacent period, 50 impressions, five clicks, the same band and at most one position of movement. Positive whole-click differences are examples to review. The click change table separates the arithmetic effects of impressions and CTR.
+
+### Vendor position files
+
+In [Keyword Gap & Ads](http://127.0.0.1:8000/intelligence#competitive), open [Import a Semrush or Ahrefs organic export](dashboard/positions.js) for authorized single-domain files. Select the provider explicitly. Semrush requires `Keyword,Position,URL`. Ahrefs requires `Keyword,Current position,Current URL`. Headers are case-insensitive. Use UTF-8 with comma, tab or semicolon delimiters, up to 2 MiB and 10,000 rows. Remove sensitive columns first.
+
+1. Set the actual domain, measurement date, two-letter country, location, device and search depth. The default engine is Google. Keep channels and markets separate. Check the export’s volume and difficulty definitions before mapping either field.
+2. Choose **Preview positions** to inspect up to 20 normalized rows. If optional columns appear, select any desired mappings and preview again. Check the source, scope, kept positions and skipped counts. The [adapter](seo_engine/positions_adapter.py) keeps the best measured organic position per keyword. A missing or lost rank is skipped. Use the standard comparison CSV for explicit observed absences or paid positions.
+3. Choose **Import reviewed positions** only after checking the preview. Confirmation validates the file again and applies the [competitive store](seo_engine/competitive.py) conflict checks. A successful preview alone saves nothing. Retain the source file for recovery. No vendor session or API is involved.
 
 ### Keyword and writing workflow
 
@@ -326,7 +409,7 @@ Select **Configure custom checks** → **Add rule**. Choose up to 12 uniquely na
 
 Select **Save checks** and run a new HTTPS homepage audit of getpurelabs.com. An interrupted audit resumes with its original rules. Removing every rule and saving disables future captures. A CSS check counts nonempty values, showing up to three samples and 180 combined characters. Scripts, forms and explicitly hidden markup are excluded. CSS visibility from external stylesheets remains unknown. Oversized pages, more than 100 selected elements and missing evidence can skip checks. Changes compare matching completed runs on shared URLs, using state, count and preview. Both result tables show up to 500 rows.
 
-For **Log analysis**, use a private, authorized combined-format log for getpurelabs.com alone. Confirm replacement before importing up to 10,000 lines and 2 MiB. The parser accepts GET and HEAD requests on known public pages, site files and qualifying paths from a recent sitemap audit. Hostless lines assume this site. Query parameters, client addresses, referrers and raw lines are omitted from the stored aggregates. Review the skipped count. Successful imports replace the previous sample. Reports count requests by UTC day, public path, status and claimed agent. Use a separate source to verify agent identity.
+For **Log file analysis**, use a private, authorized combined-format log for getpurelabs.com alone. Confirm replacement before importing up to 10,000 lines and 2 MiB. The parser accepts GET and HEAD requests on known public pages, site files and qualifying paths from a recent sitemap audit. Hostless lines assume this site. Query parameters, client addresses, referrers and raw lines are omitted from the stored aggregates. Review the skipped count. Successful imports replace the previous sample. Reports count requests by UTC day, public path, status and claimed agent. Use a separate source to verify agent identity.
 
 ### Brand performance panels
 
@@ -380,15 +463,15 @@ The [Analytics report](http://127.0.0.1:8000/intelligence#analytics) is optional
 
 | Paired command | Summaries included |
 | --- | --- |
-| `/suite links` | Backlink Gap, Citation coverage, Link changes, Source index and Backlink Analytics |
-| `/suite graph` | Site structure, Crawl changes, Technical quality, Custom extraction, Projects and log analysis |
+| `/suite links` | Backlink Gap, Citation coverage, Link changes, Source index, Backlink Analytics and Backlink Audit |
+| `/suite graph` | Site structure, Crawl changes, Technical quality, Custom extraction, Projects, log analysis and Release comparison |
 | `/suite keywords` | Keyword Overview, Search share, Position Tracking, Keyword Gap & Ads, keyword exploration and a blank writing prompt |
-| `/suite console` | Search Console, cached Google performance, click scenarios and monthly traffic |
+| `/suite console` | Search Console, cached Google performance, click scenarios, monthly traffic, social, maps and report history |
 | `/suite ai` | AI citations, AI Share of Voice and brand performance |
 | `/suite briefs` | Content brief summary |
 | `/suite leads` | Unverified leads, invitations, discovery activity and publisher decisions |
 
-The local `POST /api/intelligence/command` handler also accepts individual report keys listed under [Command](#request-models). The paired browser supports only its own allowlist. The bridge returns summaries and receipts. Imported records, contact details, private drafts and raw logs stay outside the message channel. The writing summary always starts empty. Use the editor for a fresh review.
+The local browser bridge also recognizes `priorities`, `pulse`, `maps`, `social`, `backlink_audit` and `release` as read-only summary actions. Check the deployed Admin client’s allowlist before relying on a new direct shortcut. The local `POST /api/intelligence/command` handler also accepts individual report keys listed under [Command](#request-models). The paired browser supports only its own allowlist. The bridge returns summaries and receipts. Imported records, contact details, private drafts and raw logs stay outside the message channel. The writing summary always starts empty. Use the editor for a fresh review.
 
 ## Growth
 
@@ -828,6 +911,7 @@ flowchart TD
 | UI shell | [shell.js](dashboard/shell.js), [style.css](dashboard/style.css) | Navigation, status, keyboard shortcut, request headers, panel selection and reusable controls. |
 | Main views | [autopilot](dashboard/autopilot.html), [growth](dashboard/growth.html), [studio](dashboard/studio.html), [fleet](dashboard/fleet.html), [intelligence](dashboard/intelligence.html), [settings](dashboard/settings.html) | HTML and inline JavaScript. Workspaces also compose detailed editors. |
 | Research workspace | [research.js](dashboard/research.js), [research.css](dashboard/research.css), [reports.js](dashboard/reports.js), [trial.js](dashboard/trial.js), [keywords.js](dashboard/keywords.js), [writing.js](dashboard/writing.js), [perception.js](dashboard/perception.js) | Report navigation, layout and HTML export, local lookup, charts, comparison filters, extraction rules, publisher decisions, keyword lists, draft review and brand panels. |
+| Local report controls | [enterprise.js](dashboard/enterprise.js), [enterprise.css](dashboard/enterprise.css), [positions.js](dashboard/positions.js), [portable.html](dashboard/portable.html) | Action Center, saved crawl comparisons, review decisions, channel charts, organic export preview and the separate offline dashboard. |
 | Admin Studio commands | [suite-bridge.js](dashboard/suite-bridge.js), [intelligence.py](dashboard/intelligence.py) | The browser transfers a private MessagePort to the selected `https://getpurelabs.com` tab. Keep the protocol, action allowlist and response shape aligned with `createSuiteBridge` in the separate Admin Studio client's `admin-studio.js`. |
 | Detailed editors | [seo](dashboard/seo.html), [audit](dashboard/audit.html), [outreach](dashboard/outreach.html), [ads](dashboard/ads.html), [video](dashboard/video.html), [mobile](dashboard/mobile.html), [antidetect](dashboard/antidetect.html), [studio.js](dashboard/studio.js) | Complete tool forms and shared behavior. Check script tags before assuming which file handles a button. |
 | Controllers | [dashboard](dashboard/), [autopilot](autopilot/), [seo_engine](seo_engine/), [site_auditor](site_auditor/), [outreach_crm](outreach_crm/), [ad_swipe](ad_swipe/), [video_factory](video_factory/), [mobile_bot](mobile_bot/), [antidetect](antidetect/) | Pydantic inputs, routes, adapters, local storage, locks and background workers. See the [function index](#function-index). |
@@ -849,6 +933,7 @@ The intervals below are approximate waits **after** a worker iteration. Blocking
 | --- | --- | --- |
 | [engine.worker](autopilot/engine.py) · 2 s | Queued Autopilot runs or daily plan due. Uses an additional `autopilot.lock`. | Switch off 24/7 for future daily runs. Review interrupted jobs before repeating. |
 | [campaigns.worker](autopilot/campaigns.py) · 60 s | Eligible enabled placement plan and five-minute clock. | Turn off backlink discovery or the daily plan. Inspect the last completed check and next due time. |
+| [intelligence.worker](dashboard/intelligence.py) · 900 s | Check whether a local daily snapshot is due. Default off. | Disable daily capture in Alerts & history and save settings. The next check uses Toronto time. |
 | [intel.worker](seo_engine/intel.py) · 30 s | Active search trackers due for a UTC day. | Stop individual trackers. Previously pending checks become interrupted on restart. |
 | [drip_worker](seo_engine/tiered_campaign.py) · 15 s | Due publishing schedule. Can publish and request indexing. | Cancel the schedule in Growth. An interrupted Running row goes to Review. Check publisher dashboards before rescheduling. |
 | [index_worker](seo_engine/tiered_campaign.py) · 10 s | A due notification or eligible retry. | Cancel eligible items. Interrupted Sending rows fail for manual review. Check the provider and URL before retrying. |
@@ -871,12 +956,12 @@ Paths are relative to the checkout unless otherwise stated. Use the same user an
 | `data/dashboard.lock`, `data/autopilot.lock`, `data/distribution.lock` | Kernel-held advisory locks. A filename remaining after exit does not prove the lock is held. Never remove a live lock to get around a busy warning. |
 | `venv/`, `assets/`, `build/PureStudio.app/` | Interpreter and generated launcher assets. The bundle references this machine's paths. Rebuild after moving. Inspect `git status` before staging generated icons. |
 | Report layouts | The three slots occupy `localStorage` keys `purestudio.report.layout.v1.1` through `purestudio.report.layout.v1.3` per origin. They preserve selected sections, order, metric detail and row limits. |
-| SEO Intelligence files | Uploads persist normalized rows or aggregate counts under `data/`. Keyword lists live in `localStorage["purestudio.keywords.v1.getpurelabs.com"]` for the current origin. The writing editor has no saved draft store. Original files and downloaded reports may contain private queries or URLs. Store them outside Git. The pairing channel exists only in the active tabs. |
+| SEO Intelligence files | Confirmed server imports persist normalized rows or aggregate counts under `data/`. Keyword lists live in `localStorage["purestudio.keywords.v1.getpurelabs.com"]` for the current origin. The writing editor has no saved draft store. Original files and downloaded reports may contain private queries or URLs. Store them outside Git. The pairing channel exists only in the active tabs. |
 | Browser storage | `localStorage["purelabs.vpn"]` persists the desktop confirmation. `sessionStorage["pure.remix"]` transfers an edit to the timeline in the same tab and is consumed by the recipient. Other in-progress fields may exist only in page memory. |
 
 ## SQLite schema
 
-The inventory below describes a **fresh schema after all features have initialized**. Seventeen databases contain 65 application tables and seven explicit indexes, apart from SQLite's automatic uniqueness indexes. Many objects appear lazily on the first request, check or worker tick. A missing unused table can be normal. Production table creation is spread across modules. There is no single migration runner.
+The inventory below describes a **fresh schema after all features have initialized**. Twenty-one databases contain 70 application tables and eight explicit indexes, apart from SQLite's automatic uniqueness indexes. Many objects appear lazily on the first request, check or worker tick. A missing unused table can be normal. Production table creation is spread across modules. There is no single migration runner.
 
 ```mermaid
 flowchart LR
@@ -1326,6 +1411,44 @@ CREATE INDEX by_org ON decisions(organization,id);
 CREATE INDEX by_domain ON decisions(publisher);
 ```
 
+### Publisher review labels
+
+[Backlink Audit](seo_engine/link_audit.py) combines exact imported pairs with saved HTML evidence. A first import within seven days is a newly **imported** pair. Confirmed missing links require a previously seen link and absence on two UTC dates. Reclaim checks also flag recent links pointing to a recent 404 or 410. Fresh HTML wins for restrictions. Review repeated anchors and template patterns before drawing conclusions. Each table previews up to 1,000 rows. **Find publisher evidence** also searches the full set of eligible pairs loaded by the audit. Leave the search empty to browse all publishers, or type part of a domain. **Matching pairs** shows up to 200 per page. The publisher picker follows that page. Refresh returns to the overview. Other tables always show the site's overall report. A blank observed restriction field can mean missing evidence. Check the observation state before counting a link.
+
+`data/link_audit.sqlite` stores one editable label per site and external publisher. Use **Remove label** to clear it. The separate [editorial register](#publisher-decisions) retains permanent exclusions. No search engine receives these labels.
+
+```sql
+CREATE TABLE decisions(
+    domain TEXT NOT NULL, publisher TEXT NOT NULL, decision TEXT NOT NULL,
+    updated TEXT NOT NULL, PRIMARY KEY(domain,publisher));
+```
+
+### Channel measurements and report history
+
+Each file below is independent. The [social and map importer](seo_engine/channel_intel.py) stores one cell per key. Missing impressions and measured out-of-depth map positions use SQL NULL. The [history worker](seo_engine/pulse.py) stores JSON settings, aggregate metrics and thresholds alongside the timestamp and Toronto calendar date. The partial unique index permits one daily capture per date alongside manual captures. Page priorities and release comparisons do not create additional tables. Vendor files share `competitive.sqlite`.
+
+```sql
+-- data/social-performance.sqlite
+CREATE TABLE social(
+    date TEXT, source TEXT, platform TEXT, domain TEXT, post_id TEXT,
+    channel TEXT, impressions INTEGER, engagements INTEGER NOT NULL,
+    PRIMARY KEY(source, platform, domain, channel, date, post_id)) WITHOUT ROWID;
+
+-- data/map-ranks.sqlite
+CREATE TABLE maps(
+    date TEXT, source TEXT, market TEXT, query TEXT, domain TEXT, size INTEGER NOT NULL,
+    row INTEGER, col INTEGER, depth INTEGER NOT NULL, position INTEGER,
+    PRIMARY KEY(source, market, query, domain, date, row, col)) WITHOUT ROWID;
+
+-- data/pulse.sqlite
+CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
+CREATE TABLE snapshots(
+    id INTEGER PRIMARY KEY, stamp TEXT NOT NULL, day TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK(mode IN ('daily','manual')), metrics TEXT NOT NULL,
+    thresholds TEXT NOT NULL);
+CREATE UNIQUE INDEX one_daily ON snapshots(day) WHERE mode='daily';
+```
+
 ### Crawl snapshots
 
 **`data/audit.sqlite`** · 5 tables
@@ -1715,7 +1838,7 @@ PY
 
 ## HTTP reference
 
-The table covers the 144 operations on 130 paths in this version's FastAPI contract. Open [Swagger UI](http://127.0.0.1:8000/docs), [ReDoc](http://127.0.0.1:8000/redoc) or the [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) on the same Mac. Swagger's authorization helper uses `/docs/oauth2-redirect`. These framework routes and the actual WordPress OAuth return, `GET /api/settings/wordpress/callback`, are outside the table. The latter validates the pending browser session and exchanges the authorization code. Leave it to the WordPress flow.
+The table covers the 156 operations on 142 paths in this version's FastAPI contract. Open [Swagger UI](http://127.0.0.1:8000/docs), [ReDoc](http://127.0.0.1:8000/redoc) or the [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) on the same Mac. Swagger's authorization helper uses `/docs/oauth2-redirect`. These framework routes and the actual WordPress OAuth return, `GET /api/settings/wordpress/callback`, are outside the table. The latter validates the pending browser session and exchanges the authorization code. Leave it to the WordPress flow.
 
 **Read-only inspection** of an already running instance. The first line prints only API counts. The second checks page availability. Neither starts a worker. Avoid dumping a full private API response into an issue.
 
@@ -1737,9 +1860,9 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `POST /jobs` | — | `Job` | Accept a legacy video job and return its tracking information. | [submit](dashboard/app.py#L165) |
-| `GET /jobs` | — | — | Read video job history and output states. | [jobs](dashboard/app.py#L180) |
-| `GET /videos/{key}` | `key*: string`<br>`?download: boolean = false` | — | Preview or download a completed video. | [video](dashboard/app.py#L202) |
+| `POST /jobs` | — | `Job` | Accept a legacy video job and return its tracking information. | [submit](dashboard/app.py#L168) |
+| `GET /jobs` | — | — | Read video job history and output states. | [jobs](dashboard/app.py#L183) |
+| `GET /videos/{key}` | `key*: string`<br>`?download: boolean = false` | — | Preview or download a completed video. | [video](dashboard/app.py#L205) |
 
 </details>
 
@@ -1748,56 +1871,68 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /api/autopilot` | — | — | Read the daily plan and run history. | [status](autopilot/engine.py#L121) |
-| `GET /api/autopilot/overview` | — | — | Build the Autopilot summary and evidence panels. | [overview](autopilot/engine.py#L141) |
-| `POST /api/autopilot/schedule` | — | `Schedule` | Replace daily schedule settings and related switches. | [schedule](autopilot/engine.py#L236) |
-| `POST /api/autopilot/run` | — | `autopilot__engine__Run` | Request a manual run. | [enqueue](autopilot/engine.py#L266) |
-| `GET /autopilot` | — | — | Serve the Autopilot screen. | [home](dashboard/app.py#L254) |
-| `GET /` | — | — | Serve the same home screen. | [home](dashboard/app.py#L254) |
-| `GET /growth` | — | — | Serve Growth. | [growth](dashboard/app.py#L260) |
-| `GET /studio` | — | — | Serve Studio. | [studio_workbench](dashboard/app.py#L265) |
-| `GET /fleet` | — | — | Serve Fleet. | [fleet](dashboard/app.py#L270) |
-| `GET /video` | — | — | Serve the complete video editor. | [video_factory](dashboard/app.py#L275) |
-| `GET /shell.js` | — | — | Serve shared navigation and panel logic. | [shell](dashboard/app.py#L280) |
-| `GET /style.css` | — | — | Serve shared styles. | [style](dashboard/app.py#L285) |
-| `GET /mobile` | — | — | Serve the complete Android tool. | [mobile](dashboard/app.py#L290) |
-| `GET /antidetect` | — | — | Serve the complete browser tool. | [browser_profiles](dashboard/app.py#L295) |
-| `GET /settings` | — | — | Serve the configuration screen. | [settings_page](dashboard/app.py#L300) |
+| `GET /api/autopilot` | — | — | Read the daily plan and run history. | [status](autopilot/engine.py#L122) |
+| `GET /api/autopilot/overview` | — | — | Build the Autopilot summary and evidence panels. | [overview](autopilot/engine.py#L142) |
+| `POST /api/autopilot/schedule` | — | `Schedule` | Replace daily schedule settings and related switches. | [schedule](autopilot/engine.py#L237) |
+| `POST /api/autopilot/run` | — | `autopilot__engine__Run` | Request a manual run. | [enqueue](autopilot/engine.py#L267) |
+| `GET /autopilot` | — | — | Serve the Autopilot screen. | [home](dashboard/app.py#L258) |
+| `GET /` | — | — | Serve the same home screen. | [home](dashboard/app.py#L258) |
+| `GET /growth` | — | — | Serve Growth. | [growth](dashboard/app.py#L263) |
+| `GET /studio` | — | — | Serve Studio. | [studio_workbench](dashboard/app.py#L268) |
+| `GET /fleet` | — | — | Serve Fleet. | [fleet](dashboard/app.py#L273) |
+| `GET /video` | — | — | Serve the complete video editor. | [video_factory](dashboard/app.py#L278) |
+| `GET /shell.js` | — | — | Serve shared navigation and panel logic. | [shell](dashboard/app.py#L283) |
+| `GET /style.css` | — | — | Serve shared styles. | [style](dashboard/app.py#L288) |
+| `GET /mobile` | — | — | Serve the complete Android tool. | [mobile](dashboard/app.py#L293) |
+| `GET /antidetect` | — | — | Serve the complete browser tool. | [browser_profiles](dashboard/app.py#L298) |
+| `GET /settings` | — | — | Serve the configuration screen. | [settings_page](dashboard/app.py#L303) |
 
 </details>
 
 <details>
-<summary>SEO Intelligence and Admin Studio · 25 operations</summary>
+<summary>SEO Intelligence and Admin Studio · 36 operations</summary>
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /intelligence` | — | — | Serve the SEO Intelligence workspace. | [intelligence_view](dashboard/app.py#L214) |
-| `GET /research.css` | — | — | Serve the local research layout, responsive controls and print styles. | [research_css](dashboard/app.py#L219) |
-| `GET /research.js` | — | — | Serve local search, comparison charts, filters and editors. | [research_js](dashboard/app.py#L224) |
-| `GET /trial.js` | — | — | Compare provider totals locally in the browser. | [trial_js](dashboard/app.py#L465) |
-| `GET /reports.js` | — | — | Serve report presets, local layout controls and static HTML export. | [reports_js](dashboard/app.py#L229) |
-| `GET /perception.js` | — | — | Serve brand comparisons and filters. | [perception_js](dashboard/app.py#L234) |
-| `GET /keywords.js` | — | — | Serve keyword exploration and browser lists. | [keywords_js](dashboard/app.py#L239) |
-| `GET /writing.js` | — | — | Serve the unsaved draft editor. | [writing_js](dashboard/app.py#L244) |
-| `GET /suite-bridge.js` | — | — | Serve the local Admin Studio pairing script. | [studio_bridge](dashboard/app.py#L249) |
-| `GET /api/intelligence` | — | — | Read site, campaign and 28 local modules. Writing starts blank. Check individual errors. | [dashboard](dashboard/intelligence.py#L144) |
-| `POST /api/intelligence/domain` | — | `DomainInput` | Read positions, imported links and audit evidence for a bare host. | [profile](dashboard/intelligence.py#L159) |
-| `POST /api/intelligence/competitive` | — | `CSVInput` | Import dated organic and paid observations for domain comparison. | [add_comparison](dashboard/intelligence.py#L165) |
-| `POST /api/intelligence/traffic` | — | `CSVInput` | Merge monthly visits per market, host and channel. | [add_market](dashboard/intelligence.py#L170) |
-| `POST /api/intelligence/perception` | — | `CSVInput` | Add complete reviewed public brand panels. | [add_perception](dashboard/intelligence.py#L176) |
-| `POST /api/intelligence/perception/filter` | — | `BrandFilters` | Recompute brand comparisons on matching observations without saving filters. | [filter_perception](dashboard/intelligence.py#L182) |
-| `POST /api/intelligence/magic` | — | `KeywordFilters` | Read local keywords, group ideas, page overlap and strategy. | [explore_terms](dashboard/intelligence.py#L188) |
-| `POST /api/intelligence/writing` | — | JSON object | Analyze one private draft in memory. | [analyze_draft](dashboard/intelligence.py#L216) |
-| `POST /api/intelligence/logs` | — | JSON object | Validate `LogInput` manually and replace the local log aggregates after confirmation. | [import_logs](dashboard/intelligence.py#L229) |
-| `POST /api/intelligence/extraction` | — | `RuleSet` | Save new rules for subsequent Pure homepage audits. An empty list disables them. | [configure_checks](dashboard/intelligence.py#L241) |
-| `POST /api/intelligence/register` | — | `EditorialEvent` | Record an event and exclude the publisher and parent from suggestions after confirmation. | [log_decision](dashboard/intelligence.py#L246) |
-| `POST /api/intelligence/links` | — | `CSVInput` | Merge backlink export rows and return an import receipt. | [add_links](dashboard/intelligence.py#L253) |
-| `POST /api/intelligence/console` | — | `CSVInput` | Replace the page or query report and return import metadata. | [add_console](dashboard/intelligence.py#L258) |
-| `POST /api/intelligence/rankings` | — | `CSVInput` | Append measured rank observations, rejecting conflicting history. | [add_rankings](dashboard/intelligence.py#L263) |
-| `POST /api/intelligence/answers` | — | `CSVInput` | Import manually reviewed public answer evidence. | [add_answers](dashboard/intelligence.py#L268) |
-| `POST /api/intelligence/sync` | — | `SyncInput` | Request one read-only Google sync. Check success and failure per source. | [sync_performance](dashboard/intelligence.py#L273) |
-| `POST /api/intelligence/ai` | — | JSON object | Save a reviewed public answer once per canonical answer URL. | [observe_answer](dashboard/intelligence.py#L281) |
-| `POST /api/intelligence/command` | — | `Command` | Return a summary or request a site audit, a due link check or both. Read `message` and check the underlying job. | [command](dashboard/intelligence.py#L322) |
+| `GET /intelligence` | — | — | Serve the SEO Intelligence workspace. | [intelligence_view](dashboard/app.py#L217) |
+| `GET /research.css` | — | — | Serve the local research layout, responsive controls and print styles. | [research_css](dashboard/app.py#L222) |
+| `GET /research.js` | — | — | Serve local search, comparison charts, filters and editors. | [research_js](dashboard/app.py#L227) |
+| `GET /trial.js` | — | — | Compare provider totals locally in the browser. | [trial_js](dashboard/app.py#L468) |
+| `GET /reports.js` | — | — | Serve report presets, local layout controls and static HTML export. | [reports_js](dashboard/app.py#L232) |
+| `GET /perception.js` | — | — | Serve brand comparisons and filters. | [perception_js](dashboard/app.py#L237) |
+| `GET /keywords.js` | — | — | Serve keyword exploration and browser lists. | [keywords_js](dashboard/app.py#L242) |
+| `GET /writing.js` | — | — | Serve the unsaved draft editor. | [writing_js](dashboard/app.py#L247) |
+| `GET /suite-bridge.js` | — | — | Serve the local Admin Studio pairing script. | [studio_bridge](dashboard/app.py#L252) |
+| `GET /enterprise.js` | — | — | Serve the Action Center and report controls. | [enterprise_js](dashboard/app.py#L473) |
+| `GET /enterprise.css` | — | — | Serve report control styles. | [enterprise_styles](dashboard/app.py#L478) |
+| `GET /positions.js` | — | — | Serve organic position file controls. | [positions_js](dashboard/app.py#L488) |
+| `GET /intelligence/portable` | — | — | Open the unpopulated offline dashboard. | [portable_report](dashboard/app.py#L483) |
+| `GET /api/intelligence` | — | — | Read site, campaign and 34 local modules. Writing starts blank. Check individual errors. | [dashboard](dashboard/intelligence.py#L177) |
+| `POST /api/intelligence/domain` | — | `DomainInput` | Read positions, imported links and audit evidence for a bare host. | [profile](dashboard/intelligence.py#L192) |
+| `POST /api/intelligence/competitive` | — | `CSVInput` | Import dated organic and paid observations for domain comparison. | [add_comparison](dashboard/intelligence.py#L198) |
+| `POST /api/intelligence/positions/export` | — | JSON object | [Preview or confirm](#vendor-position-files) a single organic vendor export. | [positions_export](dashboard/intelligence.py#L445) |
+| `POST /api/intelligence/social` | — | `CSVInput` | Add daily post observations to the local benchmark. | [import_social](dashboard/intelligence.py#L389) |
+| `POST /api/intelligence/maps` | — | `CSVInput` | Add measured positions from an authorized grid. | [import_maps](dashboard/intelligence.py#L394) |
+| `POST /api/intelligence/backlink_audit/browse` | — | `PublisherSearch` | Search saved publisher domains. Returns 200 pairs per page in publisher, source and destination order. | [search_publishers](dashboard/intelligence.py#L463) |
+| `POST /api/intelligence/backlink_audit/decision` | — | `PublisherDecision` | Set or clear a review label for a known external publisher. | [save_publisher_review](dashboard/intelligence.py#L399) |
+| `POST /api/intelligence/release/compare` | — | `ReleasePair` | Read a detailed matched-path comparison from two saved crawls. | [compare_releases](dashboard/intelligence.py#L404) |
+| `POST /api/intelligence/pulse/configure` | — | `PulseOptions` | Save daily capture preferences and future alert thresholds. | [configure_history](dashboard/intelligence.py#L409) |
+| `POST /api/intelligence/pulse/capture` | — | `dashboard__intelligence__Capture` | Capture manual aggregates. Check `saved` and `reason`. | [capture_history](dashboard/intelligence.py#L420) |
+| `POST /api/intelligence/traffic` | — | `CSVInput` | Merge monthly visits per market, host and channel. | [add_market](dashboard/intelligence.py#L203) |
+| `POST /api/intelligence/perception` | — | `CSVInput` | Add complete reviewed public brand panels. | [add_perception](dashboard/intelligence.py#L209) |
+| `POST /api/intelligence/perception/filter` | — | `BrandFilters` | Recompute brand comparisons on matching observations without saving filters. | [filter_perception](dashboard/intelligence.py#L215) |
+| `POST /api/intelligence/magic` | — | `KeywordFilters` | Read local keywords, group ideas, page overlap and strategy. | [explore_terms](dashboard/intelligence.py#L221) |
+| `POST /api/intelligence/writing` | — | JSON object | Analyze one private draft in memory. | [analyze_draft](dashboard/intelligence.py#L249) |
+| `POST /api/intelligence/logs` | — | JSON object | Validate `LogInput` manually and replace the local log aggregates after confirmation. | [import_logs](dashboard/intelligence.py#L262) |
+| `POST /api/intelligence/extraction` | — | `RuleSet` | Save new rules for subsequent Pure homepage audits. An empty list disables them. | [configure_checks](dashboard/intelligence.py#L274) |
+| `POST /api/intelligence/register` | — | `EditorialEvent` | Record an event and exclude the publisher and parent from suggestions after confirmation. | [log_decision](dashboard/intelligence.py#L279) |
+| `POST /api/intelligence/links` | — | `CSVInput` | Merge backlink export rows and return an import receipt. | [add_links](dashboard/intelligence.py#L286) |
+| `POST /api/intelligence/console` | — | `CSVInput` | Replace the page or query report and return import metadata. | [add_console](dashboard/intelligence.py#L291) |
+| `POST /api/intelligence/rankings` | — | `CSVInput` | Append measured rank observations, rejecting conflicting history. | [add_rankings](dashboard/intelligence.py#L296) |
+| `POST /api/intelligence/answers` | — | `CSVInput` | Import manually reviewed public answer evidence. | [add_answers](dashboard/intelligence.py#L301) |
+| `POST /api/intelligence/sync` | — | `SyncInput` | Request one read-only Google sync. Check success and failure per source. | [sync_performance](dashboard/intelligence.py#L306) |
+| `POST /api/intelligence/ai` | — | JSON object | Save a reviewed public answer once per canonical answer URL. | [observe_answer](dashboard/intelligence.py#L314) |
+| `POST /api/intelligence/command` | — | `Command` | Return a summary or request a site audit, a due link check or both. Read `message` and check the underlying job. | [command](dashboard/intelligence.py#L358) |
 
 </details>
 
@@ -1806,10 +1941,10 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /api/settings` | — | — | Read saved state, checks and masked settings. | [read](dashboard/settings.py#L75) |
-| `POST /api/settings` | — | `map[string, string]` | Persist partial changes to the allowed settings. | [save](dashboard/settings.py#L131) |
-| `POST /api/settings/test/{service}` | `service*: string` | — | Run the named connection probe. This may contact a provider. | [check](dashboard/settings.py#L398) |
-| `POST /api/settings/wordpress/connect` | — | `{"confirm":true}` | Start the local WordPress.com authorization flow. | [wordpress_connect](dashboard/settings.py#L436) |
+| `GET /api/settings` | — | — | Read saved state, checks and masked settings. | [read](dashboard/settings.py#L76) |
+| `POST /api/settings` | — | `map[string, string]` | Persist partial changes to the allowed settings. | [save](dashboard/settings.py#L132) |
+| `POST /api/settings/test/{service}` | `service*: string` | — | Run the named connection probe. This may contact a provider. | [check](dashboard/settings.py#L399) |
+| `POST /api/settings/wordpress/connect` | — | `{"confirm":true}` | Start the local WordPress.com authorization flow. | [wordpress_connect](dashboard/settings.py#L437) |
 
 </details>
 
@@ -1818,10 +1953,10 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `POST /api/video/batch-matrix` | — | `Matrix` | Validate clip combinations, enqueue renders and return job IDs. | [matrix](video_factory/api.py#L151) |
-| `GET /api/video/raw/{name}` | `name*: string` | — | Serve a local input for preview. | [preview](video_factory/api.py#L169) |
-| `GET /api/video/{key}/karaoke` | `key*: string` | — | Retrieve word-level caption output for a video. | [captions](video_factory/api.py#L176) |
-| `POST /api/video/ingest` | — | `Ingest` | Import supported source media. | [ingest](video_factory/api.py#L252) |
+| `POST /api/video/batch-matrix` | — | `Matrix` | Validate clip combinations, enqueue renders and return job IDs. | [matrix](video_factory/api.py#L152) |
+| `GET /api/video/raw/{name}` | `name*: string` | — | Serve a local input for preview. | [preview](video_factory/api.py#L170) |
+| `GET /api/video/{key}/karaoke` | `key*: string` | — | Retrieve word-level caption output for a video. | [captions](video_factory/api.py#L177) |
+| `POST /api/video/ingest` | — | `Ingest` | Import supported source media. | [ingest](video_factory/api.py#L253) |
 
 </details>
 
@@ -1830,15 +1965,15 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /ads` | — | — | Serve the full creative library. | [ads_page](dashboard/app.py#L309) |
-| `GET /api/ads` | — | — | Read watches and saved creatives. | [state](ad_swipe/api.py#L114) |
-| `POST /api/ads/watch` | — | `Watch` | Add an ad watch. Existing pairs are left intact. | [watch](ad_swipe/api.py#L122) |
-| `DELETE /api/ads/watch/{key}` | `key*: integer` | — | Remove a watch. | [forget](ad_swipe/api.py#L132) |
-| `POST /api/ads/capture` | — | `Capture` | Collect references and save available assets. | [collect](ad_swipe/api.py#L138) |
-| `GET /api/ads/{key}/asset/{kind}` | `key*: string`<br>`kind*: media/shot` | — | Return a local creative asset or screenshot. | [asset](ad_swipe/api.py#L189) |
-| `PUT /api/ads/{key}` | `key*: string` | `CreativeEdit` | Edit a saved creative's organization fields. | [organize](ad_swipe/api.py#L198) |
-| `POST /api/ads/{key}/brief` | `key*: string` | — | Generate a creative brief. | [brief](ad_swipe/api.py#L209) |
-| `POST /api/ads/{key}/remix` | `key*: string` | — | Prepare editable, transcribed cuts for the timeline. | [remix](ad_swipe/api.py#L241) |
+| `GET /ads` | — | — | Serve the full creative library. | [ads_page](dashboard/app.py#L312) |
+| `GET /api/ads` | — | — | Read watches and saved creatives. | [state](ad_swipe/api.py#L115) |
+| `POST /api/ads/watch` | — | `Watch` | Add an ad watch. Existing pairs are left intact. | [watch](ad_swipe/api.py#L123) |
+| `DELETE /api/ads/watch/{key}` | `key*: integer` | — | Remove a watch. | [forget](ad_swipe/api.py#L133) |
+| `POST /api/ads/capture` | — | `ad_swipe__api__Capture` | Collect references and save available assets. | [collect](ad_swipe/api.py#L139) |
+| `GET /api/ads/{key}/asset/{kind}` | `key*: string`<br>`kind*: media/shot` | — | Return a local creative asset or screenshot. | [asset](ad_swipe/api.py#L190) |
+| `PUT /api/ads/{key}` | `key*: string` | `CreativeEdit` | Edit a saved creative's organization fields. | [organize](ad_swipe/api.py#L199) |
+| `POST /api/ads/{key}/brief` | `key*: string` | — | Generate a creative brief. | [brief](ad_swipe/api.py#L210) |
+| `POST /api/ads/{key}/remix` | `key*: string` | — | Prepare editable, transcribed cuts for the timeline. | [remix](ad_swipe/api.py#L242) |
 
 </details>
 
@@ -1847,27 +1982,27 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /audit` | — | — | Serve Site Audit. | [audit_page](dashboard/app.py#L317) |
-| `GET /outreach` | — | — | Serve the full Outreach workspace. | [outreach_page](dashboard/app.py#L322) |
-| `POST /api/audit` | — | `Options` | Start a crawl with the requested limits. | [start](site_auditor/api.py#L88) |
-| `GET /api/audit` | — | — | List audit runs. | [history](site_auditor/api.py#L95) |
-| `POST /api/audit/{key}/stop` | `key*: integer` | — | Request a crawl stop. | [stop](site_auditor/api.py#L109) |
-| `POST /api/audit/{key}/resume` | `key*: integer` | `ResumeRequest` | Resume a stopped or interrupted audit with the original settings and fresh VPN confirmation. | [resume_audit](site_auditor/api.py#L118) |
-| `GET /api/audit/{key}` | `key*: integer`<br>`?issue: string = ""`<br>`?q: string = ""`<br>`?offset: integer ≥0 = 0` | — | Read an audit report with filters and pagination. | [results](site_auditor/api.py#L138) |
-| `GET /api/audit/{key}/page` | `key*: integer`<br>`?url*: string` | — | Inspect one crawled URL. | [detail](site_auditor/api.py#L143) |
-| `GET /api/audit/{key}/export.csv` | `key*: integer`<br>`?issue: string = ""`<br>`?q: string = ""` | — | Download the filtered page report. | [export](site_auditor/api.py#L152) |
-| `GET /api/audit/{key}/diff` | `key*: integer` | — | Compare with the preceding matching crawl. | [compare](site_auditor/api.py#L162) |
-| `GET /api/outreach` | — | — | Read CRM records, activity and campaign information. | [state](outreach_crm/api.py#L103) |
-| `POST /api/outreach/harvest` | — | `outreach_crm__api__Harvest` | Research and store potential publisher records. | [harvest](outreach_crm/api.py#L114) |
-| `PUT /api/outreach/prospects/{key}` | `key*: integer` | `outreach_crm__api__Edit` | Update a prospect, including review fields. | [save](outreach_crm/api.py#L147) |
-| `POST /api/outreach/prospects/{key}/draft` | `key*: integer` | `Draft` | Prepare an outreach draft for review. | [draft](outreach_crm/api.py#L179) |
-| `POST /api/outreach/prospects/{key}/sequence` | `key*: integer` | `outreach_crm__api__Sequence` | Set up a mail sequence. The mail worker can send it. | [schedule](outreach_crm/api.py#L225) |
-| `POST /api/outreach/prospects/{key}/stop` | `key*: integer` | `Stop` | Stop the sequence and optionally suppress the address. | [stop_sequence](outreach_crm/api.py#L255) |
-| `POST /api/outreach/prospects/{key}/check` | `key*: integer` | `Check` | Check the recorded public placement. | [check_link](outreach_crm/api.py#L296) |
-| `POST /api/outreach/citations` | — | `Citation` | Record or check a local citation. | [citation](outreach_crm/api.py#L313) |
-| `PUT /api/outreach/diversity` | — | `Diversity` | Save anchor diversity targets. | [save_threshold](outreach_crm/api.py#L333) |
-| `GET /api/outreach/diversity` | `?campaign: string = ""` | — | Calculate the campaign's anchor breakdown. | [anchor_shares](outreach_crm/api.py#L343) |
-| `GET /api/outreach/placements.{kind}` | `kind*: csv/html`<br>`?campaign: string = ""` | — | Export a placement report. | [export_placements](outreach_crm/api.py#L348) |
+| `GET /audit` | — | — | Serve Site Audit. | [audit_page](dashboard/app.py#L320) |
+| `GET /outreach` | — | — | Serve the full Outreach workspace. | [outreach_page](dashboard/app.py#L325) |
+| `POST /api/audit` | — | `Options` | Start a crawl with the requested limits. | [start](site_auditor/api.py#L89) |
+| `GET /api/audit` | — | — | List audit runs. | [history](site_auditor/api.py#L96) |
+| `POST /api/audit/{key}/stop` | `key*: integer` | — | Request a crawl stop. | [stop](site_auditor/api.py#L110) |
+| `POST /api/audit/{key}/resume` | `key*: integer` | `ResumeRequest` | Resume a stopped or interrupted audit with the original settings and fresh VPN confirmation. | [resume_audit](site_auditor/api.py#L119) |
+| `GET /api/audit/{key}` | `key*: integer`<br>`?issue: string = ""`<br>`?q: string = ""`<br>`?offset: integer ≥0 = 0` | — | Read an audit report with filters and pagination. | [results](site_auditor/api.py#L139) |
+| `GET /api/audit/{key}/page` | `key*: integer`<br>`?url*: string` | — | Inspect one crawled URL. | [detail](site_auditor/api.py#L144) |
+| `GET /api/audit/{key}/export.csv` | `key*: integer`<br>`?issue: string = ""`<br>`?q: string = ""` | — | Download the filtered page report. | [export](site_auditor/api.py#L153) |
+| `GET /api/audit/{key}/diff` | `key*: integer` | — | Compare with the preceding matching crawl. | [compare](site_auditor/api.py#L163) |
+| `GET /api/outreach` | — | — | Read CRM records, activity and campaign information. | [state](outreach_crm/api.py#L104) |
+| `POST /api/outreach/harvest` | — | `outreach_crm__api__Harvest` | Research and store potential publisher records. | [harvest](outreach_crm/api.py#L115) |
+| `PUT /api/outreach/prospects/{key}` | `key*: integer` | `outreach_crm__api__Edit` | Update a prospect, including review fields. | [save](outreach_crm/api.py#L148) |
+| `POST /api/outreach/prospects/{key}/draft` | `key*: integer` | `Draft` | Prepare an outreach draft for review. | [draft](outreach_crm/api.py#L180) |
+| `POST /api/outreach/prospects/{key}/sequence` | `key*: integer` | `outreach_crm__api__Sequence` | Set up a mail sequence. The mail worker can send it. | [schedule](outreach_crm/api.py#L226) |
+| `POST /api/outreach/prospects/{key}/stop` | `key*: integer` | `Stop` | Stop the sequence and optionally suppress the address. | [stop_sequence](outreach_crm/api.py#L256) |
+| `POST /api/outreach/prospects/{key}/check` | `key*: integer` | `Check` | Check the recorded public placement. | [check_link](outreach_crm/api.py#L297) |
+| `POST /api/outreach/citations` | — | `Citation` | Record or check a local citation. | [citation](outreach_crm/api.py#L314) |
+| `PUT /api/outreach/diversity` | — | `Diversity` | Save anchor diversity targets. | [save_threshold](outreach_crm/api.py#L334) |
+| `GET /api/outreach/diversity` | `?campaign: string = ""` | — | Calculate the campaign's anchor breakdown. | [anchor_shares](outreach_crm/api.py#L344) |
+| `GET /api/outreach/placements.{kind}` | `kind*: csv/html`<br>`?campaign: string = ""` | — | Export a placement report. | [export_placements](outreach_crm/api.py#L349) |
 
 </details>
 
@@ -1876,17 +2011,17 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `POST /api/mobile/queue` | — | `mobile_bot__scheduler__Sequence` | Schedule Android work. | [enqueue](mobile_bot/scheduler.py#L42) |
-| `GET /api/mobile/queue` | — | — | Read Android jobs and states. | [listing](mobile_bot/scheduler.py#L94) |
-| `DELETE /api/mobile/queue/{key}` | `key*: string` | — | Mark an active or queued item cancelled. | [cancel](mobile_bot/scheduler.py#L111) |
-| `POST /api/mobile/queue/{key}/resume` | `key*: string` | — | Revalidate and resume an eligible device job. | [resume](mobile_bot/scheduler.py#L120) |
-| `GET /api/mobile/tiktok/main` | — | — | Inspect the approved Main clip set and prior actions. | [main_clips](mobile_bot/api.py#L39) |
-| `POST /api/mobile/tiktok/main` | — | `MainVideo` | Perform the selected, guarded Main clip action. | [share_main_clip](mobile_bot/api.py#L65) |
-| `GET /api/mobile/devices` | `?dry: boolean = true` | — | List simulated or attached devices. | [devices](mobile_bot/api.py#L96) |
-| `GET /api/mobile/devices/{serial}/network` | `serial*: string`<br>`?dry: boolean = true` | — | Check the selected device's network state. | [device_network](mobile_bot/api.py#L104) |
-| `POST /api/mobile/devices/{serial}/clone-app` | `serial*: string` | `Clone` | Request an existing app for another Android user. | [clone](mobile_bot/api.py#L118) |
-| `GET /api/mobile/logs` | — | — | Read mobile activity. | [logs](mobile_bot/api.py#L135) |
-| `POST /api/mobile/{kind}` | `kind*: rotate/warmup/outreach` | `Task` | Run a supported simulated or authorized device action. | [start](mobile_bot/api.py#L176) |
+| `POST /api/mobile/queue` | — | `mobile_bot__scheduler__Sequence` | Schedule Android work. | [enqueue](mobile_bot/scheduler.py#L43) |
+| `GET /api/mobile/queue` | — | — | Read Android jobs and states. | [listing](mobile_bot/scheduler.py#L95) |
+| `DELETE /api/mobile/queue/{key}` | `key*: string` | — | Mark an active or queued item cancelled. | [cancel](mobile_bot/scheduler.py#L112) |
+| `POST /api/mobile/queue/{key}/resume` | `key*: string` | — | Revalidate and resume an eligible device job. | [resume](mobile_bot/scheduler.py#L121) |
+| `GET /api/mobile/tiktok/main` | — | — | Inspect the approved Main clip set and prior actions. | [main_clips](mobile_bot/api.py#L40) |
+| `POST /api/mobile/tiktok/main` | — | `MainVideo` | Perform the selected, guarded Main clip action. | [share_main_clip](mobile_bot/api.py#L66) |
+| `GET /api/mobile/devices` | `?dry: boolean = true` | — | List simulated or attached devices. | [devices](mobile_bot/api.py#L97) |
+| `GET /api/mobile/devices/{serial}/network` | `serial*: string`<br>`?dry: boolean = true` | — | Check the selected device's network state. | [device_network](mobile_bot/api.py#L105) |
+| `POST /api/mobile/devices/{serial}/clone-app` | `serial*: string` | `Clone` | Request an existing app for another Android user. | [clone](mobile_bot/api.py#L119) |
+| `GET /api/mobile/logs` | — | — | Read mobile activity. | [logs](mobile_bot/api.py#L136) |
+| `POST /api/mobile/{kind}` | `kind*: rotate/warmup/outreach` | `Task` | Run a supported simulated or authorized device action. | [start](mobile_bot/api.py#L177) |
 
 </details>
 
@@ -1895,11 +2030,11 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /api/workflows` | — | — | List saved browser workflows. | [listing](antidetect/workflow_builder.py#L165) |
-| `POST /api/workflows` | — | `Flow` | Save a workflow definition. | [save](antidetect/workflow_builder.py#L173) |
-| `POST /api/workflows/run` | — | `antidetect__workflow_builder__Run` | Run the selected browser workflow. | [run](antidetect/workflow_builder.py#L183) |
-| `GET /api/workflows/screens/{profile}/{name}` | `profile*: string`<br>`name*: string` | — | Return a stored workflow screenshot. | [screenshot](antidetect/workflow_builder.py#L313) |
-| `POST /api/antidetect/workflows/run-batch` | — | `Batch` | Apply a workflow across the requested profiles. | [run_batch](antidetect/workflow_builder.py#L336) |
+| `GET /api/workflows` | — | — | List saved browser workflows. | [listing](antidetect/workflow_builder.py#L166) |
+| `POST /api/workflows` | — | `Flow` | Save a workflow definition. | [save](antidetect/workflow_builder.py#L174) |
+| `POST /api/workflows/run` | — | `antidetect__workflow_builder__Run` | Run the selected browser workflow. | [run](antidetect/workflow_builder.py#L184) |
+| `GET /api/workflows/screens/{profile}/{name}` | `profile*: string`<br>`name*: string` | — | Return a stored workflow screenshot. | [screenshot](antidetect/workflow_builder.py#L314) |
+| `POST /api/antidetect/workflows/run-batch` | — | `Batch` | Apply a workflow across the requested profiles. | [run_batch](antidetect/workflow_builder.py#L337) |
 
 </details>
 
@@ -1908,12 +2043,12 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /api/domains` | — | — | Read domain opportunities. | [listing](seo_engine/domain_research.py#L33) |
-| `POST /api/domains` | — | `Request` | Collect domain opportunities from research. | [scan](seo_engine/domain_research.py#L101) |
-| `POST /api/domains/check` | — | `StatusRequest` | Refresh selected opportunity statuses. | [check](seo_engine/domain_research.py#L156) |
-| `GET /api/domains/harvest` | — | — | Read stored research targets. | [harvested](seo_engine/domain_research.py#L198) |
-| `POST /api/domains/harvest` | — | `seo_engine__domain_research__Harvest` | Collect and store search targets. | [harvest](seo_engine/domain_research.py#L203) |
-| `POST /api/domains/bulk` | — | `Bulk` | Run keyword expansion, registration checks or link checks. | [bulk](seo_engine/domain_research.py#L396) |
+| `GET /api/domains` | — | — | Read domain opportunities. | [listing](seo_engine/domain_research.py#L34) |
+| `POST /api/domains` | — | `Request` | Collect domain opportunities from research. | [scan](seo_engine/domain_research.py#L102) |
+| `POST /api/domains/check` | — | `StatusRequest` | Refresh selected opportunity statuses. | [check](seo_engine/domain_research.py#L157) |
+| `GET /api/domains/harvest` | — | — | Read stored research targets. | [harvested](seo_engine/domain_research.py#L199) |
+| `POST /api/domains/harvest` | — | `seo_engine__domain_research__Harvest` | Collect and store search targets. | [harvest](seo_engine/domain_research.py#L204) |
+| `POST /api/domains/bulk` | — | `Bulk` | Run keyword expansion, registration checks or link checks. | [bulk](seo_engine/domain_research.py#L397) |
 
 </details>
 
@@ -1922,13 +2057,13 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /api/campaigns` | — | — | Read campaign, placement and schedule data. | [listing](seo_engine/tiered_campaign.py#L77) |
-| `POST /api/campaigns` | — | `Plan` | Create a publishing plan. | [create](seo_engine/tiered_campaign.py#L97) |
-| `POST /api/campaigns/{key}/schedule` | `key*: integer` | `Drip` | Update scheduled campaign work. | [schedule](seo_engine/tiered_campaign.py#L125) |
-| `POST /api/campaigns/{key}/{action}` | `key*: integer`<br>`action*: generate/publish/discover` | `Confirm` | Generate content, publish or run discovery. | [advance](seo_engine/tiered_campaign.py#L158) |
-| `GET /api/seo/indexing` | — | — | Read indexing queue details. | [indexing](seo_engine/tiered_campaign.py#L344) |
-| `POST /api/seo/indexing` | — | `IndexBatch` | Add discovery requests to the queue. | [enqueue_index](seo_engine/tiered_campaign.py#L362) |
-| `POST /api/seo/indexing/{key}/{action}` | `key*: integer`<br>`action*: retry/cancel` | `Confirm` | Retry or cancel an eligible request. | [manage_index](seo_engine/tiered_campaign.py#L390) |
+| `GET /api/campaigns` | — | — | Read campaign, placement and schedule data. | [listing](seo_engine/tiered_campaign.py#L78) |
+| `POST /api/campaigns` | — | `Plan` | Create a publishing plan. | [create](seo_engine/tiered_campaign.py#L98) |
+| `POST /api/campaigns/{key}/schedule` | `key*: integer` | `Drip` | Update scheduled campaign work. | [schedule](seo_engine/tiered_campaign.py#L126) |
+| `POST /api/campaigns/{key}/{action}` | `key*: integer`<br>`action*: generate/publish/discover` | `Confirm` | Generate content, publish or run discovery. | [advance](seo_engine/tiered_campaign.py#L159) |
+| `GET /api/seo/indexing` | — | — | Read indexing queue details. | [indexing](seo_engine/tiered_campaign.py#L345) |
+| `POST /api/seo/indexing` | — | `IndexBatch` | Add discovery requests to the queue. | [enqueue_index](seo_engine/tiered_campaign.py#L363) |
+| `POST /api/seo/indexing/{key}/{action}` | `key*: integer`<br>`action*: retry/cancel` | `Confirm` | Retry or cancel an eligible request. | [manage_index](seo_engine/tiered_campaign.py#L391) |
 
 </details>
 
@@ -1937,19 +2072,19 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /studio.js` | — | — | Serve shared Studio scripts. | [studio](dashboard/app.py#L338) |
-| `GET /api/antidetect/profiles` | — | — | List browser profiles. | [profiles](antidetect/profile_manager.py#L321) |
-| `GET /api/antidetect/logs` | — | — | Read browser events. | [logs](antidetect/profile_manager.py#L326) |
-| `POST /api/antidetect/profiles` | — | `Profile` | Create a persistent profile. | [create](antidetect/profile_manager.py#L331) |
-| `POST /api/antidetect/profiles/{key}/launch` | `key*: string` | `Launch` | Launch a browser context. | [launch](antidetect/profile_manager.py#L336) |
-| `POST /api/antidetect/profiles/{key}/close` | `key*: string` | — | Close a running context. | [close](antidetect/profile_manager.py#L342) |
-| `POST /api/antidetect/profiles/{key}/check-ip` | `key*: string` | — | Check the profile's external network path. | [check_ip](antidetect/profile_manager.py#L348) |
-| `DELETE /api/antidetect/profiles/{key}` | `key*: string` | — | Delete the selected profile and associated local state. | [delete](antidetect/profile_manager.py#L384) |
-| `POST /api/antidetect/solve-captcha` | — | `Body_solve_captcha_api_antidetect_solve_captcha_post` (multipart) | Provider-backed image check. Potential external data transfer and cost. | [solve_captcha](antidetect/profile_manager.py#L390) |
-| `POST /api/antidetect/profiles/{key}/preferences` | `key*: string` | `Preferences` | Change profile preferences. | [preferences](antidetect/profile_manager.py#L421) |
-| `POST /api/antidetect/profiles/{key}/cookies/export` | `key*: string` | `Snapshot` | Export sensitive profile session data. | [export_snapshot](antidetect/profile_manager.py#L487) |
-| `POST /api/antidetect/profiles/{key}/cookies/import` | `key*: string` | `Snapshot` | Load session data into the profile. | [import_snapshot](antidetect/profile_manager.py#L518) |
-| `POST /api/antidetect/profiles/{key}/network` | `key*: string` | `Network` | Edit the stored profile network configuration. | [bind_network](antidetect/profile_manager.py#L561) |
+| `GET /studio.js` | — | — | Serve shared Studio scripts. | [studio](dashboard/app.py#L341) |
+| `GET /api/antidetect/profiles` | — | — | List browser profiles. | [profiles](antidetect/profile_manager.py#L322) |
+| `GET /api/antidetect/logs` | — | — | Read browser events. | [logs](antidetect/profile_manager.py#L327) |
+| `POST /api/antidetect/profiles` | — | `Profile` | Create a persistent profile. | [create](antidetect/profile_manager.py#L332) |
+| `POST /api/antidetect/profiles/{key}/launch` | `key*: string` | `Launch` | Launch a browser context. | [launch](antidetect/profile_manager.py#L337) |
+| `POST /api/antidetect/profiles/{key}/close` | `key*: string` | — | Close a running context. | [close](antidetect/profile_manager.py#L343) |
+| `POST /api/antidetect/profiles/{key}/check-ip` | `key*: string` | — | Check the profile's external network path. | [check_ip](antidetect/profile_manager.py#L349) |
+| `DELETE /api/antidetect/profiles/{key}` | `key*: string` | — | Delete the selected profile and associated local state. | [delete](antidetect/profile_manager.py#L385) |
+| `POST /api/antidetect/solve-captcha` | — | `Body_solve_captcha_api_antidetect_solve_captcha_post` (multipart) | Provider-backed image check. Potential external data transfer and cost. | [solve_captcha](antidetect/profile_manager.py#L391) |
+| `POST /api/antidetect/profiles/{key}/preferences` | `key*: string` | `Preferences` | Change profile preferences. | [preferences](antidetect/profile_manager.py#L422) |
+| `POST /api/antidetect/profiles/{key}/cookies/export` | `key*: string` | `Snapshot` | Export sensitive profile session data. | [export_snapshot](antidetect/profile_manager.py#L488) |
+| `POST /api/antidetect/profiles/{key}/cookies/import` | `key*: string` | `Snapshot` | Load session data into the profile. | [import_snapshot](antidetect/profile_manager.py#L519) |
+| `POST /api/antidetect/profiles/{key}/network` | `key*: string` | `Network` | Edit the stored profile network configuration. | [bind_network](antidetect/profile_manager.py#L562) |
 
 </details>
 
@@ -1958,22 +2093,22 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /seo` | — | — | Serve the full SEO workspace. | [seo](dashboard/app.py#L346) |
-| `GET /api/seo/logs` | — | — | Read the latest 100 SEO events. | [logs](seo_engine/api.py#L65) |
-| `GET /api/seo/state` | — | — | Read draft summaries, topics, models and publishing status. | [state](seo_engine/api.py#L70) |
-| `GET /api/seo/research` | `?keyword*: string` | — | Read up to 500 saved results for a keyword. | [results](seo_engine/api.py#L86) |
-| `POST /api/seo/research` | — | `Topic` | Run keyword research. | [collect](seo_engine/api.py#L94) |
-| `POST /api/seo/drafts` | — | `Topic` | Create a draft. | [generate](seo_engine/api.py#L107) |
-| `GET /api/seo/drafts/{key}` | `key*: integer` | — | Retrieve the stored article. | [draft](seo_engine/api.py#L112) |
-| `PUT /api/seo/drafts/{key}` | `key*: integer` | `seo_engine__api__Edit` | Save revised article fields. | [edit](seo_engine/api.py#L120) |
-| `GET /api/seo/drafts/{key}/export/{kind}` | `key*: integer`<br>`kind*: html/md` | — | Download the draft as HTML or Markdown. | [download](seo_engine/api.py#L135) |
-| `POST /api/seo/drafts/{key}/publish/{platform}` | `key*: integer`<br>`platform*: medium/wordpress/wordpress_xmlrpc/ghost/webhook/blogger/telegraph` | `Publication` | Submit a draft to the chosen publication adapter. | [publish](seo_engine/api.py#L169) |
-| `POST /api/seo/notify/{kind}` | `kind*: indexnow/rss/xmlrpc` | `Submission` | Request an immediate discovery notification. | [notify](seo_engine/api.py#L206) |
-| `POST /api/seo/confirmation` | — | `MailCheck` | Inspect mailbox confirmation links or attempt verification. | [confirmation](seo_engine/api.py#L220) |
-| `POST /api/seo/intel` | — | `Query` | Run the selected search intelligence report. | [search](seo_engine/intel.py#L293) |
-| `GET /api/seo/intel/ranks` | — | — | Read saved rank trackers and observations. | [tracking](seo_engine/intel.py#L372) |
-| `DELETE /api/seo/intel/ranks/{key}` | `key*: integer` | — | Pause tracking and clear VPN confirmation. History remains. | [pause](seo_engine/intel.py#L385) |
-| `POST /api/seo/intel/optimizer` | — | `OptimizerRequest` | Analyze text and term coverage. | [optimize](seo_engine/intel.py#L646) |
+| `GET /seo` | — | — | Serve the full SEO workspace. | [seo](dashboard/app.py#L349) |
+| `GET /api/seo/logs` | — | — | Read the latest 100 SEO events. | [logs](seo_engine/api.py#L66) |
+| `GET /api/seo/state` | — | — | Read draft summaries, topics, models and publishing status. | [state](seo_engine/api.py#L71) |
+| `GET /api/seo/research` | `?keyword*: string` | — | Read up to 500 saved results for a keyword. | [results](seo_engine/api.py#L87) |
+| `POST /api/seo/research` | — | `Topic` | Run keyword research. | [collect](seo_engine/api.py#L95) |
+| `POST /api/seo/drafts` | — | `Topic` | Create a draft. | [generate](seo_engine/api.py#L108) |
+| `GET /api/seo/drafts/{key}` | `key*: integer` | — | Retrieve the stored article. | [draft](seo_engine/api.py#L113) |
+| `PUT /api/seo/drafts/{key}` | `key*: integer` | `seo_engine__api__Edit` | Save revised article fields. | [edit](seo_engine/api.py#L121) |
+| `GET /api/seo/drafts/{key}/export/{kind}` | `key*: integer`<br>`kind*: html/md` | — | Download the draft as HTML or Markdown. | [download](seo_engine/api.py#L136) |
+| `POST /api/seo/drafts/{key}/publish/{platform}` | `key*: integer`<br>`platform*: medium/wordpress/wordpress_xmlrpc/ghost/webhook/blogger/telegraph` | `Publication` | Submit a draft to the chosen publication adapter. | [publish](seo_engine/api.py#L170) |
+| `POST /api/seo/notify/{kind}` | `kind*: indexnow/rss/xmlrpc` | `Submission` | Request an immediate discovery notification. | [notify](seo_engine/api.py#L207) |
+| `POST /api/seo/confirmation` | — | `MailCheck` | Inspect mailbox confirmation links or attempt verification. | [confirmation](seo_engine/api.py#L221) |
+| `POST /api/seo/intel` | — | `Query` | Run the selected search intelligence report. | [search](seo_engine/intel.py#L294) |
+| `GET /api/seo/intel/ranks` | — | — | Read saved rank trackers and observations. | [tracking](seo_engine/intel.py#L373) |
+| `DELETE /api/seo/intel/ranks/{key}` | `key*: integer` | — | Pause tracking and clear VPN confirmation. History remains. | [pause](seo_engine/intel.py#L386) |
+| `POST /api/seo/intel/optimizer` | — | `OptimizerRequest` | Analyze text and term coverage. | [optimize](seo_engine/intel.py#L647) |
 
 </details>
 
@@ -1982,15 +2117,15 @@ curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/a
 
 | Method and path | Parameters | Body | Result or action | Handler |
 | --- | --- | --- | --- | --- |
-| `GET /api/video/files` | — | — | List local source and audio choices. | [media](dashboard/app.py#L370) |
-| `POST /api/video/compose` | — | `Composition` | Validate and enqueue timeline work. | [enqueue_video](dashboard/app.py#L415) |
-| `GET /videos/{key}/captions` | `key*: string` | — | Retrieve a video's subtitle file. | [subtitles](dashboard/app.py#L452) |
+| `GET /api/video/files` | — | — | List local source and audio choices. | [media](dashboard/app.py#L373) |
+| `POST /api/video/compose` | — | `Composition` | Validate and enqueue timeline work. | [enqueue_video](dashboard/app.py#L418) |
+| `GET /videos/{key}/captions` | `key*: string` | — | Retrieve a video's subtitle file. | [subtitles](dashboard/app.py#L455) |
 
 </details>
 
 ## Request models
 
-All 61 schemas in the OpenAPI components are listed here, including nested types, upload data and the two validation error shapes. A star marks required fields. A field without a star or an explicit default may use a default factory or be populated in application code. Values separated by slashes are enumerated choices. Double underscores in schema identifiers distinguish classes with the same name in separate modules. Use the canonical OpenAPI schema for code generation.
+All 66 schemas in the OpenAPI components are listed here, including nested types, upload data and the two validation error shapes. A star marks required fields. A field without a star or an explicit default may use a default factory or be populated in application code. Values separated by slashes are enumerated choices. Double underscores in schema identifiers distinguish classes with the same name in separate modules. Use the canonical OpenAPI schema for code generation.
 
 **Read the validators too.** Cross-field rules, platform constraints, business limits and user confirmations are enforced in handlers and Pydantic validators. A well-formed request can still be refused. Do not reuse values from a previous device, site or provider.
 
@@ -1998,17 +2133,18 @@ All 61 schemas in the OpenAPI components are listed here, including nested types
 
 **Batch inputs.** Send `{"text":"..."}` with the full CSV as a JSON string for `/api/intelligence/rankings` or `/api/intelligence/answers`. Follow [rank and answer imports](#rank-and-answer-imports). The imports store normalized observations locally. Manual analytics sync requires both `vpn` and `confirmed` set to `true`. Resume a stopped or interrupted crawl with `{"vpn":true}` and the numeric audit ID in the path.
 
-**Local research inputs.** Use `CSVInput` for the [competitive and traffic imports](#domain-and-traffic-imports) and [brand panels](#brand-performance-panels). Filter keys are optional. For brand filters, null rivals allows all reviewed brands and an empty array restricts the panel to Pure. Provide the Monday start date of a Toronto week as `YYYY-MM-DD`. For keyword exploration, seed, include and exclude accept up to five comma-separated phrases each. Empty country and intent permit all values. A country filter uses two letters. Intent can be a named classification from the competitive import or `unclassified`. Numeric filters exclude rows without a supplied measurement.
+**Local research inputs.** Use `CSVInput` for the [competitive and traffic imports](#domain-and-traffic-imports), [social and map imports](#social-and-map-imports) and [brand panels](#brand-performance-panels). Filter keys are optional. For brand filters, null rivals allows all reviewed brands and an empty array restricts the panel to Pure. Provide the Monday start date of a Toronto week as `YYYY-MM-DD`. For keyword exploration, seed, include and exclude accept up to five comma-separated phrases each. Empty country and intent permit all values. A country filter uses two letters. Intent can be a named classification from the competitive import or `unclassified`. Numeric filters exclude rows without a supplied measurement.
 
-**Private request bodies.** The writing and log handlers parse `application/json` directly and cap the raw request at 4 MiB. Invalid structure returns 422, unsupported media type returns 415 and oversized requests return 413. Their bodies are described here because the routes use a raw `Request` instead of generated OpenAPI input models.
+**Private request bodies.** The writing, log and vendor position handlers parse `application/json` directly and cap the raw request at 4 MiB. Invalid structure returns 422, unsupported media type returns 415 and oversized requests return 413. Their bodies are described here because the routes use a raw `Request` instead of generated OpenAPI input models.
 
+- `POST /api/intelligence/positions/export` accepts `text`, `source` (semrush or ahrefs), `domain`, `date`, `country`, `location`, `device`, integer `depth` (1–100), optional `engine` (default google), `volume_column`, `difficulty_column` and strict Boolean `confirm` (default false). Set `confirm` to true with the complete reviewed payload to import. Read `preview`, `unknown`, `skipped`, `added` and `duplicates`. This route validates JSON manually and does not retain a preview token.
 - `POST /api/intelligence/writing` accepts `text`, optional `title`, `description`, `keywords` as a list of strings or delimited text and `audience` as `general` (default), `students` or `technical`. See the [writing limits](#keyword-and-writing-workflow). The response has `summary`, `metrics`, `notes`, `suggestions`, `keywords`, `outline`, `links` and `related`. Refreshing the dashboard cannot restore this review.
 - `POST /api/intelligence/logs` validates `LogInput` with `text` as a decoded single-site combined log and `confirmed` as the Boolean `true`. The decoded log limit is 2 MiB. Check `imported`, `skipped` and `message`. Avoid attaching raw request logs to bug reports.
 
 **AI observations.** `POST /api/intelligence/ai` requires `provider` (ChatGPT, Claude, Gemini, Copilot or Perplexity), `answer_url` (a matching public answer), `prompt` (5–400 printable characters), `cited_urls` (an array of up to 40 public HTTPS URLs), `mentioned` (boolean) and `confirmed` (true). Optional `observed_at` accepts an ISO 8601 timestamp with a timezone from 2020 through the present and defaults to now. Extra keys fail. Review the [URL rules](SEO_CAPABILITY_MAP.md#input-checklist) and [validator](seo_engine/ai_visibility.py) before importing. The handler performs no independent check of the answer's contents.
 
 <details>
-<summary>Models A–D · 19 schemas</summary>
+<summary>Models A–D · 18 schemas</summary>
 
 | Schema | Fields, types, limits and defaults |
 | --- | --- |
@@ -2017,13 +2153,11 @@ All 61 schemas in the OpenAPI components are listed here, including nested types
 | `BrandFilters` | `provider: string length≤80 or null`<br>`location: string length≤80 or null`<br>`language: string length≤24 or null`<br>`week: string length≤16 or null`<br>`rivals: list[string] count≤9 or null`. Defaults are null. |
 | `Bulk` | `tool*: keywords/links/rdap`<br>`items*: list[string] count≥1 count≤30`<br>`depth: integer ≥0.0 ≤3.0 = 1`<br>`limit: integer ≥1.0 ≤100.0 = 30`<br>`anchor: string length≤200 = ""`<br>`target: uri length≥1 length≤2083 or null`<br>`vpn: boolean = false` |
 | `CSVInput` | `text*: string length≥1 length≤2097152` |
-
-| `Capture` | `board: string length≤80 = "Inbox"`<br>`tags: string length≤300 = ""`<br>`platform*: Meta/TikTok`<br>`query*: string length≥1 length≤2048`<br>`serial: string length≤150 = ""`<br>`vpn: boolean = false`<br>`limit: integer ≥1.0 ≤12.0 = 3` |
 | `Check` | `vpn: boolean = false` |
 | `Citation` | `vpn: boolean = false`<br>`url*: uri length≥1 length≤2083`<br>`name*: string length≥1 length≤200`<br>`address*: string length≥1 length≤500`<br>`phone*: string length≥7 length≤40 pattern ^[0-9+ ().-]+$` |
 | `Clip` | `source*: string length≥1 length≤255`<br>`start: number ≥0.0 = 0`<br>`end: number >0.0 or null` |
 | `Clone` | `profile_id*: integer >0.0`<br>`package*: com.instagram.android/com.zhiliaoapp.musically`<br>`dry: boolean = false` |
-| `Command` | `action*: status/analyze/links/graph/keywords/ai/console/coverage/comparison/share/history/publishers/activity/sources/rankings/quality/analytics/portfolio/competitive/explorer/voice/forecast/extraction/register/perception/magic/traffic/logs/writing/briefs/leads/audit/discover/grow`<br>`vpn: strict boolean = false` |
+| `Command` | `action*: status/analyze/links/graph/keywords/ai/console/coverage/comparison/share/history/publishers/activity/sources/rankings/quality/analytics/portfolio/competitive/explorer/voice/forecast/extraction/register/perception/magic/traffic/logs/writing/social/maps/backlink_audit/release/pulse/priorities/briefs/leads/audit/discover/grow`<br>`vpn: strict boolean = false` |
 | `Composition` | `source: string = ""`<br>`batch: boolean = false`<br>`music: string = ""`<br>`transcript: string length≤8000 = ""`<br>`audio: string = ""`<br>`narration: string length≤8000 = ""`<br>`mode: edge/voice_clone/local = "edge"`<br>`reference: string = ""`<br>`reference_text: string length≤1500 = ""`<br>`lipsync_avatar: /cli/remote = ""`<br>`consent: boolean = false`<br>`voice: string pattern ^[A-Za-z0-9-]{3,75}$ = "en-US-AriaNeural"` |
 | `Confirm` | `confirm: boolean = false`<br>`vpn: boolean = false`<br>`profile: string = ""` |
 | `CreativeEdit` | `board: string length≤80 = "Inbox"`<br>`tags: string length≤300 = ""`<br>`brief: string length≤24000 or null` |
@@ -2057,7 +2191,7 @@ All 61 schemas in the OpenAPI components are listed here, including nested types
 </details>
 
 <details>
-<summary>Models O–Z · 21 schemas</summary>
+<summary>Models O–Z · 24 schemas</summary>
 
 | Schema | Fields, types, limits and defaults |
 | --- | --- |
@@ -2067,6 +2201,10 @@ All 61 schemas in the OpenAPI components are listed here, including nested types
 | `Preferences` | `values: map[string, string] or null` |
 | `Profile` | `profile_name*: string length≥1 length≤80`<br>`engine: camoufox/chromium = "camoufox"`<br>`user_agent: string length≤512 pattern ^[ -~]*$ = ""`<br>`viewport: string pattern ^[1-9]\d{2,3}x[1-9]\d{2,3}$ = "1280x800"`<br>`timezone: string = "America/Toronto"`<br>`locale: string pattern ^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,3}$ = "en-CA"`<br>`notes: string length≤1500 = ""`<br>`proxy_url: string length≤255 = ""`<br>`proxy_username: string length≤128 = ""`<br>`proxy_password: string length≤128 = ""`<br>`sticky_session: boolean = false` |
 | `Publication` | `confirm: boolean = false`<br>`vpn: boolean = false`<br>`profile: string = ""`<br>`url: string = ""`<br>`anchor: string length≤200 pattern ^[^\n\r]*$ = ""`<br>`target: string length≤2048 = ""`<br>`recipient: string length≤254 pattern ^(?:[^@\s]+@[^@\s]+)?$ = ""`<br>`indexnow: boolean = false` |
+| `PublisherSearch` | `query: string, up to 253 characters, default empty`<br>`page: integer 1–100000, default 1` |
+| `PublisherDecision` | `publisher*: string length 3–253`<br>`decision*: allow/monitor/review/ignore/clear` |
+| `PulseOptions` | `enabled*: strict boolean`<br>`change_pct*: number 1–100`<br>`min_count*: integer 1–1000000`<br>`points*: number 0.1–100` |
+| `ReleasePair` | `baseline_id*` and `candidate_id*` are distinct positive signed 64-bit integers. `baseline_prefix` and `candidate_prefix` default to `/`. Each string accepts up to 1,024 characters at the model boundary and 240 in the path validator. |
 | `Query` | `tool*: keywords/domain/gap/intersect/rank`<br>`domain: string = ""`<br>`keyword: string length≤140 = ""`<br>`competitors: list[string] count≤3`<br>`country: US/CA = "US"`<br>`device: desktop/mobile = "desktop"`<br>`confirm: boolean = false`<br>`vpn: boolean = false`<br>`include_links: boolean = false`<br>`engine: dataforseo/duckduckgo/bing or 'openpagerank' = "dataforseo"` |
 | `Request` | `keyword*: string length≥1 length≤120`<br>`page: string = ""`<br>`vpn: boolean = false`<br>`limit: integer ≥1.0 ≤30.0 = 8` |
 | `ResumeRequest` | `vpn: strict boolean = false`. Resume requires `true` and rejects extra keys. |
@@ -2086,12 +2224,14 @@ All 61 schemas in the OpenAPI components are listed here, including nested types
 </details>
 
 <details>
-<summary>Module-qualified names · 8 schemas</summary>
+<summary>Module-qualified names · 10 schemas</summary>
 
 | Schema | Fields, types, limits and defaults |
 | --- | --- |
+| `ad_swipe__api__Capture` | `board: string length≤80 = "Inbox"`<br>`tags: string length≤300 = ""`<br>`platform*: Meta/TikTok`<br>`query*: string length≥1 length≤2048`<br>`serial: string length≤150 = ""`<br>`vpn: boolean = false`<br>`limit: integer ≥1.0 ≤12.0 = 3` |
 | `antidetect__workflow_builder__Run` | `csv_data: string length≤500000 = ""`<br>`name*: string`<br>`profile*: string`<br>`vpn: boolean = false` |
 | `autopilot__engine__Run` | `target: string = "getpurelabs.com"`<br>`keywords: list[string] count≥1 count≤10`<br>`vpn: boolean = false`<br>`kind*: daily/videos/fixer`<br>`url: uri length≥1 length≤2083 or null` |
+| `dashboard__intelligence__Capture` | `confirmed*: strict boolean`. Must be true to save. |
 | `mobile_bot__scheduler__Sequence` | `dry: boolean = true`<br>`serial: string = "SIM"`<br>`confirm: boolean = false`<br>`profile_user_id: integer ≥0.0 = 0`<br>`platform: instagram/tiktok = "instagram"`<br>`story: boolean = true`<br>`duration_minutes: number ≥0.16666666666666666 ≤60.0 = 1`<br>`niche: string length≤150 = "fitness,wellness"`<br>`source: followers/commenters = "followers"`<br>`target_username: string pattern ^@?[A-Za-z0-9_][A-Za-z0-9_.]{0,29}$ = "demo"`<br>`spintax_dm_template: string length≥1 length≤600 = "{Hi&#124;Hello}! Visit getpurelabs.com"`<br>`max_actions: integer ≥1.0 ≤20.0 = 1`<br>`profiles*: list[integer] count≥1 count≤30`<br>`kind*: latest/warmup/outreach/progressive_warmup/publish_video`<br>`video: string length≤255 = ""`<br>`caption: string length≤1800 = ""`<br>`hashtags: string length≤300 = ""`<br>`day: integer ≥1.0 ≤14.0 = 1`<br>`contacts: list[string] count≤28`<br>`scheduled: number = 0`<br>`cycle: boolean = true`<br>`comment: string length≤250 = ""` |
 | `outreach_crm__api__Edit` | `email: string length≤254 = ""`<br>`stage*: Prospect/Contacted/Negotiating/Content Drafted/Live`<br>`notes: string length≤4000 = ""`<br>`draft: string length≤100000 = ""`<br>`placement: uri length≥1 length≤2083 or '' = ""`<br>`target: uri length≥1 length≤2083 or '' = ""`<br>`anchor: string length≤250 = ""` |
 | `outreach_crm__api__Harvest` | `campaign*: string length≥1 length≤200`<br>`urls: list[uri] count≤20`<br>`limit: integer ≥1.0 ≤20.0 = 5`<br>`vpn: boolean = false` |
@@ -2103,7 +2243,7 @@ All 61 schemas in the OpenAPI components are listed here, including nested types
 
 ## Function index
 
-Use this as a source map after locating a feature above. Each symbol opens its definition. The 973 entries cover module-level Python functions, classes and directly declared methods across the 94 modules with definitions. Test cases, nested helpers, imported functions and generated methods are excluded. Line links refer to the documented revision. After a refactor, search the linked file by symbol if line numbers move.
+Use this as a source map after locating a feature above. Each symbol opens its definition. The 1,095 entries cover module-level Python functions, classes and directly declared methods across the 102 modules with definitions. Test cases, nested helpers, imported functions and generated methods are excluded. Line links refer to the documented revision. After a refactor, search the linked file by symbol if line numbers move.
 
 Two files also carry important data without defining functions. [autopilot/editorial.py](autopilot/editorial.py) holds the approved article and caption records. [video_factory/__init__.py](video_factory/__init__.py) defines the shared `DATA` root. Review the editorial records, scheduling code and idempotency tests together before changing a slug.
 
@@ -2125,15 +2265,15 @@ Two files also carry important data without defining functions. [autopilot/edito
 </details>
 
 <details>
-<summary>dashboard · 88 definitions</summary>
+<summary>dashboard · 109 definitions</summary>
 
 **[dashboard/app.py](dashboard/app.py)** · Lifecycle, origin checks, page routes, file serving and video job persistence.
 
-[`lifespan`](dashboard/app.py#L31) · [`run_workers`](dashboard/app.py#L44) · [`local_writes`](dashboard/app.py#L80) · [`query`](dashboard/app.py#L111) · [`init_db`](dashboard/app.py#L117) · [`update`](dashboard/app.py#L126) · [`run`](dashboard/app.py#L136) · [`Job`](dashboard/app.py#L155) · [`submit`](dashboard/app.py#L166) · [`jobs`](dashboard/app.py#L181) · [`video`](dashboard/app.py#L203) · [`intelligence_view`](dashboard/app.py#L215) · [`research_css`](dashboard/app.py#L220) · [`research_js`](dashboard/app.py#L225) · [`reports_js`](dashboard/app.py#L230) · [`perception_js`](dashboard/app.py#L235) · [`keywords_js`](dashboard/app.py#L240) · [`writing_js`](dashboard/app.py#L245) · [`studio_bridge`](dashboard/app.py#L250) · [`home`](dashboard/app.py#L256) · [`growth`](dashboard/app.py#L261) · [`studio_workbench`](dashboard/app.py#L266) · [`fleet`](dashboard/app.py#L271) · [`video_factory`](dashboard/app.py#L276) · [`shell`](dashboard/app.py#L281) · [`style`](dashboard/app.py#L286) · [`mobile`](dashboard/app.py#L291) · [`browser_profiles`](dashboard/app.py#L296) · [`settings_page`](dashboard/app.py#L301) · [`ads_page`](dashboard/app.py#L310) · [`audit_page`](dashboard/app.py#L318) · [`outreach_page`](dashboard/app.py#L323) · [`studio`](dashboard/app.py#L339) · [`seo`](dashboard/app.py#L347) · [`Composition`](dashboard/app.py#L355) · [`media`](dashboard/app.py#L371) · [`batch_process`](dashboard/app.py#L378) · [`enqueue_video`](dashboard/app.py#L416) · [`subtitles`](dashboard/app.py#L453) · [`trial_js`](dashboard/app.py#L466)
+[`lifespan`](dashboard/app.py#L31) · [`run_workers`](dashboard/app.py#L44) · [`local_writes`](dashboard/app.py#L82) · [`query`](dashboard/app.py#L113) · [`init_db`](dashboard/app.py#L119) · [`update`](dashboard/app.py#L128) · [`run`](dashboard/app.py#L138) · [`Job`](dashboard/app.py#L157) · [`submit`](dashboard/app.py#L168) · [`jobs`](dashboard/app.py#L183) · [`video`](dashboard/app.py#L205) · [`intelligence_view`](dashboard/app.py#L217) · [`research_css`](dashboard/app.py#L222) · [`research_js`](dashboard/app.py#L227) · [`reports_js`](dashboard/app.py#L232) · [`perception_js`](dashboard/app.py#L237) · [`keywords_js`](dashboard/app.py#L242) · [`writing_js`](dashboard/app.py#L247) · [`studio_bridge`](dashboard/app.py#L252) · [`home`](dashboard/app.py#L258) · [`growth`](dashboard/app.py#L263) · [`studio_workbench`](dashboard/app.py#L268) · [`fleet`](dashboard/app.py#L273) · [`video_factory`](dashboard/app.py#L278) · [`shell`](dashboard/app.py#L283) · [`style`](dashboard/app.py#L288) · [`mobile`](dashboard/app.py#L293) · [`browser_profiles`](dashboard/app.py#L298) · [`settings_page`](dashboard/app.py#L303) · [`ads_page`](dashboard/app.py#L312) · [`audit_page`](dashboard/app.py#L320) · [`outreach_page`](dashboard/app.py#L325) · [`studio`](dashboard/app.py#L341) · [`seo`](dashboard/app.py#L349) · [`Composition`](dashboard/app.py#L357) · [`media`](dashboard/app.py#L373) · [`batch_process`](dashboard/app.py#L380) · [`enqueue_video`](dashboard/app.py#L418) · [`subtitles`](dashboard/app.py#L455) · [`trial_js`](dashboard/app.py#L468) · [`enterprise_js`](dashboard/app.py#L473) · [`enterprise_styles`](dashboard/app.py#L478) · [`portable_report`](dashboard/app.py#L483) · [`positions_js`](dashboard/app.py#L488)
 
 **[dashboard/intelligence.py](dashboard/intelligence.py)** · Assemble SEO reports, process imports, validate commands and request bounded network checks.
 
-[`_empty_draft`](dashboard/intelligence.py#L27) · [`CSVInput`](dashboard/intelligence.py#L48) · [`LogInput`](dashboard/intelligence.py#L53) · [`BrandFilters`](dashboard/intelligence.py#L57) · [`KeywordFilters`](dashboard/intelligence.py#L66) · [`DomainInput`](dashboard/intelligence.py#L79) · [`EditorialEvent`](dashboard/intelligence.py#L84) · [`CustomRule`](dashboard/intelligence.py#L93) · [`RuleSet`](dashboard/intelligence.py#L101) · [`SyncInput`](dashboard/intelligence.py#L106) · [`Command`](dashboard/intelligence.py#L112) · [`_module`](dashboard/intelligence.py#L123) · [`_reports`](dashboard/intelligence.py#L133) · [`_campaign`](dashboard/intelligence.py#L139) · [`dashboard`](dashboard/intelligence.py#L145) · [`_import`](dashboard/intelligence.py#L150) · [`profile`](dashboard/intelligence.py#L160) · [`add_comparison`](dashboard/intelligence.py#L166) · [`add_market`](dashboard/intelligence.py#L171) · [`add_perception`](dashboard/intelligence.py#L177) · [`filter_perception`](dashboard/intelligence.py#L183) · [`explore_terms`](dashboard/intelligence.py#L189) · [`_private_body`](dashboard/intelligence.py#L197) · [`analyze_draft`](dashboard/intelligence.py#L217) · [`import_logs`](dashboard/intelligence.py#L230) · [`configure_checks`](dashboard/intelligence.py#L242) · [`log_decision`](dashboard/intelligence.py#L247) · [`add_links`](dashboard/intelligence.py#L254) · [`add_console`](dashboard/intelligence.py#L259) · [`add_rankings`](dashboard/intelligence.py#L264) · [`add_answers`](dashboard/intelligence.py#L269) · [`sync_performance`](dashboard/intelligence.py#L274) · [`observe_answer`](dashboard/intelligence.py#L282) · [`_summary`](dashboard/intelligence.py#L286) · [`command`](dashboard/intelligence.py#L323)
+[`_empty_draft`](dashboard/intelligence.py#L28) · [`CSVInput`](dashboard/intelligence.py#L51) · [`LogInput`](dashboard/intelligence.py#L56) · [`BrandFilters`](dashboard/intelligence.py#L60) · [`KeywordFilters`](dashboard/intelligence.py#L69) · [`DomainInput`](dashboard/intelligence.py#L82) · [`EditorialEvent`](dashboard/intelligence.py#L87) · [`CustomRule`](dashboard/intelligence.py#L96) · [`RuleSet`](dashboard/intelligence.py#L104) · [`SyncInput`](dashboard/intelligence.py#L109) · [`PublisherDecision`](dashboard/intelligence.py#L115) · [`ReleasePair`](dashboard/intelligence.py#L121) · [`PulseOptions`](dashboard/intelligence.py#L129) · [`Capture`](dashboard/intelligence.py#L137) · [`Command`](dashboard/intelligence.py#L142) · [`_module`](dashboard/intelligence.py#L154) · [`_reports`](dashboard/intelligence.py#L164) · [`_campaign`](dashboard/intelligence.py#L171) · [`dashboard`](dashboard/intelligence.py#L177) · [`_import`](dashboard/intelligence.py#L182) · [`profile`](dashboard/intelligence.py#L192) · [`add_comparison`](dashboard/intelligence.py#L198) · [`add_market`](dashboard/intelligence.py#L203) · [`add_perception`](dashboard/intelligence.py#L209) · [`filter_perception`](dashboard/intelligence.py#L215) · [`explore_terms`](dashboard/intelligence.py#L221) · [`_private_body`](dashboard/intelligence.py#L229) · [`analyze_draft`](dashboard/intelligence.py#L249) · [`import_logs`](dashboard/intelligence.py#L262) · [`configure_checks`](dashboard/intelligence.py#L274) · [`log_decision`](dashboard/intelligence.py#L279) · [`add_links`](dashboard/intelligence.py#L286) · [`add_console`](dashboard/intelligence.py#L291) · [`add_rankings`](dashboard/intelligence.py#L296) · [`add_answers`](dashboard/intelligence.py#L301) · [`sync_performance`](dashboard/intelligence.py#L306) · [`observe_answer`](dashboard/intelligence.py#L314) · [`_summary`](dashboard/intelligence.py#L318) · [`command`](dashboard/intelligence.py#L358) · [`import_social`](dashboard/intelligence.py#L389) · [`import_maps`](dashboard/intelligence.py#L394) · [`save_publisher_review`](dashboard/intelligence.py#L399) · [`compare_releases`](dashboard/intelligence.py#L404) · [`configure_history`](dashboard/intelligence.py#L409) · [`_capture`](dashboard/intelligence.py#L413) · [`capture_history`](dashboard/intelligence.py#L420) · [`daily_check`](dashboard/intelligence.py#L426) · [`worker`](dashboard/intelligence.py#L431) · [`positions_export`](dashboard/intelligence.py#L445) · [`PublisherSearch`](dashboard/intelligence.py#L456) · [`search_publishers`](dashboard/intelligence.py#L463)
 
 **[dashboard/settings.py](dashboard/settings.py)** · Public settings view, input validation, credential files and service checks.
 
@@ -2219,7 +2359,7 @@ Two files also carry important data without defining functions. [autopilot/edito
 </details>
 
 <details>
-<summary>seo_engine · 368 definitions</summary>
+<summary>seo_engine · 445 definitions</summary>
 
 **[seo_engine/ai_visibility.py](seo_engine/ai_visibility.py)** · Validate public answer observations, deduplicate sources and summarize citations by provider and prompt.
 
@@ -2240,6 +2380,10 @@ Two files also carry important data without defining functions. [autopilot/edito
 **[seo_engine/backlink_explorer.py](seo_engine/backlink_explorer.py)** · Group observed links by publisher, source, destination, anchor and restriction.
 
 [`_row`](seo_engine/backlink_explorer.py#L25) · [`_anchor`](seo_engine/backlink_explorer.py#L70) · [`_group`](seo_engine/backlink_explorer.py#L74) · [`_domains`](seo_engine/backlink_explorer.py#L81) · [`_anchors`](seo_engine/backlink_explorer.py#L99) · [`_pages`](seo_engine/backlink_explorer.py#L126) · [`_flags`](seo_engine/backlink_explorer.py#L142) · [`_attributes`](seo_engine/backlink_explorer.py#L168) · [`_changes`](seo_engine/backlink_explorer.py#L186) · [`snapshot`](seo_engine/backlink_explorer.py#L195)
+
+**[seo_engine/channel_intel.py](seo_engine/channel_intel.py)** · Validate daily social observations and local grids, then compare equivalent samples.
+
+[`_label`](seo_engine/channel_intel.py#L39) · [`_number`](seo_engine/channel_intel.py#L45) · [`_social_values`](seo_engine/channel_intel.py#L51) · [`_map_values`](seo_engine/channel_intel.py#L62) · [`_parse`](seo_engine/channel_intel.py#L76) · [`_store`](seo_engine/channel_intel.py#L109) · [`import_social`](seo_engine/channel_intel.py#L149) · [`import_maps`](seo_engine/channel_intel.py#L154) · [`_read`](seo_engine/channel_intel.py#L159) · [`_pct`](seo_engine/channel_intel.py#L164) · [`_opportunity`](seo_engine/channel_intel.py#L168) · [`_totals`](seo_engine/channel_intel.py#L174) · [`_week`](seo_engine/channel_intel.py#L182) · [`_social_panel`](seo_engine/channel_intel.py#L194) · [`social_snapshot`](seo_engine/channel_intel.py#L255) · [`_grid_summary`](seo_engine/channel_intel.py#L294) · [`_movement`](seo_engine/channel_intel.py#L305) · [`_map_series`](seo_engine/channel_intel.py#L316) · [`map_snapshot`](seo_engine/channel_intel.py#L360)
 
 **[seo_engine/citation_coverage.py](seo_engine/citation_coverage.py)** · Rank educational coverage gaps, distinguish evidence by destination and flag previously observed links that require review.
 
@@ -2273,6 +2417,10 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 [`_Unavailable`](seo_engine/first_party.py#L37) · [`_identity`](seo_engine/first_party.py#L41) · [`_read_account`](seo_engine/first_party.py#L53) · [`_connect`](seo_engine/first_party.py#L71) · [`_windows`](seo_engine/first_party.py#L112) · [`_number`](seo_engine/first_party.py#L118) · [`_gsc`](seo_engine/first_party.py#L125) · [`_ga4`](seo_engine/first_party.py#L212) · [`_run`](seo_engine/first_party.py#L275) · [`sync`](seo_engine/first_party.py#L323) · [`snapshot`](seo_engine/first_party.py#L328)
 
+**[seo_engine/export_reports.py](seo_engine/export_reports.py)** · Write a private, bounded set of aggregate reports and evidence tables.
+
+[`_cell`](seo_engine/export_reports.py#L73) · [`_csv`](seo_engine/export_reports.py#L85) · [`_clean`](seo_engine/export_reports.py#L97) · [`_project`](seo_engine/export_reports.py#L127) · [`_write`](seo_engine/export_reports.py#L156) · [`export`](seo_engine/export_reports.py#L185) · [`main`](seo_engine/export_reports.py#L206)
+
 **[seo_engine/forecast.py](seo_engine/forecast.py)** · Model click changes from observed impression counts and comparable CTR samples.
 
 [`_Observation`](seo_engine/forecast.py#L31) · [`_Observation.band`](seo_engine/forecast.py#L37) · [`_measure`](seo_engine/forecast.py#L46) · [`_adjacent`](seo_engine/forecast.py#L60) · [`_csv`](seo_engine/forecast.py#L80) · [`_google`](seo_engine/forecast.py#L107) · [`_segment`](seo_engine/forecast.py#L132) · [`_rate`](seo_engine/forecast.py#L138) · [`_decompose`](seo_engine/forecast.py#L142) · [`_model`](seo_engine/forecast.py#L153) · [`snapshot`](seo_engine/forecast.py#L208)
@@ -2293,6 +2441,10 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 [`public_host`](seo_engine/keyword_research.py#L13) · [`fetch`](seo_engine/keyword_research.py#L23) · [`questions`](seo_engine/keyword_research.py#L37) · [`research`](seo_engine/keyword_research.py#L43)
 
+**[seo_engine/link_audit.py](seo_engine/link_audit.py)** · Join imported URL pairs and local checks, then store separate publisher review labels.
+
+[`_host`](seo_engine/link_audit.py#L34) · [`_owned`](seo_engine/link_audit.py#L40) · [`_read_only`](seo_engine/link_audit.py#L48) · [`_labels`](seo_engine/link_audit.py#L54) · [`_imports`](seo_engine/link_audit.py#L64) · [`_evidence`](seo_engine/link_audit.py#L94) · [`_patterns`](seo_engine/link_audit.py#L139) · [`_classify`](seo_engine/link_audit.py#L176) · [`_group_counts`](seo_engine/link_audit.py#L249) · [`_distributions`](seo_engine/link_audit.py#L262) · [`_detail`](seo_engine/link_audit.py#L306) · [`_report`](seo_engine/link_audit.py#L315) · [`snapshot`](seo_engine/link_audit.py#L393) · [`decide`](seo_engine/link_audit.py#L400) · [`browse`](seo_engine/link_audit.py#L431)
+
 **[seo_engine/link_history.py](seo_engine/link_history.py)** · Persist exact pair observations, changes, restrictions, pending losses and recoveries.
 
 [`safe`](seo_engine/link_history.py#L26) · [`_utc`](seo_engine/link_history.py#L34) · [`_proof`](seo_engine/link_history.py#L42) · [`_state`](seo_engine/link_history.py#L61) · [`_restricted`](seo_engine/link_history.py#L65) · [`_init`](seo_engine/link_history.py#L72) · [`_save`](seo_engine/link_history.py#L82) · [`_baseline`](seo_engine/link_history.py#L89) · [`record`](seo_engine/link_history.py#L98) · [`_observations`](seo_engine/link_history.py#L171) · [`read`](seo_engine/link_history.py#L218) · [`fields`](seo_engine/link_history.py#L243) · [`snapshot`](seo_engine/link_history.py#L252)
@@ -2309,6 +2461,10 @@ Two files also carry important data without defining functions. [autopilot/edito
 
 [`_host`](seo_engine/market_trends.py#L23) · [`_parse`](seo_engine/market_trends.py#L30) · [`import_csv`](seo_engine/market_trends.py#L69) · [`_pct`](seo_engine/market_trends.py#L100) · [`_prior`](seo_engine/market_trends.py#L104) · [`_panel`](seo_engine/market_trends.py#L108) · [`_totals`](seo_engine/market_trends.py#L115) · [`_movement`](seo_engine/market_trends.py#L123) · [`_analyze`](seo_engine/market_trends.py#L128) · [`snapshot`](seo_engine/market_trends.py#L199)
 
+**[seo_engine/opportunity_engine.py](seo_engine/opportunity_engine.py)** · Combine educational URL signals and rank review actions with explicit reasons.
+
+[`_dict`](seo_engine/opportunity_engine.py#L60) · [`_rows`](seo_engine/opportunity_engine.py#L64) · [`_url`](seo_engine/opportunity_engine.py#L70) · [`_count`](seo_engine/opportunity_engine.py#L76) · [`_sample`](seo_engine/opportunity_engine.py#L80) · [`_periods`](seo_engine/opportunity_engine.py#L89) · [`_previous`](seo_engine/opportunity_engine.py#L113) · [`_search`](seo_engine/opportunity_engine.py#L126) · [`_index`](seo_engine/opportunity_engine.py#L200) · [`_performance`](seo_engine/opportunity_engine.py#L239) · [`_review`](seo_engine/opportunity_engine.py#L277) · [`plan`](seo_engine/opportunity_engine.py#L350)
+
 **[seo_engine/organic_intel.py](seo_engine/organic_intel.py)** · Validate CSV rank history and compare search markets, query groups and competing landing pages.
 
 [`_resolve`](seo_engine/organic_intel.py#L36) · [`_public`](seo_engine/organic_intel.py#L47) · [`_integer`](seo_engine/organic_intel.py#L51) · [`_record`](seo_engine/organic_intel.py#L57) · [`_parse`](seo_engine/organic_intel.py#L90) · [`import_csv`](seo_engine/organic_intel.py#L122) · [`_imports`](seo_engine/organic_intel.py#L161) · [`_native`](seo_engine/organic_intel.py#L170) · [`_observations`](seo_engine/organic_intel.py#L190) · [`_compare`](seo_engine/organic_intel.py#L206) · [`_analyze`](seo_engine/organic_intel.py#L232) · [`_topic_terms`](seo_engine/organic_intel.py#L297) · [`_themes`](seo_engine/organic_intel.py#L303) · [`_format`](seo_engine/organic_intel.py#L321) · [`_topics`](seo_engine/organic_intel.py#L331) · [`snapshot`](seo_engine/organic_intel.py#L404)
@@ -2320,6 +2476,14 @@ Two files also carry important data without defining functions. [autopilot/edito
 **[seo_engine/portfolio.py](seo_engine/portfolio.py)** · Summarize local properties, tracking coverage and common-page crawl changes.
 
 [`_host`](seo_engine/portfolio.py#L17) · [`_when`](seo_engine/portfolio.py#L23) · [`_plan`](seo_engine/portfolio.py#L30) · [`_markets`](seo_engine/portfolio.py#L38) · [`_scope`](seo_engine/portfolio.py#L79) · [`_history`](seo_engine/portfolio.py#L91) · [`_triage`](seo_engine/portfolio.py#L106) · [`_analyze`](seo_engine/portfolio.py#L119) · [`_collect`](seo_engine/portfolio.py#L164) · [`snapshot`](seo_engine/portfolio.py#L190)
+
+**[seo_engine/positions_adapter.py](seo_engine/positions_adapter.py)** · Preview one vendor position file and import confirmed organic observations.
+
+[`_metadata`](seo_engine/positions_adapter.py#L28) · [`_reader`](seo_engine/positions_adapter.py#L48) · [`_metric_column`](seo_engine/positions_adapter.py#L66) · [`_metric`](seo_engine/positions_adapter.py#L73) · [`_check_extra`](seo_engine/positions_adapter.py#L85) · [`_select`](seo_engine/positions_adapter.py#L96) · [`_convert`](seo_engine/positions_adapter.py#L111) · [`ingest`](seo_engine/positions_adapter.py#L180)
+
+**[seo_engine/pulse.py](seo_engine/pulse.py)** · Persist selected daily or manual measurements and compare eligible periods.
+
+[`_now`](seo_engine/pulse.py#L61) · [`_validate`](seo_engine/pulse.py#L65) · [`_database`](seo_engine/pulse.py#L79) · [`_settings`](seo_engine/pulse.py#L109) · [`_due`](seo_engine/pulse.py#L114) · [`due`](seo_engine/pulse.py#L119) · [`configure`](seo_engine/pulse.py#L125) · [`_value`](seo_engine/pulse.py#L133) · [`_window`](seo_engine/pulse.py#L142) · [`_extract`](seo_engine/pulse.py#L156) · [`_scope`](seo_engine/pulse.py#L202) · [`_changes`](seo_engine/pulse.py#L219) · [`_read_values`](seo_engine/pulse.py#L252) · [`_periods`](seo_engine/pulse.py#L270) · [`snapshot`](seo_engine/pulse.py#L285) · [`capture`](seo_engine/pulse.py#L354)
 
 **[seo_engine/search_console.py](seo_engine/search_console.py)** · Validate page or query exports, replace a dimension atomically and compare periods.
 
@@ -2368,7 +2532,7 @@ Two files also carry important data without defining functions. [autopilot/edito
 </details>
 
 <details>
-<summary>site_auditor · 72 definitions</summary>
+<summary>site_auditor · 97 definitions</summary>
 
 **[site_auditor/api.py](site_auditor/api.py)** · Manage asynchronous crawls, report filters, exports and comparison requests.
 
@@ -2385,6 +2549,14 @@ Two files also carry important data without defining functions. [autopilot/edito
 **[site_auditor/extractors.py](site_auditor/extractors.py)** · Extract requested structured fields from pages.
 
 [`Extractor`](site_auditor/extractors.py#L12) · [`Extractor.validate_rule`](site_auditor/extractors.py#L20) · [`value`](site_auditor/extractors.py#L43) · [`extract`](site_auditor/extractors.py#L51)
+
+**[site_auditor/release_check.py](site_auditor/release_check.py)** · Evaluate completed release crawls against change and coverage budgets.
+
+[`_Parser`](site_auditor/release_check.py#L10) · [`_Parser.error`](site_auditor/release_check.py#L11) · [`_number`](site_auditor/release_check.py#L16) · [`_arguments`](site_auditor/release_check.py#L22) · [`_evaluate`](site_auditor/release_check.py#L44) · [`main`](site_auditor/release_check.py#L84)
+
+**[site_auditor/release_review.py](site_auditor/release_review.py)** · Compare saved release crawls by public path and detect changed issues.
+
+[`_empty`](site_auditor/release_review.py#L53) · [`_prefix`](site_auditor/release_review.py#L59) · [`_runs`](site_auditor/release_review.py#L66) · [`_route`](site_auditor/release_review.py#L91) · [`_Page`](site_auditor/release_review.py#L100) · [`_Page.status`](site_auditor/release_review.py#L117) · [`_Page.html`](site_auditor/release_review.py#L121) · [`_chain`](site_auditor/release_review.py#L125) · [`_canonical`](site_auditor/release_review.py#L161) · [`_html`](site_auditor/release_review.py#L181) · [`_read`](site_auditor/release_review.py#L204) · [`_check_targets`](site_auditor/release_review.py#L272) · [`_duplicates`](site_auditor/release_review.py#L296) · [`_changes`](site_auditor/release_review.py#L318) · [`_review`](site_auditor/release_review.py#L373) · [`_load`](site_auditor/release_review.py#L471) · [`_SelectionError`](site_auditor/release_review.py#L524) · [`snapshot`](site_auditor/release_review.py#L528) · [`compare`](site_auditor/release_review.py#L538)
 
 **[site_auditor/report.py](site_auditor/report.py)** · Store crawl evidence, classify issues and assemble reports.
 
@@ -2554,6 +2726,9 @@ HTML files contain much of the UI logic. Start at the field or button, trace its
 | [dashboard/writing.js](dashboard/writing.js) | `PureWriting` · `sync` · `changed` |
 | [dashboard/perception.js](dashboard/perception.js) | `PurePerception` · `count` · `dirty` · `options` · `detail` · `draw` · `selectBrand` · `busy` · `load` |
 | [dashboard/keywords.js](dashboard/keywords.js) | `PureKeywords` · `states` · `choose` · `showLists` · `read` · `change` · `fill` · `render` |
+| [dashboard/enterprise.js](dashboard/enterprise.js) | `PureEnterprise` · `header` · `priorities` · `maps` · `social` · `release` · `audit` · `history` · `plot` · `render` |
+| [dashboard/positions.js](dashboard/positions.js) | `PurePositions` · `create` · `fill` · `reset` · `resetMappings` · `receipt` · `show` |
+| [dashboard/portable.html](dashboard/portable.html) | `node` · `button` · `check` · `parseLine` · `add` · `loadData` · `delta` · `track` · `inspect` · `metric` · `bars` · `note` · `makeCard` · `reset` · `change` · `filterList` · `drawList` · `render` |
 | [dashboard/trial.js](dashboard/trial.js) | `PureSnapshots` |
 | [dashboard/reports.js](dashboard/reports.js) | `PureReports` · `sample` · `preview` · `exportHTML` · `apply` · `layout` |
 | [dashboard/mobile.html](dashboard/mobile.html) | `api` · `updateNetwork` · `clones` · `selectDevice` · `refresh` · `logs` · `run` · `show` · `preview` · `clips` |
@@ -2575,7 +2750,7 @@ A usable recovery point contains the code revision, the databases **and** their 
 ### Before a release or a move
 
 1. Record the current commit, interpreter version, launch mode, site host and required network. Record any uncommitted changes privately and resolve them before changing branches. Check for external files referenced by Settings and confirm the intended backup location has enough free space.
-2. Inspect [all seven workers](#what-runs-in-the-background), current browser sessions, manual tasks, crawls and renders. Pause only the work you intend to pause, record the prior configuration and wait for in-flight operations to finish. Confirm any remote schedules separately. Closing a page leaves the server running.
+2. Inspect [all eight workers](#what-runs-in-the-background), current browser sessions, manual tasks, crawls and renders. Pause only the work you intend to pause, record the prior configuration and wait for in-flight operations to finish. Confirm any remote schedules separately. Closing a page leaves the server running.
 3. Quit the menu app and stop the engine with `/bin/bash ./restart_dashboard.command --stop`. Confirm the listener is gone and no independent CLI job still uses this checkout. A login can restart a configured agent. Use the disable option before moving the installation. Avoid copying an active SQLite database as a single file.
 4. From the stopped checkout the following example creates a private snapshot. It includes all existing SQLite companion files by copying `data/` together. It does not include external Google credential files, referenced files in Downloads, device storage, the macOS service or locally installed models. Back up those dependencies separately where appropriate. The example protects permissions but does not encrypt files.
 
@@ -2725,6 +2900,7 @@ This Bash example shares the interpreter only. It redirects the home directory, 
 | --- | --- |
 | Server, launch, UI and isolation | `test_dashboard`, `test_startup`, `test_launchagent`, `test_private_qa`, `test_turnkey`, `test_visual_kit`, `test_hardening` |
 | Autopilot and evidence | `test_autopilot`, `test_growth_schedule`, `test_authority_watch`, `test_campaigns`, `test_link_watch`, `test_link_history`, `test_source_index`, `test_publisher_research`, `test_referral_search`, `test_earned`, `test_page_changes`, `test_bot_access`, `test_private_drafts`, `test_proposals` |
+| Local report extensions | `test_channel_intel`, `test_pulse`, `test_opportunity_engine`, `test_release_review`, `test_link_audit`, `test_positions_adapter`, `test_portable` |
 | SEO Intelligence and commands | `test_intelligence`, `test_citation_coverage`, `test_crawl_compare`, `test_serp_share`, `test_ai_visibility`, `test_content_planner`, `test_link_intersect`, `test_search_console`, `test_search_gaps`, `test_site_graph`, `test_technical_quality`, `test_resume`, `test_organic_intel`, `test_first_party` |
 | Competitive research and editorial decisions | `test_competitive`, `test_market_trends`, `test_backlink_explorer`, `test_publisher_register`, `test_keyword_explorer`, `test_writing` |
 | Portfolio, extraction and traffic | `test_portfolio`, `test_extraction`, `test_log_analytics`, `test_forecast` |
@@ -2733,6 +2909,8 @@ This Bash example shares the interpreter only. It redirects the home directory, 
 | Settings, mail, publishing and discovery | `test_settings_checks`, `test_wordpress`, `test_wp_oauth`, `test_wp_calendar`, `test_distribution`, `test_syndication`, `test_indexing`, `test_publish_indexing`, `test_outreach`, `test_delivery_status` |
 | Creative, media and browser | `test_ads`, `test_ingest`, `test_timeline`, `test_studio_visuals`, `test_research_shorts`, `test_antidetect`, `test_adapters`, `test_phase1`, `test_phase5` |
 | Android | `test_mobile`, `test_brand_share`, `test_main_controls`, `test_tiktok` |
+
+For offline report browser coverage, set `PURE_TEST_CHROMIUM` to a trusted Chromium executable and run `./venv/bin/python -m unittest test_portable` inside the isolated tree. The browser check skips if Playwright or Chromium is unavailable.
 
 For a focused check, run `./venv/bin/python -m unittest test_audit test_crawler_privacy` inside the isolated tree. For full workstation verification, use the supported macOS target. Browser isolation and flow tests require a usable Camoucat or compatible runtime, visual checks require Chromium or Chrome and the real OCR fixture expects the macOS Arial Black font. A missing runtime leaves that path unverified.
 

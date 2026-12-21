@@ -43,7 +43,7 @@ window.researchWorkbench=({groups,titles,activate,request,refresh,format,label,o
   nav.append(d)
  }
  const tools=el('div','','moreTools')
- for(const [href,text] of [['/audit','Site Audit'],['/growth#seo','Keyword research'],['/outreach','Outreach CRM'],['/autopilot#citations','Link campaigns'],['#connect','Admin Studio']]){
+ for(const [href,text] of [['/intelligence/portable','Portable report'],['/audit','Site Audit'],['/growth#seo','Keyword research'],['/outreach','Outreach CRM'],['/autopilot#citations','Link campaigns'],['#connect','Admin Studio']]){
   const a=el('a',text+' ↗');a.href=href;tools.append(a)
  }
  nav.append(go('reports','My Reports'),tools)

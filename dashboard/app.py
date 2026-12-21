@@ -57,13 +57,15 @@ async def run_workers():
     ]
     autopilot = asyncio.create_task(engine.worker(stop))
     citations = asyncio.create_task(campaigns.worker(stop))
+    history = asyncio.create_task(intelligence.worker(stop))
     try:
         yield
     finally:
         stop.set()
         autopilot.cancel()
         citations.cancel()
-        await asyncio.gather(autopilot, citations, return_exceptions=True)
+        history.cancel()
+        await asyncio.gather(autopilot, citations, history, return_exceptions=True)
         await asyncio.gather(*workers)
         await profile_manager.manager.shutdown()
 
@@ -465,3 +467,23 @@ def subtitles(key: str):
 @app.get("/trial.js")
 def trial_js():
     return FileResponse(ROOT / "trial.js", media_type="text/javascript")
+
+
+@app.get("/enterprise.js")
+def enterprise_js():
+    return FileResponse(ROOT / "enterprise.js", media_type="text/javascript")
+
+
+@app.get("/enterprise.css")
+def enterprise_styles():
+    return FileResponse(ROOT / "enterprise.css", media_type="text/css")
+
+
+@app.get("/intelligence/portable")
+def portable_report():
+    return FileResponse(ROOT / "portable.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/positions.js")
+def positions_js():
+    return FileResponse(ROOT / "positions.js", media_type="text/javascript")

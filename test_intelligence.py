@@ -37,7 +37,8 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
                                                 "history", "rankings", "analytics", "quality",
                                                 "explorer", "forecast", "competitive", "voice", "portfolio",
                                                 "extraction", "register", "magic", "perception",
-                                                "traffic", "logs", "writing"})
+                                                "traffic", "logs", "writing", "maps", "social", "priorities",
+                                                "pulse", "backlink_audit", "release"})
         for key, module in data["modules"].items():
             self.assertNotIn("error", module, key)
         self.assertIn("unmeasured", data["modules"]["ai"]["summary"])
@@ -108,7 +109,8 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
     async def test_no_cross_origin_commands_or_arbitrary_url_or_paid_actions(self):
         for path in ("/links", "/ai", "/console", "/command", "/sync", "/answers", "/rankings",
                      "/register", "/competitive", "/extraction", "/domain", "/writing", "/traffic",
-                     "/perception", "/perception/filter", "/magic", "/logs"):
+                     "/perception", "/perception/filter", "/magic", "/logs", "/social", "/maps",
+                     "/pulse/configure", "/pulse/capture", "/backlink_audit/decision", "/release/compare"):
             response = await self.client.post(self.root+path, json={"action":"grow","vpn":True},
                 headers={"Origin":"https://getpurelabs.com"})
             self.assertEqual(response.status_code, 403)

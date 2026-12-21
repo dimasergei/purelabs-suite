@@ -17,7 +17,8 @@ from seo_engine import (ai_visibility, citation_coverage, content_planner, crawl
                         search_gaps, serp_share, site_graph, technical_quality)
 from seo_engine import answer_competition, backlink_explorer, competitive, domain_profile, forecast, portfolio
 from seo_engine import keyword_explorer, log_analytics, market_trends, perception, writing
-from site_auditor import api as auditor, extraction
+from seo_engine import channel_intel, link_audit, opportunity_engine, positions_adapter, pulse
+from site_auditor import api as auditor, extraction, release_review
 
 router = APIRouter(prefix="/api/intelligence")
 log = logging.getLogger(__name__)
@@ -31,6 +32,8 @@ def _empty_draft(_domain):
 
 
 READERS = {
+    "social": channel_intel.social_snapshot, "maps": channel_intel.map_snapshot,
+    "backlink_audit": link_audit.snapshot, "release": release_review.snapshot, "pulse": pulse.snapshot,
     "magic": keyword_explorer.snapshot, "perception": perception.snapshot, "writing": _empty_draft,
     "traffic": market_trends.snapshot, "logs": log_analytics.snapshot,
     "portfolio": portfolio.snapshot, "competitive": competitive.snapshot,
@@ -109,6 +112,33 @@ class SyncInput(BaseModel):
     confirmed: StrictBool
 
 
+class PublisherDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    publisher: str = Field(min_length=3, max_length=253)
+    decision: Literal["allow", "monitor", "review", "ignore", "clear"]
+
+
+class ReleasePair(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    baseline_id: int = Field(ge=1, le=2**63 - 1)
+    candidate_id: int = Field(ge=1, le=2**63 - 1)
+    baseline_prefix: str = Field(default="/", max_length=1024)
+    candidate_prefix: str = Field(default="/", max_length=1024)
+
+
+class PulseOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool
+    change_pct: float = Field(ge=1, le=100)
+    min_count: int = Field(ge=1, le=1_000_000)
+    points: float = Field(ge=0.1, le=100)
+
+
+class Capture(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: StrictBool
+
+
 class Command(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["status", "analyze", "links", "graph", "keywords", "ai", "console",
@@ -116,6 +146,7 @@ class Command(BaseModel):
                     "sources", "rankings", "quality", "analytics",
                     "portfolio", "competitive", "explorer", "voice", "forecast", "extraction", "register",
                     "perception", "magic", "traffic", "logs", "writing",
+                    "social", "maps", "backlink_audit", "release", "pulse", "priorities",
                     "briefs", "leads", "audit", "discover", "grow"]
     vpn: StrictBool = False
 
@@ -133,6 +164,7 @@ def _module(key, build, argument):
 def _reports():
     modules = {key: _module(key, reader, SITE) for key, reader in READERS.items()}
     modules["briefs"] = _module("briefs", content_planner.plan, modules)
+    modules["priorities"] = _module("priorities", opportunity_engine.plan, modules)
     return modules
 
 
@@ -287,14 +319,17 @@ def _summary(action):
     # Transmit only aggregates through the bridge, never the underlying reports,
     # queries, contact details, file contents, tokens or raw answer observations.
     if action in READERS:
-        related = {"links": ("coverage", "history", "sources", "explorer"),
-                   "graph": ("comparison", "quality", "extraction", "portfolio", "logs"),
+        related = {"links": ("coverage", "history", "sources", "explorer", "backlink_audit"),
+                   "graph": ("comparison", "quality", "extraction", "portfolio", "logs", "release"),
                    "keywords": ("share", "rankings", "competitive", "magic", "writing"),
-                   "console": ("analytics", "forecast", "traffic"), "ai": ("voice", "perception")}
+                   "console": ("analytics", "forecast", "traffic", "social", "maps", "pulse"), "ai": ("voice", "perception")}
         names = (action, *related.get(action, ()))
         return "\n".join(_module(name, READERS[name], SITE)["summary"] for name in names)
-    if action == "briefs":
-        return _reports()["briefs"]["summary"]
+    if action in {"briefs", "priorities"}:
+        reports = _reports()
+        if action == "briefs":
+            return reports["briefs"]["summary"] + "\n" + reports["priorities"]["summary"]
+        return reports["priorities"]["summary"]
     campaign = _campaign()
     if action == "leads":
         queue = campaign["review"]
@@ -348,3 +383,82 @@ async def command(body: Command, background: BackgroundTasks, response: Response
             max_depth=6, vpn=True))
         messages.insert(0, f'Public site audit #{audit["id"]} started. Refresh the graph when it finishes.')
     return {"message": " ".join(messages)}
+
+
+@router.post("/social")
+def import_social(body: CSVInput):
+    return JSONResponse(_import(channel_intel.import_social, body.text), headers=_PRIVATE)
+
+
+@router.post("/maps")
+def import_maps(body: CSVInput):
+    return JSONResponse(_import(channel_intel.import_maps, body.text), headers=_PRIVATE)
+
+
+@router.post("/backlink_audit/decision")
+def save_publisher_review(body: PublisherDecision):
+    return JSONResponse(_import(link_audit.decide, dict(domain=SITE, **body.model_dump())), headers=_PRIVATE)
+
+
+@router.post("/release/compare")
+def compare_releases(body: ReleasePair):
+    return JSONResponse(_import(release_review.compare, body.model_dump()), headers=_PRIVATE)
+
+
+@router.post("/pulse/configure")
+def configure_history(body: PulseOptions):
+    return JSONResponse(_import(pulse.configure, body.model_dump()), headers=_PRIVATE)
+
+
+def _capture(automatic):
+    modules = _reports()
+    modules["campaign"] = _campaign()
+    return pulse.capture(modules, automatic=automatic)
+
+
+@router.post("/pulse/capture")
+def capture_history(body: Capture):
+    if not body.confirmed:
+        raise HTTPException(400, "Confirm this local snapshot.", headers=_PRIVATE)
+    return JSONResponse(_import(_capture, False), headers=_PRIVATE)
+
+
+def daily_check():
+    if pulse.due():
+        _capture(True)
+
+
+async def worker(stop):
+    """Capture saved aggregates only. A failed read must not terminate other schedulers."""
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(daily_check)
+        except Exception as exc:
+            log.warning("History check failed (%s)", type(exc).__name__)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=900)
+        except asyncio.TimeoutError:
+            pass
+
+
+@router.post("/positions/export")
+async def positions_export(request: Request):
+    body = await _private_body(request)
+    try:
+        result = await asyncio.to_thread(positions_adapter.ingest, body)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc), headers=_PRIVATE) from None
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "Position storage unavailable.", headers=_PRIVATE) from None
+    return JSONResponse(result, headers=_PRIVATE)
+
+
+class PublisherSearch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    query: str = Field(default="", max_length=253)
+    page: int = Field(default=1, ge=1, le=100_000)
+
+
+@router.post("/backlink_audit/browse")
+def search_publishers(body: PublisherSearch):
+    return JSONResponse(_import(lambda arg: link_audit.browse(**arg), body.model_dump()), headers=_PRIVATE)

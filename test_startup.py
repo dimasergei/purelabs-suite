@@ -32,6 +32,7 @@ curl() {
   case "$path" in
     /autopilot) cat dashboard/autopilot.html ;;
     /) echo "${HOME_RESULT:-200:}" ;;
+    /positions.js) echo "${POSITIONS_RESULT:-200:}" ;;
     /settings) echo "${SETTINGS_RESULT:-200:}" ;;
     *) echo '200:' ;;
   esac
@@ -51,7 +52,9 @@ curl() {
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(
-            {"/autopilot", "/growth", "/studio", "/fleet", "/settings", "/seo"}
+            {"/autopilot", "/growth", "/studio", "/fleet", "/settings", "/seo",
+             "/intelligence", "/intelligence/portable", "/enterprise.js", "/enterprise.css",
+             "/research.js", "/research.css", "/suite-bridge.js", "/positions.js"}
             <= set((self.base / "checked").read_text().splitlines())
         )
         self.assertFalse((self.base / "data").exists())
@@ -63,6 +66,12 @@ curl() {
         failed = self.check(SETTINGS_RESULT="503:")
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("/settings (HTTP 503)", failed.stderr)
+
+    def test_previous_intelligence_service_is_incomplete(self):
+        failed = self.check(POSITIONS_RESULT="404:")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("/positions.js (HTTP 404)", failed.stderr)
+        self.assertFalse((self.base / "signalled").exists())
 
     def test_start_preserves_active_engine_and_log(self):
         python = self.base / "venv/bin/python"

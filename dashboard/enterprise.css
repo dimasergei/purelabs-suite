@@ -1,0 +1,37 @@
+#intel :is(#enterprise,#focus){overflow-wrap:anywhere;min-width:0}
+#intel #focus .bar>div{min-width:0;flex:1 1 280px}
+#intel #focus .actions{justify-content:flex-end}
+#intel .ecRow{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
+#intel .ecRow>*{min-width:0}
+#intel :is(#enterprise,#positionSource) :is(select,input):not([type=checkbox]){width:100%;min-width:0;max-width:100%}
+#intel :is(#enterprise,#positionSource) h2:not(:first-child){margin-top:24px;border-top:1px solid #e3e6eb;padding-top:20px}
+#intel .ecNote{font-weight:400;color:#535e70;font-size:13px;line-height:1.55;margin:8px 0}
+#intel .ecScroll{overflow-x:auto;margin-top:12px}
+#intel .ecGrid{display:grid;gap:3px;min-width:min(100%,300px);width:100%}
+#intel .ecGrid button{min-width:0;min-height:22px;aspect-ratio:1;width:100%;padding:0;border:0;border-radius:5px;font-size:clamp(10px,1.4vw,14px);font-weight:630}
+#intel .ecGrid button:is(:hover,:focus){box-shadow:inset 0 0 0 2px #212936}
+#intel .ecGrid .empty{background:#f9fbfd;color:#69798a;border:1px dashed #c2ccdb}
+#intel .ecGrid .outside{background:#eef1f6;color:#505b70}
+#intel .ecGrid .top3{background:#b7efd6;color:#045c42}
+#intel .ecGrid .top10{background:#d8eaff;color:#174d96}
+#intel .ecGrid .other{background:#fff0cd;color:#744f15}
+#intel .ecList{margin-top:14px;display:grid;gap:14px}
+#intel .ecItem{display:flex;align-items:flex-start;gap:16px}
+#intel .ecItem>div{min-width:0}
+#intel .ecItem a{display:block;margin-top:3px;font-size:13px}
+#intel .ecScore{min-width:42px;font-size:16px;font-weight:650;text-align:center;padding:9px 4px;background:#edf4ff;color:#164fae;border-radius:9px}
+#intel .ecList progress{width:100%;height:8px;border-radius:8px;accent-color:#346ce2}
+#intel .ecList progress::-webkit-progress-bar{border-radius:8px;background:#edf1f8}
+#intel .ecList progress::-webkit-progress-value{border-radius:8px;background:#3273d8}
+#intel #enterprise [role=alert],#intel #positionSource [role=alert]{color:#a33622}
+@media(max-width:600px){
+ #intel #focus .actions{justify-content:flex-start}
+ #intel .ecGrid{min-width:0;gap:1px}
+ #intel .ecGrid button{font-size:9px;min-height:19px;border-radius:3px}
+}
+@media print{#intel #enterprise form,#positionSource,#focus{display:none!important}}
+#intel .ecPreview{border-collapse:collapse;font-size:13px;width:100%}
+#intel .ecPreview :is(td,th){padding:9px;border-bottom:1px solid #e4e8ef;text-align:left;max-width:400px;overflow-wrap:anywhere}
+#intel .ecPreview th{background:#f3f6fb}
+#intel #positionSource [hidden]{display:none!important}
+#intel #positionSource form p{line-height:1.5;margin:10px 0}

@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="color-scheme" content="light">
+<title>PureStudio · Search overview</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{--navy:#101d35;--orange:#ff783d;--blue:#2964d9;--ink:#142342;--mute:#576781;--line:#e0e6f0;--base:#f3f6fb}
+body{margin:0;background:var(--base);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+header{background:var(--navy);color:white}
+.wrap{max-width:1260px;padding:0 clamp(14px,3.6vw,48px);margin:auto}
+.flex,nav,.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.between{justify-content:space-between}
+.brand{font-weight:780;letter-spacing:-.75px;font-size:20px;display:flex;align-items:center;gap:9px}
+.brand svg{height:26px;fill:var(--orange)}
+.offline{font-size:12px;color:#cad6ed;display:flex;align-items:center;gap:7px}
+.offline:before{content:'';width:7px;height:7px;border-radius:8px;background:#55d5b4}
+header .flex{padding:16px 0}
+button,input,select{font:inherit;color:inherit;min-height:42px;border:1px solid #ccd5e5;background:white;padding:8px 13px;border-radius:8px;max-width:100%;min-width:0}
+button,summary,select{cursor:pointer}
+button{font-weight:600;text-align:center}
+button:hover:not(:disabled){background:#f1f6ff;border-color:#aabee2}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #55a9fc;outline-offset:1px}
+nav{gap:clamp(8px,3vw,32px);flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+nav button,nav button:hover:not(:disabled){color:#b6c6df;background:none;flex:none;font-size:13px;border:0;border-bottom:3px solid transparent;border-radius:0;padding:10px 2px 12px}
+nav button[aria-pressed=true],nav button:hover:not(:disabled){color:white;border-color:var(--orange)}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,3vw,34px);letter-spacing:-.04em;line-height:1.2}
+h2{font-size:18px;letter-spacing:-.02em}small,.sub,footer{color:var(--mute);font-size:13px}
+.heading{margin:26px 0 18px;gap:18px}.heading p{margin-top:6px}
+.primary,.primary:hover:not(:disabled){background:var(--blue);color:white;border-color:var(--blue)}.primary:hover:not(:disabled){background:#154fbe}
+.toolbar{margin-bottom:15px;gap:8px}.toolbar>*{flex:1 1 140px}.toolbar>*:last-child{flex:0 0 auto}
+#message:not(:empty){margin:10px 0;color:#005f50}
+#alert:not(:empty){background:#fff2ef;margin:10px 0;padding:12px;color:#a73521;border-radius:8px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+article,.panel,.tile{border-radius:14px;background:white;box-shadow:0 2px 3px #10213d05;border:1px solid var(--line);padding:clamp(15px,2vw,23px);min-width:0}
+article{display:flex;flex-direction:column;gap:14px}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.tile{text-align:left;padding:15px;font-size:13px;font-weight:500;color:var(--mute)}
+.tile b{font-size:29px;display:block;color:var(--ink);letter-spacing:-.05em;margin:2px 0}
+.tile small{font-size:12px;color:#405a89}.tile span{float:right;color:#8096ba}
+.badge,.label{font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#43629b}
+.badge{border-radius:5px;background:#eef4ff;padding:4px 7px;letter-spacing:.04em}
+.byline{margin-top:4px;font-size:12px;color:var(--mute)}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(117px,100%),1fr));gap:8px}
+.metric,.bar,.entry{border:0;padding:0;font-weight:500;text-align:left}
+.metric{padding:11px;background:#f5f8fd;font-size:12px;color:var(--mute)}
+.metric b,.entry b{font-size:20px;letter-spacing:-.025em;color:var(--ink);display:block}
+.delta{display:block;font-size:12px;color:#50659b}
+.bar{display:block;width:100%;font-size:13px;padding:6px 0}
+.track{background:#eaf0f8;height:8px;border-radius:4px;display:block;margin-top:6px;overflow:hidden}
+.fill{display:block;height:100%;background:var(--blue);border-radius:inherit}
+.highlight{background:var(--orange)}
+.ring{width:118px;height:118px;border-radius:50%;position:relative;display:grid;place-items:center;flex:none}
+.ring button{border-radius:50%;width:95px;height:95px;padding:8px;border:0;line-height:1.25;color:var(--mute);font-size:12px}
+.ring b{display:block;font-size:24px;color:var(--ink)}
+.note{border-left:3px solid var(--orange);border-radius:0 7px 7px 0;padding:11px 14px;background:#fff7f1;color:#593725;font-size:13px}
+.note strong{display:block;margin-bottom:3px}
+summary{font-weight:600;color:#2055b9;padding:8px 0}
+.entry{display:flex;justify-content:space-between;align-items:center;width:100%;padding:12px 0;border-top:1px solid var(--line);border-radius:0;gap:14px}
+.entry b{font-size:17px;text-align:right}.entry small{display:block;font-size:12px}
+#all{margin-top:18px}#search{margin:12px 0;width:100%}#pager{margin-top:14px}
+dialog{border:0;border-radius:15px;color:var(--ink);width:min(475px,94vw);padding:24px;max-height:90vh}
+dialog::backdrop{background:#0c162996}dialog p{margin:8px 0}dialog .track{height:10px}
+footer{padding:22px 0 48px}code{white-space:normal}
+@media(min-width:690px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}.tile{padding:19px}.tile b{font-size:33px}}
+@media(max-width:550px){nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0}nav button,nav button:hover:not(:disabled){padding:7px 0;font-size:12px}.toolbar>*{flex-basis:42%;font-size:14px}.toolbar>*:last-child{flex:1 1 42%}input,select{font-size:16px}.heading{margin-top:21px}.heading .flex{width:100%}.heading button{flex:1}}
+@media print{body{background:white}.toolbar,header,footer,#pager,#search,.heading button,dialog{display:none}article,.entry{break-inside:avoid}*{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="flex between"><div class="brand"><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M2 27V17l8-5v15zm10 0V9l8-5v23zm10 0V8l6-4v23z"/></svg>PureStudio</div><div class="offline">Offline report</div></div>
+<nav aria-label="Report sections" id="tabs"></nav></div></header>
+<main class="wrap">
+<div class="flex between heading"><div><h1 id="title">Search overview</h1><p class="sub" id="meta"></p></div>
+<div class="flex"><input id="file" type="file" accept=".csv,text/csv" multiple hidden><button id="load">Add CSV</button><button id="save" class="primary" disabled>Export view ↓</button></div></div>
+<noscript>Open this file in a browser with JavaScript enabled to view the charts and filter the report.</noscript>
+<div id="filters" class="toolbar" hidden><select id="observed" aria-label="Observation date"></select><select id="provider" aria-label="Provider"></select><select id="project" aria-label="Project"></select><select id="scope" aria-label="Scope"></select><select id="report" aria-label="Report"></select><button id="reset">Reset filters</button></div>
+<div role="alert" id="alert"></div><div role="status" id="message"></div>
+<div class="tiles" id="tiles"></div>
+<div class="grid" id="cards"></div>
+<section class="panel" id="all">
+<h2 id="count">Load a snapshot</h2>
+<input id="search" type="search" placeholder="Find a metric, report or scope" aria-label="Search observations" autocomplete="off" hidden>
+<div id="list"></div><div class="flex between" id="pager" hidden><button id="prev">Previous</button><span id="progress"></span><button id="next">Next</button></div>
+</section>
+<footer>Private snapshot · Imported reports stay in this tab. Reload to restore the original data. Exporting saves the displayed observations, including any report URLs, in a private CSV.
+<details id="format"><summary>File format and comparisons</summary><code>observed,provider,project,scope,report,metric,value,unit,url</code>
+<p>Use UTF-8, YYYY-MM-DD, nonnegative decimals and count, %, position or score. Leave URL empty or supply an HTTPS report URL on www.semrush.com. Add up to 40 files together, 4 MiB per import and 20,000 unique rows in total. Duplicate readings merge. Conflicting values or URLs for one date and series cancel the entire import.</p>
+<p>The selected date controls all cards and the export. Search narrows the observation list and export. Select any metric for previous readings with the same provider, project, scope, report, metric and unit. Percentage changes use percentage points. Provider reporting periods and samples can vary between dates. Missing data stays unknown.</p></details>
+</footer>
+</main>
+<dialog id="detail" aria-labelledby="metricTitle"><div class="flex between"><span class="label">Metric history</span><button id="close">Close</button></div><div id="history"></div></dialog>
+<script type="application/json" id="seed">[]</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+function node(tag,text='',cls=''){
+ const n=document.createElement(tag)
+ n.textContent=text;n.className=cls
+ return n
+}
+function button(text,fn,cls=''){
+ const b=node('button',text,cls)
+ b.type='button';b.onclick=fn
+ return b
+}
+const fields='observed,provider,project,scope,report,metric,value,unit,url'.split(',')
+const labels={observed:'Date',provider:'All providers',project:'All projects',scope:'All scopes',report:'All reports'}
+const sections=new Map([
+ ['Overview',[]],['Backlinks',['Backlink Audit']],['AI visibility',['Narrative Drivers','Perception']],
+ ['Site audit',['Site Audit','Audit errors']],['Rankings',['Position Tracking','Cannibalization']],['Data',[]]
+])
+let rows=new Map(),historyById=new Map(),view=[],shown=[],page=0,section='Overview'
+const pageSize=15
+const idOf=r=>JSON.stringify([r.provider,r.project,r.scope,r.report,r.metric,r.unit])
+const series=r=>historyById.get(idOf(r))
+const num=x=>x.toLocaleString('en-US',{maximumFractionDigits:10})
+const fmt=r=>num(+r.value)+(r.unit==='%'?'%':'')
+const datestr=s=>new Date(s+'T00:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'})
+function check(ok,why){if(!ok)throw Error(why)}
+function parseLine(line){
+ const values=[]
+ for(let i=0;i<=line.length;){
+  let cell=''
+  if(line[i]==='"'){
+   i++
+   while(true){
+    check(i<line.length,'Unclosed quoted field.')
+    if(line[i++]!=='"'){cell+=line[i-1];continue}
+    if(line[i]!=='"')break
+    cell+='"';i++
+   }
+   check(i===line.length||line[i]===',','Invalid quoted field.')
+  }else{
+   const end=line.indexOf(',',i)
+   cell=line.slice(i,end<0?line.length:end)
+   check(!cell.includes('"'),'Unexpected quote.')
+   i+=cell.length
+  }
+  values.push(cell.trim());i++
+  check(values.length<=fields.length,'Too many fields.')
+ }
+ return values
+}
+function add(map,cells){
+ check(cells.length===9&&cells.every(x=>typeof x==='string'&&!/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\ufffd]/.test(x)),'Invalid row.')
+ const r=Object.fromEntries(fields.map((f,i)=>[f,cells[i].trim()]))
+ const d=new Date(r.observed+'T00:00:00Z')
+ check(/^\d{4}-\d{2}-\d{2}$/.test(r.observed)&&Number.isFinite(+d)&&d.toISOString().slice(0,10)===r.observed,'Invalid date.')
+ for(const k of fields.slice(1,6))check(r[k]&&r[k].length<=250&&!/^[=+@-]/.test(r[k].normalize('NFKC').trim()),'Invalid label.')
+ check(/^\d{1,15}(?:\.\d{1,10})?$/.test(r.value)&&['count','position','score','%'].includes(r.unit),'Invalid reading.')
+ if(r.url){
+  check(r.url.length<=1024&&/^https:\/\/www\.semrush\.com\/[\x21-\x7e]*$/.test(r.url)&&!/[\\<>"']/.test(r.url),'Invalid report URL.')
+  check(!/(?:^|[/?&#_.=-])(?:login|signin|logout|password|oauth|token|auth|session|secret|key|redirect|callback|api|email)(?:$|[/?&#_.=-])|[\x00-\x1f]/i.test(decodeURIComponent(r.url)),'Remove private URL parameters.')
+ }
+ const key=idOf(r)+r.observed,old=map.get(key)
+ check(!old||(+old.value===+r.value&&old.url===r.url),'Conflicting readings for one date and series.')
+ map.set(key,r);check(map.size<=20000,'Limit of 20,000 observations reached.')
+}
+function loadData(map){
+ rows=map;historyById=new Map()
+ for(const r of map.values()){
+  const k=idOf(r)
+  if(!historyById.has(k))historyById.set(k,[])
+  historyById.get(k).push(r)
+ }
+ for(const list of historyById.values())list.sort((a,b)=>b.observed.localeCompare(a.observed))
+ for(const [k,label] of Object.entries(labels)){
+  const opts=[...new Set([...map.values()].map(r=>r[k]))].sort()
+  $(k).replaceChildren()
+  if(k==='observed')opts.reverse()
+  else $(k).add(new Option(label,''))
+  for(const opt of opts)$(k).add(new Option(k==='observed'?datestr(opt):opt,opt))
+  $(k).onchange=render
+ }
+ $('filters').hidden=$('search').hidden=!map.size
+ $('format').open=!map.size
+ reset()
+}
+$('load').onclick=()=>$('file').click()
+$('file').onchange=async()=>{
+ const files=[...$('file').files];$('file').value=''
+ if(!files.length)return
+ $('load').disabled=true;$('alert').textContent=$('message').textContent=''
+ try{
+  check(files.length<=40&&files.reduce((n,f)=>n+f.size,0)<=4194304,'Choose up to 40 CSVs totaling 4 MiB or less.')
+  const map=new Map(rows),before=map.size
+  for(const file of files){
+   const lines=(await file.text()).replace(/^\ufeff/,'').split(/\r\n|[\n\r]/)
+   check(lines.shift()===fields.join(','),'Use the exact CSV header in File format.')
+   let count=0
+   for(const [i,line] of lines.entries()){
+    if(!line.trim())continue
+    try{
+     check(line.length<=3200&&!/[\x00-\x1f]/.test(line),'Invalid row.')
+     add(map,parseLine(line));count++
+    }catch(err){throw Error('Line '+(i+2)+' · '+err.message)}
+   }
+   check(count,'No readings in file.')
+  }
+  loadData(map)
+  $('message').textContent=(map.size-before)+' new observations. Showing the latest date.'
+ }catch(err){$('alert').textContent=err.message+' No data added.'}
+ finally{$('load').disabled=false}
+}
+$('save').onclick=()=>{
+ const quote=v=>'"'+v.replaceAll('"','""')+'"'
+ const csv=[fields.join(','),...shown.map(r=>fields.map(f=>quote(r[f])).join(','))].join('\r\n')
+ const a=node('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}))
+ a.download='PureStudio-'+$('observed').value+'.csv';a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+function delta(r){
+ const a=series(r),prior=a[a.indexOf(r)+1]
+ if(!prior)return ''
+ const change=+r.value-Number(prior.value)
+ return (change>0?'+':'')+num(change)+(r.unit==='%'?' pp':'')+' vs '+prior.observed
+}
+function track(value,max,highlight=false){
+ const t=node('span','','track'),fill=node('span','',highlight?'fill highlight':'fill')
+ fill.style.width=(max>0?Math.min(100,100*value/max):0)+'%';t.append(fill)
+ return t
+}
+function inspect(r){
+ const area=$('history'),items=series(r),title=node('h2',r.metric)
+ title.id='metricTitle'
+ area.replaceChildren(title,node('p',[r.project,r.scope,r.provider,r.report].join(' · '),'sub'),
+  node('p',fmt(r)+' · '+r.unit+' · '+datestr(r.observed)),node('p',delta(r)||'No earlier observation in this series.','sub'))
+ if(r.url)area.append(node('p',r.url,'sub'))
+ const max=Math.max(...items.map(x=>+x.value))
+ area.append(node('div','All loaded dates · '+items.length,'label'))
+ for(const x of items.slice(0,100)){
+  const row=node('div','','flex between')
+  row.append(node('span',datestr(x.observed)),node('b',fmt(x)))
+  area.append(row,track(+x.value,max,x===r))
+ }
+ if(items.length>100)area.append(node('p','Showing the latest 100 dates.'))
+ $('detail').showModal();$('detail').scrollTop=0
+}
+$('close').onclick=()=>$('detail').close()
+function metric(r){
+ const b=button(r.metric,()=>inspect(r),'metric')
+ b.append(node('b',fmt(r)),node('span',delta(r),'delta'))
+ return b
+}
+function bars(list,max,accent=()=>false){
+ const box=node('div')
+ if(list.length>100)box.append(node('p','Showing 100 bars. Use the observation list for all readings.','sub'))
+ for(const r of list.slice(0,100)){
+  const b=button('',()=>inspect(r),'bar'),line=node('span','','flex between')
+  line.append(node('span',r.metric),node('b',fmt(r)))
+  b.append(line,track(+r.value,max,accent(r)));box.append(b)
+ }
+ return box
+}
+function note(title,body){
+ const p=node('div','','note')
+ p.append(node('strong',title),body)
+ return p
+}
+function makeCard(group){
+ const {name,items}=group,{provider,project,scope}=items[0],card=node('article')
+ const find=(metric,unit='count')=>items.find(r=>r.metric===metric&&r.unit===unit)
+ const top=node('div'),head=node('div','','flex between')
+ head.append(node('h2',name),node('span',provider,'badge'))
+ top.append(head,node('p',project+' · '+scope,'byline'));card.append(top)
+ const stack=(...list)=>{
+  const grid=node('div','','metrics')
+  list.filter(Boolean).slice(0,100).forEach(r=>grid.append(metric(r)))
+  if(grid.childElementCount)card.append(grid)
+ }
+ if(name==='Backlinks'){
+  const follow=find('Follow links'),no=find('Nofollow links'),all=find('Analyzed active backlinks'),share=find('Follow share','%')
+  stack(find('Active referring domains'),all,find('Toxicity flags'))
+  if(follow&&no){
+   const row=node('div','','flex'),pair=bars([follow,no],Math.max(+follow.value,+no.value),r=>r===no)
+   pair.style.flex='1 1 144px'
+   if(share&&+share.value<=100){
+    const ring=node('div','','ring'),b=button('',()=>inspect(share))
+    ring.style.background='conic-gradient(var(--blue) '+share.value+'%, #e6ecf6 0)'
+    b.append(node('b',fmt(share)),'Follow share');ring.append(b);row.append(ring)
+   }
+   row.append(pair);card.append(row)
+  }else stack(follow,no,share)
+  card.append(note('Verify each referring publisher','Open the source and check attribution, destination and link restrictions. These totals cannot establish earned editorial citations.'))
+ }else if(name==='AI visibility'){
+  const mentions=items.filter(r=>r.unit==='count'&&/ mentions$/i.test(r.metric)).sort((a,b)=>b.value-a.value)
+  const cited=items.filter(r=>r.unit==='count'&&/^Citations to /i.test(r.metric))
+  stack(...cited,find('Average mention position','position'),find('Favorable share of mentions','%'))
+  if(mentions.length)card.append(bars(mentions,+mentions[0].value,r=>{
+   const brand=r.metric.slice(0,-9).toLowerCase()
+   return project.toLowerCase()===brand||project.toLowerCase().startsWith(brand+' ')
+  }))
+  if(cited.length)card.append(note(cited.every(r=>+r.value===0)?'No citations in this sample':'Inspect the cited answers',
+   'Compare the source URLs in answers for the same prompts and market. A brand mention alone does not verify a citation.'))
+ }else if(name==='Site audit'){
+  const errors=find('Errors'),conflicts=find('Hreflang conflicts'),duplicate=find('Duplicate title issues')
+  stack(find('Pages crawled'),errors,find('Warnings'))
+  const issues=items.filter(r=>r.report==='Audit errors'&&r.unit==='count')
+  if(issues.length)card.append(bars(issues,Math.max(...issues.map(r=>+r.value)),()=>true))
+  if(conflicts&&+conflicts.value){
+   const share=errors&&+errors.value>=+conflicts.value?(100*conflicts.value/errors.value).toFixed(1)+'% of errors · ':''
+   card.append(note(share+'Check hreflang conflicts','Inspect affected URL pairs for self references, reciprocal region tags and canonical targets. Recheck the same crawl scope.'+(duplicate&&+duplicate.value?' Then review duplicate titles.':'')))
+  }
+  const scores=items.filter(r=>r.report==='Site Audit'&&r.unit==='%').sort((a,b)=>a.value-b.value)
+  if(scores.length){
+   const low=scores[0]
+   card.append(bars(scores,100,r=>r===low))
+   if(!(Number(conflicts?.value)>0)&&+low.value<100)card.append(note('Review '+low.metric,'The lowest reported score here is '+fmt(low)+'. Inspect affected URLs before changing templates. Compare only with this crawl scope.'))
+  }
+ }else if(name==='Rankings'){
+  const up=find('Improved keywords'),down=find('Declined keywords'),tracked=find('Tracked keywords'),visibility=find('Visibility','%')
+  stack(visibility,tracked)
+  if(up&&down){
+   card.append(bars([up,down],Math.max(+up.value,+down.value),r=>r===down))
+   const diff=+up.value-Number(down.value)
+   card.append(note(diff===0?'Equal counts of gains and declines':num(Math.abs(diff))+' more '+(diff>0?'gains than declines':'declines than gains'),
+    'Compare landing pages for the changed keywords in this market. Counts describe movement direction, not positions gained or traffic.'))
+  }else stack(up,down)
+  const affected=find('Affected keywords'),sample=find('Keywords in sample')
+  if(items.some(r=>r.report==='Cannibalization')){
+   card.append(node('div','Cannibalization sample','label'))
+   stack(find('Health','%'),affected,sample,find('Affected pages'),find('Pages in sample'))
+   if(affected&&sample&&+affected.value>0&&+sample.value>=+affected.value)
+    card.append(node('p',fmt(affected)+' of '+fmt(sample)+' sampled queries were flagged. Check whether competing pages answer different intents before consolidating.','sub'))
+  }
+ }
+ return card
+}
+function reset(){
+ for(const k of Object.keys(labels))$(k).selectedIndex=0
+ change('Overview')
+}
+function change(name){
+ section=name;$('report').value='';$('search').value=''
+ render()
+}
+for(const name of sections.keys())$('tabs').append(button(name,()=>change(name)))
+$('reset').onclick=reset
+$('prev').onclick=()=>{page--;drawList()}
+$('next').onclick=()=>{page++;drawList()}
+$('search').oninput=filterList
+function filterList(){
+ const q=$('search').value.trim().toLowerCase()
+ shown=view.filter(r=>[r.metric,r.report,r.scope,r.project,r.provider].some(s=>s.toLowerCase().includes(q)))
+ page=0;drawList()
+}
+function drawList(){
+ $('list').replaceChildren()
+ $('save').disabled=!shown.length
+ $('count').textContent=rows.size?'Observations · '+num(shown.length):'Add a report CSV to begin'
+ if(!shown.length)$('list').append(node('p',rows.size?'No matching readings. Reset filters or select another date.':'See File format below for the required columns.','sub'))
+ const offset=page*pageSize
+ for(const r of shown.slice(offset,offset+pageSize)){
+  const b=button('',()=>inspect(r),'entry'),left=node('span',r.metric),right=node('b',fmt(r))
+  left.append(node('small',[r.report,r.project,r.scope,r.provider].join(' · ')))
+  if(delta(r))right.append(node('small',delta(r)))
+  b.append(left,right);$('list').append(b)
+ }
+ $('pager').hidden=shown.length<=pageSize
+ $('prev').disabled=!page;$('next').disabled=offset+pageSize>=shown.length
+ $('progress').textContent=(page+1)+' / '+Math.ceil(shown.length/pageSize)
+}
+function render(){
+ const filters=Object.keys(labels).filter(k=>$(k).value)
+ const keys=sections.get(section)
+ view=[...rows.values()].filter(r=>(!keys.length||keys.includes(r.report))&&filters.every(k=>r[k]===$(k).value))
+ for(const b of $('tabs').children)b.setAttribute('aria-pressed',b.textContent===section)
+ for(const opt of $('report').options)opt.hidden=!!(keys.length&&opt.value&&!keys.includes(opt.value))
+ $('title').textContent=section==='Overview'?'Search overview':section
+ $('meta').textContent=rows.size?datestr($('observed').value)+' · '+num(view.length)+' readings · Select a metric for details':'Explore private snapshots without a connection.'
+ const grid=$('cards'),tiles=$('tiles')
+ grid.replaceChildren();tiles.replaceChildren()
+ if(section!=='Data'){
+  const groups=new Map()
+  for(const r of view){
+   const name=[...sections].find(([,names])=>names.includes(r.report))?.[0]
+   if(!name)continue
+   const k=JSON.stringify([name,r.provider,r.project,r.scope])
+   if(!groups.has(k))groups.set(k,{name,items:[]})
+   groups.get(k).items.push(r)
+  }
+  if(section==='Overview'){
+   for(const [metricName,match] of [['Referring domains',r=>r.report==='Backlink Audit'&&r.metric==='Active referring domains'],['AI citations',r=>r.report==='Narrative Drivers'&&/^Citations to /i.test(r.metric)],['Audit errors',r=>r.report==='Site Audit'&&r.metric==='Errors'],['Search visibility',r=>r.report==='Position Tracking'&&r.metric==='Visibility']]){
+    const matches=view.filter(match).sort((a,b)=>b.value-a.value),r=matches[0]
+    if(!r)continue
+    const b=button('',()=>inspect(r),'tile')
+    b.append(node('span','↗︎'),matches.length>1?metricName+' · max':metricName,node('b',fmt(r)),node('small',r.scope))
+    tiles.append(b)
+   }
+  }
+  for(const group of [...groups.values()].slice(0,24))grid.append(makeCard(group))
+  if(groups.size>24)grid.append(node('p','Showing the first 24 groups. Filter by project or scope to see more.'))
+ }
+ tiles.hidden=!tiles.childElementCount
+ grid.hidden=!grid.childElementCount
+ filterList()
+}
+try{
+ const seed=JSON.parse($('seed').textContent),map=new Map()
+ check(Array.isArray(seed),'Invalid embedded data.')
+ for(const row of seed)add(map,fields.map(k=>row[k]))
+ loadData(map)
+}catch(err){loadData(new Map());$('alert').textContent='Unable to open embedded data. '+err.message}
+</script>
+</body>
+</html>

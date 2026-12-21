@@ -4,7 +4,7 @@
   'use strict';
   const admin = 'https://getpurelabs.com';
   const protocol = 'pure-suite.v1';
-  const actions = new Set(['status','analyze','graph','links','ai','keywords','briefs','console','leads','audit','discover','grow']);
+  const actions = new Set(['status','priorities','pulse','maps','social','backlink_audit','release','analyze','graph','links','ai','keywords','briefs','console','leads','audit','discover','grow']);
   const button = document.getElementById('pairStudio');
   const status = document.getElementById('pairStatus');
   if (!button || !status || window !== window.top) return;

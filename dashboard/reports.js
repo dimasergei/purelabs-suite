@@ -10,10 +10,11 @@ window.PureReports=({container,titles})=>{
   return s
  }
  const presets={
-  'Executive overview':['coverage','explorer','analytics','rankings','ai','quality'],
-  'Backlink review':['explorer','coverage','history','links','activity'],
+  'Executive overview':['priorities','pulse','coverage','explorer','analytics','rankings','ai','quality'],
+  'Backlink review':['backlink_audit','explorer','coverage','history','links','activity'],
   'Search performance':['console','analytics','competitive','rankings','share','forecast'],
-  'Technical review':['graph','quality','comparison','extraction','logs'],
+  'Market visibility':['maps','social','traffic','share','voice'],
+  'Technical review':['release','graph','quality','comparison','extraction','logs'],
   'AI visibility':['ai','voice','perception','analytics']
  }
  const keys=Object.keys(titles).filter(k=>/^[a-z][a-z0-9_]{0,39}$/.test(k)&&

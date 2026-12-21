@@ -100,6 +100,7 @@
 }
 </style>
 <link rel="stylesheet" href="/research.css">
+<link rel="stylesheet" href="/enterprise.css">
 <script src="/suite-bridge.js" defer></script>
 </head>
 <body class="research">
@@ -156,6 +157,7 @@
     <small id="note"></small>
    </div>
   </div>
+  <div id="focus" class="panel" hidden></div>
   <details id="externalReports" class="panel"><summary>Provider reports</summary></details>
   <details id="allReports"><summary>All SEO reports</summary><div id="cards"></div></details>
  </div>
@@ -168,6 +170,8 @@
   <details id="method" hidden><summary>How to read these results</summary><ul id="methods"></ul></details>
  </div>
  <div id="reportBuilder" class="stack" hidden></div>
+ <details class="panel" id="positionSource" hidden><summary>Import a Semrush or Ahrefs organic export</summary></details>
+ <div id="enterprise" class="panel" hidden></div>
  <div id="keywordEditor" class="panel" hidden></div>
  <div id="perceptionEditor" class="panel" hidden></div>
  <div id="writingEditor" class="panel" hidden></div>
@@ -263,13 +267,13 @@
     <code>/suite connect</code><span>Start pairing from a signed-in Admin Studio tab.</span>
     <code>/suite status</code><span>Check the local engine.</span>
     <code>/suite analyze</code><span>Review SEO opportunities.</span>
-    <code>/suite links</code><span>Review coverage, link changes and other cited resources.</span>
+    <code>/suite links</code><span>Review coverage, link changes and publisher flags.</span>
     <code>/suite leads</code><span>Review invitations and discovery activity.</span>
-    <code>/suite graph</code><span>Inspect structure, technical issues and changes.</span>
+    <code>/suite graph</code><span>Inspect site structure, technical issues and release changes.</span>
     <code>/suite keywords</code><span>Review rank trends, keyword gaps and search share.</span>
-    <code>/suite console</code><span>Review local Search Console and GA4 snapshots.</span>
+    <code>/suite console</code><span>Review Google, social, map and alert summaries.</span>
     <code>/suite ai</code><span>Check recorded AI citations.</span>
-    <code>/suite briefs</code><span>Review educational brief suggestions.</span>
+    <code>/suite briefs</code><span>Review educational briefs and page priorities.</span>
     <code>/suite audit</code><span>Request a site audit.</span>
     <code>/suite discover</code><span>Request a link discovery pass.</span>
     <code>/suite grow</code><span>Request an audit and a due link check.</span>
@@ -284,18 +288,22 @@
 <script src="/writing.js"></script>
 <script src="/trial.js"></script>
 <script src="/reports.js"></script>
+<script src="/positions.js"></script>
+<script src="/enterprise.js"></script>
 <script src="/research.js"></script>
 <script>
 ;(()=>{
 'use strict'
 const $=id=>document.getElementById(id)
 const groups={
+ 'Action Center':{priorities:'Page priorities',pulse:'Alerts & history'},
  'Competitive Research':{competitive:'Keyword Gap & Ads',portfolio:'Projects',traffic:'Traffic & Market',forecast:'Traffic forecast'},
  'Keyword Research':{keywords:'Keyword Overview',magic:'Keyword Magic',writing:'Writing Assistant',rankings:'Position Tracking',share:'Search share',briefs:'Content briefs'},
- 'Link Building':{explorer:'Backlink Analytics',links:'Backlink Gap',coverage:'Citation coverage',history:'Link changes',sources:'Source index'},
+ 'Link Building':{explorer:'Backlink Analytics',backlink_audit:'Backlink Audit',links:'Backlink Gap',coverage:'Citation coverage',history:'Link changes',sources:'Source index'},
  'Editorial Outreach':{publishers:'Invitations',register:'Publisher register',activity:'Discovery log'},
- 'Technical SEO':{graph:'Site structure',comparison:'Crawl changes',quality:'Technical quality',extraction:'Custom extraction',logs:'Log file analysis'},
+ 'Technical SEO':{graph:'Site structure',comparison:'Crawl changes',release:'Release comparison',quality:'Technical quality',extraction:'Custom extraction',logs:'Log file analysis'},
  'AI Visibility':{perception:'AI Brand Performance',ai:'AI citations',voice:'AI Share of Voice'},
+ 'Social & Local':{social:'Social performance',maps:'Map Rank Tracker'},
  'Performance':{analytics:'Google performance',console:'Search Console'}
 }
 const titles=Object.assign({},...Object.values(groups))
@@ -306,6 +314,12 @@ for(const [name,items] of Object.entries(groups)){
 }
 $('reportPicker').append(new Option('My Reports','reports'))
 const hints={
+ priorities:'Combine performance and crawl evidence to choose pages to review.',
+ pulse:'Track daily changes in saved measurements.',
+ backlink_audit:'Check publisher patterns and review domains.',
+ release:'Compare saved staging and production crawls by path.',
+ maps:'Compare local rank across the same geographic grid.',
+ social:'Compare engagement across profiles from authorized measurements.',
  traffic:'Compare traffic by source, country, device and month.',
  magic:'Group saved queries and build focused keyword lists.',
  logs:'Examine crawl frequency, requested pages and server errors.',
@@ -336,6 +350,8 @@ const hints={
  briefs:'Review educational topics supported by local evidence.'
 }
 const fields={
+ priorities:['prioritized'],pulse:['alerts','snapshots'],backlink_audit:['review_domains','referring_domains'],
+ release:['regressions','compared_pages'],maps:['complete_grids','grids'],social:['comparable','domains'],
  traffic:['markets'],magic:['keywords'],writing:['words'],logs:['requests'],perception:['mentions'],
  competitive:['queries'],portfolio:['properties'],register:['commitments','parents'],explorer:['referring_domains'],
  extraction:['rules'],voice:['balanced_share_pct'],forecast:['scenarios'],
@@ -462,7 +478,8 @@ function displayModule(m){
  $('moduleSummary').textContent=m.error||m.summary||hints[view]
  $('crawlDates').textContent=view==='comparison'?[m.checked_at?'Latest crawl · '+m.checked_at:'',
   m.previous_at?'Prior crawl · '+m.previous_at:''].filter(Boolean).join('   /   '):''
- const route={portfolio:['/audit','Open Site Audit'],explorer:['#coverage','Check attribution'],extraction:['/audit','Open Site Audit'],
+ const route={backlink_audit:['#links','Import backlinks'],release:['/audit','Open Site Audit'],
+  pulse:['#priorities','Page priorities'],priorities:['#analytics','Google performance'],portfolio:['/audit','Open Site Audit'],explorer:['#coverage','Check attribution'],extraction:['/audit','Open Site Audit'],
   competitive:['#links','Compare backlinks'],register:['#publishers','View invitations'],forecast:['#console','Search Console'],voice:['#ai','Record an answer'],links:['/autopilot#citations','Verify direct sites'],coverage:['/autopilot#citations','View verified links'],
   history:['/autopilot#citations','Review evidence'],sources:['#coverage','Check coverage'],
   publishers:['/autopilot#citations','Check plan'],activity:['/autopilot#citations','View checks'],
@@ -501,7 +518,13 @@ function reports(m){
   const actions=Object.entries(titles).flatMap(([id,title])=>arr(snapshot.modules[id]?.opportunities).map(r=>({area:title,...r})))
   add('opportunities',actions.sort((a,b)=>(rank[a.priority]??3)-(rank[b.priority]??3)))
  }else{
-  const priority={magic:['ideas','groups','strategy','overlap'],writing:['suggestions','keywords','outline','links','related'],
+  const priority={
+   priorities:['queue','quick_wins','decay','pages','signals','weights'],
+   pulse:['alerts','changes','trends','alert_history'],
+   backlink_audit:['matching_pairs','domains','flags','reclaim','changes','targets','anchors','repeated','attributes','decisions','excluded'],
+   release:['pages','issues','segments','redirects','canonicals','transitions','crawls'],
+   maps:['queries','grid','movements','history'],social:['channels','competitors','trending','posts','daily'],
+   magic:['ideas','groups','strategy','overlap'],writing:['suggestions','keywords','outline','links','related'],
    logs:['issues','crawlers','paths','daily','statuses'],traffic:['domains','markets','channels','leaders','changes','trends'],
    perception:['brand_performance','perception','narrative_drivers','questions','platforms','weekly','cited_domains','cited_pages','topics','intents','competitors'],
    competitive:['keyword_gap','competitors','organic_positions','paid_positions','ad_copy','landing_pages','share_changes','markets','series'],
@@ -592,6 +615,8 @@ function paint(){
  if(view==='reports')builder.render(snapshot)
  for(const [key,id] of Object.entries(editors))$(id).hidden=key!==view
  widgets[view]?.render(m)
+ enterprise.render(view,m,snapshot.modules)
+ positionSource.show(view==="competitive")
  work.render(snapshot,view)
  $('syncEntry').hidden=view!=='analytics'
  $('csvEntry').hidden=!csv;$('aiEntry').hidden=view!=='ai'
@@ -622,6 +647,14 @@ function paint(){
   if(view==='perception'){
    $('csvTitle').textContent='Import reviewed brand observations'
    $('csvHint').textContent='Use observed_at,provider,location,language,prompt,segment,topic,intent,answer_url,brand,mentioned,sentiment,position,drivers,cited_urls,confirmed. Include a row for each brand domain including getpurelabs.com per public answer. Use branded or unbranded. For mentions supply favorable, general, negative or mixed and the mention order. Separate drivers and citations with |. Confirm each reviewed row with true. Aggregate percentages cannot replace individual answers.'
+  }
+  if(view==='maps'){
+   $('csvTitle').textContent='Import a rank grid'
+   $('csvHint').textContent='Use date,source,market,query,domain,size,row,col,depth,position. Use a completed UTC date. Give each fixed grid and device a unique market. Number rows and columns from 1 to size (1–15). Use a depth of 3–100. Enter a rank or absent. Omit unmeasured cells.'
+  }
+  if(view==='social'){
+   $('csvTitle').textContent='Import social post activity'
+   $('csvHint').textContent='Use date,source,platform,domain,post_id,channel,impressions,engagements. Use daily increments for complete UTC days, opaque IDs, organic or paid. Include days with zero activity for each post. Leave impressions blank if unknown. Matched trends need 14 days.'
   }
   const logs=view==='logs'
   if(logs){
@@ -656,6 +689,8 @@ async function refresh(){
   if(requestId!==revision)return
   if(!data.modules||typeof data.modules!=='object')throw Error('Unable to read SEO modules. Check your local PureStudio version.')
   delete panels.perception
+  delete panels.release
+  delete panels.backlink_audit
   snapshot=data;paint()
   $('stamp').textContent='Updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
   $('fault').textContent=''
@@ -734,7 +769,7 @@ $('syncForm').onsubmit=async event=>{
  finally{button.disabled=false;$('syncConsent').checked=false}
 }
 window.refreshIntelligence=refresh
-const importTypes=['competitive','links','console','rankings','ai','logs','perception','traffic']
+const importTypes=['competitive','links','console','rankings','ai','logs','perception','traffic','maps','social']
 const panels={},widgets={},editors={magic:'keywordEditor',writing:'writingEditor',perception:'perceptionEditor'}
 for(const [key,factory] of Object.entries({magic:window.PureKeywords,writing:window.PureWriting,perception:window.PurePerception})){
  widgets[key]=factory({container:$(editors[key]),request,update:mod=>{
@@ -743,6 +778,12 @@ for(const [key,factory] of Object.entries({magic:window.PureKeywords,writing:win
  }})
 }
 window.PureSnapshots({container:$('externalReports')})
+const positionSource=window.PurePositions({box:$('positionSource'),request,refresh})
+const enterprise=window.PureEnterprise({container:$('enterprise'),focus:$('focus'),request,refresh,format,label,activate,
+ update:(key,mod)=>{
+  panels[key]=mod
+  if(view===key){selected='';$('table').replaceChildren();paint()}
+ }})
 const builder=window.PureReports({container:$('reportBuilder'),titles})
 const work=window.researchWorkbench({groups,titles,activate,request,refresh,format,label,drawTable,showResults:()=>{
  if(view==='lookup'){selected='';$('table').replaceChildren();reports({})}

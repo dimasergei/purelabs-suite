@@ -11,7 +11,9 @@ verify_dashboard() {
   for ((i=0; i<100; i++)); do
     if curl -q --noproxy '*' -fsS --max-time 2 "$url/autopilot" 2>/dev/null |
        cmp -s dashboard/autopilot.html -; then
-      for route in / /growth /studio /fleet /settings /audit /outreach /ads /video /mobile /antidetect /seo /shell.js /studio.js /style.css; do
+      for route in / /growth /studio /fleet /settings /audit /outreach /ads /video /mobile /antidetect /seo /shell.js /studio.js /style.css \
+          /intelligence /intelligence/portable /research.css /research.js /reports.js /trial.js \
+          /keywords.js /perception.js /writing.js /suite-bridge.js /enterprise.js /enterprise.css /positions.js; do
         status=$(curl -q --noproxy '*' -sS --max-time 5 -o /dev/null -w '%{http_code}:%{redirect_url}' "$url$route")
         # Only allow a home redirect when it leads to the verified local page.
         if [[ "$route" == / && "$status" == 30[1278]:"$url/autopilot" ]]; then continue; fi
