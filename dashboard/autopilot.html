@@ -106,6 +106,7 @@
 <section class="panel" id="citations" hidden aria-labelledby="campaignTitle">
 <div id="citationTitle"><h2 id="campaignTitle">Link campaigns</h2><small id="checkClock"></small></div>
 <div id="tiers"></div>
+<small id="referralTargets" hidden></small>
 <div id="citationLine"><small id="checkNote"></small><a href="/growth#outreach">Open outreach</a></div>
 <details><summary>View verified links</summary>
 <small>Each site counts once at its closest tier. Restricted links include nofollow, sponsored and UGC. A broken or stale parent removes the path from these totals.</small>
@@ -265,6 +266,11 @@ function renderCampaign(data){
   box.append(title,note)
   return box
  }))
+ const targets=Object.entries(c.referrers||{})
+ el('referralTargets').hidden=!targets.length
+ el('referralTargets').textContent=targets.map(([domain,v])=>
+  domain+' · '+v.regular+' unrestricted, '+v.restricted+' restricted, '+v.directory+' directory'
+ ).join('   /   ')
  const notes=[c.note,'Directory and owned paths excluded from totals',c.pending+' pending',c.unavailable+' unavailable',c.missing+' unlinked',c.stale+' stale']
  el('checkNote').textContent=notes.filter(Boolean).join(' · ')
  function anchor(url){

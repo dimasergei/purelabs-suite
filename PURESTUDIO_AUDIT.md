@@ -16,7 +16,11 @@ With the saved getpurelabs.com plan enabled, the backlink switch runs a separate
 
 With the existing getpurelabs.com plan enabled and the Mac on its confirmed VPN, run `/bin/bash ./enable_autopilot.command --boost` to enable hourly checks and restart the supervised dashboard. The installer stops if it detects work in progress. The daily audit, article calendar and separate email limits stay unchanged. A directory count indicates a live reference, never an endorsement.
 
-Open the signed-in @getpurelabs profile on Android Main. Run `./venv/bin/python -m autopilot.tiktok` to list the local receipts. A missing receipt says nothing about manual uploads. Check your public profile first.
+The Autopilot panel counts direct third-party referring domains separately for getpurelabs.com and purelabsresearch.wordpress.com. A publisher that links to both appears once under each destination. Each publisher still counts only once at its closest tier. Directory paths including ViralGo stay outside the independent counts.
+
+Open the signed-in @getpurelabs profile on Android Main. In Fleet → Devices select the emulator, Main and TikTok. Choose one unused research video and read its caption. **Open for review** hands off the video once for manual completion. **Post to @getpurelabs** requests one public submission with the account, caption, disclosure and audience checks below. The buttons share the same one-use record as the Terminal commands. A warning after handoff requires checking the emulator directly.
+
+For the Terminal interface, run `./venv/bin/python -m autopilot.tiktok` to list the local receipts. A missing receipt says nothing about manual uploads. Check your public profile first.
 
 - Choose one unused number. Clips 1–4 use existing Studio renders. Clip 5 requires the exact original `PURE-Record-ID.mp4` in the Mac user's Downloads folder.
 - `./venv/bin/python -m autopilot.tiktok --prepare 5` opens one share for manual completion. Check your audience, disclosure and caption before posting.

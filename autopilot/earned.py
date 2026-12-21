@@ -23,6 +23,7 @@ _BLOG = "purelabsresearch.wordpress.com"
 _DIRECTORIES = frozenset({
     "peptiderpro.com", "pit.world", "nichedb.dev", "peptideslookup.com",
     "peptour.com", "thepeptideindex.org", "realrank.lol", "rssamp.com", "develif.com",
+    "viralgo.lol",
 })
 _SEEDS = (
     (f"https://{_BLOG}/2026/12/21/trace-a-research-record/",
@@ -96,6 +97,29 @@ def _fresh(checked, now):
         return False
 
 
+def _referrers(active, owned):
+    """Count each outside publisher once per actual destination, independently of tiers."""
+    by_target = {_SITE: {}, _BLOG: {}}
+    for row in active:
+        host = urlsplit(row["target"]).hostname.removeprefix("www.")
+        if host not in by_target:
+            continue
+        site = _domain(row["source"])
+        if site == _SITE or site in owned:
+            continue
+        # The same publisher may cite both sites, even from the same page.
+        # Keep the best actual link to each site, without inheriting another hop's rel.
+        if site in _DIRECTORIES:
+            by_target[host][site] = "directory"
+        elif by_target[host].get(site) != "regular":
+            by_target[host][site] = row["result"]
+    totals = {}
+    for host, sites in by_target.items():
+        counts = Counter(sites.values())
+        totals[host] = {kind: counts[kind] for kind in ("regular", "restricted", "directory")}
+    return totals
+
+
 def _paths(rows):
     """Walk out from the site, requiring each parent to be an exact verified URL."""
     now = datetime.now(UTC)
@@ -159,7 +183,7 @@ def _paths(rows):
         parents = children
     counts["pending"] += len(active) - len(links)  # Lost, stale or disconnected parent.
     stats = {k: counts[k] for k in ("pending", "unavailable", "missing", "stale")}
-    return dict(tiers=tiers, candidates=len(rows), links=links, **stats,
+    return dict(tiers=tiers, candidates=len(rows), links=links, referrers=_referrers(active, owned), **stats,
                 last_checked=max((r["checked"] for r in rows.values()), default="") or None)
 
 

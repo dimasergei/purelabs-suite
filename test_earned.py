@@ -89,6 +89,35 @@ class Earned(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stats["pending"], 4)
         self.assertEqual({l["source"] for l in stats["links"] if l["directory"]}, set(listings))
 
+    async def test_referring_publishers_by_destination_exclude_owned_and_directory(self):
+        blog = earned._SEEDS[0][0]
+        await earned.check()
+        listing = "https://www.viralgo.lol/category/ecommerce"
+        self.fetch.assert_called()
+        self.assertNotIn(listing, [c.args[0] for c in self.fetch.await_args_list])
+        await self.verify(listing, self.site, "nofollow")
+        self.assertTrue(earned.register(self.one, self.site))
+        self.assertTrue(earned.register(self.one, blog))
+        self.pages[self.one] = (200, {"content-type": "text/html"},
+            f'<p><a href="{self.site}">Source</a><a href="{blog}" rel="nofollow">Guide</a></p>'.encode())
+        await earned.check()
+        await self.verify("https://sub.journal.example/lesson", self.site, "ugc")
+        await self.verify("https://www.viralgo.lol/other", blog)
+        await self.verify(self.two, self.one)
+        stats = earned.summary()
+        self.assertEqual(stats["referrers"], {
+            "getpurelabs.com": {"regular": 1, "restricted": 0, "directory": 1},
+            "purelabsresearch.wordpress.com": {"regular": 0, "restricted": 1, "directory": 1},
+        })
+        self.assertEqual(stats["tiers"][0]["restricted"], 0)
+        self.assertEqual(stats["tiers"][0]["directory"], 1)
+        self.assertEqual(stats["tiers"][1]["directory"], 0)
+        db.query("UPDATE earned_edges SET checked='2001-01-01T00:00:00+00:00' WHERE source=?", self.one)
+        db.query("UPDATE earned_edges SET checked='' WHERE source=?", listing)
+        fresh = earned.summary()["referrers"]
+        self.assertEqual(fresh[earned._SITE], {"regular": 0, "restricted": 1, "directory": 0})
+        self.assertEqual(fresh[earned._BLOG], {"regular": 0, "restricted": 0, "directory": 1})
+
     async def test_directory_paths_propagate_both_flags_and_expire(self):
         listing = "https://built.indie.pit.world/p/pure-labs"
         await self.verify(listing, self.site, "nofollow")

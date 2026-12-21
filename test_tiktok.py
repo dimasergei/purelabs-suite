@@ -72,6 +72,14 @@ class MainPublishing(unittest.TestCase):
             tiktok.run(1, publish=True)
         self.assertEqual(len(self.requests), 1)
 
+    def test_wrong_emulator_stops_before_any_interaction(self):
+        self.device.serial = "emulator-5556"
+        with self.assertRaisesRegex(share.BrandShareError, "emulator changed"):
+            tiktok.run(1, serial="emulator-5554", publish=True)
+        self.stage.assert_not_called()
+        self.ui.verify_profile.assert_not_called()
+        self.assertEqual(tiktok.status(), {})
+
     def test_music_clip_requires_pinned_bytes(self):
         self.enterContext(patch.object(Path, "home", return_value=self.root))
         video = self.root / "Downloads" / "PURE-Record-ID.mp4"
@@ -83,3 +91,68 @@ class MainPublishing(unittest.TestCase):
         with patch.object(tiktok, "DIGEST", tiktok.research_shorts._digest(video)):
             self.assertEqual(tiktok.run(5, publish=True), "Published")
         self.ui.post.assert_called_once_with(tiktok.CAPTION)
+
+
+class FleetPosting(unittest.IsolatedAsyncioTestCase):
+    url = "/api/mobile/tiktok/main"
+
+    async def asyncSetUp(self):
+        import httpx
+        from dashboard.app import app
+
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store, "ROOT", self.root))
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+        self.enterContext(patch.object(share, "_main", side_effect=AssertionError("No live Android")))
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost:8000")
+        self.addAsyncCleanup(self.client.aclose)
+        self.body = dict(number=2, slug=tiktok.SLUGS[1], serial="emulator-5554",
+                         handle="@getpurelabs", action="prepare")
+        self.headers = {"Origin": "http://localhost:8000"}
+
+    async def test_exact_preview_and_legacy_claim(self):
+        with patch.object(tiktok.research_shorts, "_render",
+                          side_effect=lambda p, i, _: p.write_bytes(f"movie-{i}".encode())):
+            paths = tiktok.research_shorts.render_all(self.root / "processed_videos")
+        share._claim(paths[0].stem)
+        paths[2].write_bytes(b"changed")
+        response = await self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        data = response.json()
+        self.assertEqual([row["available"] for row in data], [False, True, False, True, False])
+        self.assertTrue(data[0]["state"])
+        self.assertEqual(data[1]["preview"], "/videos/editorial-" + self.body["slug"])
+        self.assertEqual(data[1]["caption"], tiktok.ARTICLES[1]["caption"])
+        self.assertNotIn(str(self.root), response.text)
+
+    async def test_origin_binding_and_selection(self):
+        with patch.object(tiktok, "run") as run:
+            for origin in (None, "https://other.example"):
+                r = await self.client.post(self.url, json=self.body, headers={"Origin": origin} if origin else {})
+                self.assertEqual(r.status_code, 403)
+            for bad in (dict(slug=tiktok.SLUGS[3]), dict(number=True), dict(number=6),
+                        dict(profile=10), dict(handle="@other"), dict(share=True),
+                        dict(serial="SIM"), dict(action="repost"), dict(path="/tmp/x")):
+                r = await self.client.post(self.url, json={**self.body, **bad}, headers=self.headers)
+                self.assertIn(r.status_code, (409, 422))
+            run.assert_not_called()
+
+    async def test_lock_and_post_indeterminate(self):
+        import fcntl
+        with patch.object(tiktok, "run", return_value="Unconfirmed") as run:
+            with (self.root / "distribution.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                r = await self.client.post(self.url, json=self.body, headers=self.headers)
+                self.assertEqual(r.status_code, 409)
+                run.assert_not_called()
+            r = await self.client.post(self.url, json=self.body, headers=self.headers)
+            self.assertEqual(r.status_code, 200)
+            run.assert_called_once_with(2, serial="emulator-5554", publish=False)
+            r = await self.client.post(self.url, json={**self.body, "action": "post"}, headers=self.headers)
+            run.assert_called_with(2, serial="emulator-5554", publish=True)
+            self.assertIn("No automatic retry", r.json()["message"])
+            run.side_effect = RuntimeError("private")
+            r = await self.client.post(self.url, json=self.body, headers=self.headers)
+            self.assertEqual(r.status_code, 503)
+            self.assertNotIn("private", r.text)

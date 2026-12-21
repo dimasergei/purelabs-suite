@@ -51,11 +51,13 @@ def _record(slug, state):
         db.execute("INSERT OR REPLACE INTO research_outcomes VALUES(?,?)", (slug, state))
 
 
-def run(number, *, publish=False):
+def run(number, *, publish=False, serial=None):
     path, digest, caption = _asset(number)
     if path.stem in status():
         raise share.BrandShareError("Already handed off. Check your profile and drafts on Main.")
     with share._main() as (device, shell, package):
+        if serial is not None and serial != device.serial:
+            raise share.BrandShareError("The selected emulator changed. Refresh Devices.")
         controls = Controls(device, shell, package)
         controls.verify_profile()
         name = share._stage(device, shell, path, digest)
@@ -63,7 +65,8 @@ def run(number, *, publish=False):
         controls.check_session()
         share._dispatch(shell, package, path.stem, uri, caption)
         _record(path.stem, "Opened on Main")
-        print("Caption:", caption, flush=True)
+        if serial is None:
+            print("Caption:", caption, flush=True)
         controls.prepare(caption)
         if not publish:
             return "Review the video, audience and disclosure on Main. No Post tap."

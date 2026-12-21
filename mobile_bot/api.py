@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from . import device_manager as dm
@@ -25,6 +25,72 @@ class Task(BaseModel):
         "{Hi|Hello}! Visit getpurelabs.com", min_length=1, max_length=600
     )
     max_actions: int = Field(1, ge=1, le=20)
+
+
+class MainVideo(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    serial: str = Field(pattern=r"^emulator-[0-9]{1,8}$")
+    number: int = Field(ge=1, le=5)
+    slug: str = Field(max_length=100)
+    action: Literal["prepare", "post"]
+    handle: Literal["@getpurelabs"]
+
+
+@router.get("/tiktok/main")
+def main_clips(response: Response):
+    """List only the fixed educational catalogue. Do not contact Android."""
+    from autopilot import tiktok
+
+    response.headers["Cache-Control"] = "no-store"
+    states = tiktok.status()
+    clips = []
+    for number, slug in enumerate(tiktok.SLUGS, 1):
+        extra = slug == tiktok.EXTRA
+        story = {} if extra else tiktok.ARTICLES[number - 1]
+        state = states.get(slug, "")
+        ready = False
+        try:
+            path, _, _ = tiktok._asset(number)
+            ready = path.stem == slug
+        except (OSError, tiktok.share.BrandShareError):
+            pass
+        clips.append(dict(number=number, slug=slug,
+                          title=story.get("title", "Keep leading zeros in record IDs"),
+                          caption=story.get("caption", tiktok.CAPTION),
+                          state=state, available=ready and slug not in states,
+                          preview=f"/videos/editorial-{slug}" if ready and not extra else None))
+    return clips
+
+
+@router.post("/tiktok/main")
+def share_main_clip(clip: MainVideo, request: Request):
+    """One same-origin Fleet action. Keep the CLI lock and durable handoff receipt."""
+    import fcntl
+    from autopilot import tiktok
+
+    if (request.headers.get("origin") != str(request.base_url).rstrip("/")
+            or request.headers.get("content-type", "").split(";")[0].lower() != "application/json"):
+        raise HTTPException(403, "Use Fleet on the local dashboard.")
+    if clip.slug != tiktok.SLUGS[clip.number - 1]:
+        raise HTTPException(409, "The clip selection changed. Refresh Devices.")
+    try:
+        with (tiktok.store.ROOT / "distribution.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise HTTPException(409, "Another distribution task is active.") from None
+            result = tiktok.run(clip.number, serial=clip.serial, publish=clip.action == "post")
+    except HTTPException:
+        raise
+    except (tiktok.share.BrandShareError, tiktok.ControlError) as exc:
+        raise HTTPException(409, str(exc)) from None
+    except Exception:
+        raise HTTPException(503, "Cannot confirm the outcome. Check TikTok on Main before continuing.") from None
+    if result == "Unconfirmed":
+        return {"message": "Post attempted once. Check TikTok on Main. No automatic retry."}
+    if result == "Published":
+        return {"message": "TikTok reported a successful post. Public link unverified."}
+    return {"message": result}
 
 
 @router.get("/devices")

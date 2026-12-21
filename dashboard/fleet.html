@@ -70,6 +70,10 @@
 #fleet .actionLine .primary{margin-left:auto}
 #fleet .actionLine .segments{margin-bottom:0}
 #fleet .clipPreview{max-height:140px;width:100%;border-radius:12px;background:#111}
+#fleet #mainShare{margin-top:15px;border-top:1px solid var(--line);padding-top:14px}
+#fleet #mainShare select{min-width:0;width:100%;text-overflow:ellipsis}
+#fleet #mainCaption{font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+#fleet #mainShare .clipPreview{max-height:220px}
 @media(max-width:1020px){
  #fleet .benchGrid{grid-template-columns:minmax(220px,.8fr) minmax(0,1.25fr)}
 }
@@ -163,6 +167,17 @@
    </div>
    <div class="row"><button class="alt" id="cloneApp">Clone app</button><small class="grow" id="cloneHint"></small></div>
   </div>
+  <section id="mainShare" aria-label="TikTok on Main" hidden>
+   <b>TikTok · @getpurelabs</b>
+   <label>Research video<select id="mainClip"></select></label>
+   <video class="clipPreview" id="mainPreview" controls preload="metadata" hidden></video>
+   <p id="mainCaption"></p>
+   <small class="fine" role="status" id="mainStatus"></small>
+   <div class="actionLine">
+    <button type="button" class="alt" id="mainReview" disabled>Open for review</button>
+    <button type="button" class="primary" id="mainPost" disabled>Post to @getpurelabs</button>
+   </div>
+  </section>
   <form id="deviceTask">
    <div class="actionLine">
     <div class="segments" role="group" aria-label="Device action">
@@ -451,6 +466,67 @@ el('toggleBrowser').onclick=()=>run(async()=>{
  await refresh()
  return running?'Browser closed.':'Browser launched.'
 })
+const mainPath=mobile+'tiktok/main'
+let mainClips=[],mainVersion=0,mainDevice=''
+function mainReady(){
+ return devicesView&&/^emulator-\d+$/.test(serial)&&currentPhone()?.state==='device'
+  &&phones.filter(d=>isEmulator(d)&&d.state==='device').length===1
+  &&value('workUser')==='0'&&value('platform')==='tiktok'
+}
+function selectedMain(){
+ return mainClips.find(c=>c.slug===value('mainClip'))
+}
+function mainPreview(){
+ const clip=selectedMain(),player=el('mainPreview')
+ const ready=mainReady()&&clip?.available===true&&clip.state===''
+ el('mainPost').disabled=el('mainReview').disabled=!ready
+ el('mainCaption').textContent=clip?.caption||''
+ el('mainStatus').textContent=clip?.state||(ready?'Open @getpurelabs on Main. Check for earlier posts first. Each video can be sent once.':clip?'Video unavailable on this Mac.':'Select a video to see its caption and status.')
+ player.pause()
+ player.hidden=!/^\/videos\/[\w-]+$/.test(clip?.preview||'')
+ if(player.hidden)player.removeAttribute('src')
+ else player.src=clip.preview
+}
+async function mainPanel(reload=false){
+ const show=mainReady(),device=show?serial:''
+ if(device===mainDevice&&!reload)return
+ mainDevice=device
+ const version=++mainVersion,select=el('mainClip'),previous=select.value
+ el('mainShare').hidden=!show
+ mainClips=[]
+ select.disabled=true
+ select.replaceChildren(new Option('Choose a video',''))
+ mainPreview()
+ if(!show)return
+ el('mainStatus').textContent='Checking videos…'
+ try{
+  const clips=await request(mainPath)
+  if(version!==mainVersion)return
+  for(const clip of clips)select.add(new Option(clip.number+' · '+clip.title,clip.slug))
+  mainClips=clips
+  select.disabled=false
+  if(clips.some(c=>c.slug===previous))select.value=previous
+  mainPreview()
+ }catch(e){
+  if(version===mainVersion)el('mainStatus').textContent='Could not verify handoffs. Refresh Fleet before trying again.'
+ }
+}
+function sendMain(action){
+ run(async()=>{
+  const clip=selectedMain()
+  if(!mainReady()||mainDevice!==serial||clip?.available!==true||clip.state!=='')throw Error('Refresh Fleet and check Main.')
+  el('mainPost').disabled=el('mainReview').disabled=true
+  el('mainPreview').pause()
+  el('mainStatus').textContent='Checking @getpurelabs on Android Main…'
+  try{
+   const result=await request(mainPath,{serial,number:clip.number,slug:clip.slug,action,handle:'@getpurelabs'})
+   return result.message
+  }finally{await mainPanel(true)}
+ })
+}
+el('mainClip').onchange=mainPreview
+el('mainReview').onclick=()=>sendMain('prepare')
+el('mainPost').onclick=()=>sendMain('post')
 function deviceControls(){
  const phone=currentPhone()
  if(!phone)return
@@ -459,6 +535,7 @@ function deviceControls(){
  const work=Number(value('workUser'))>0
  const dry=isDry(phone)
  const allowed=ready&&!isEmulator(phone)&&(dry||network?.type==='CELLULAR')
+ mainPanel()
  el('cloneApp').disabled=!ready||!work
  el('cloneHint').textContent=work?'Uses the app already installed on Android.':'Choose a work profile to clone an app.'
  el('rotate').hidden=isEmulator(phone)||!ready
@@ -481,7 +558,7 @@ function showDevice(){
  el('deviceMode').textContent=mode(d)
  el('deviceMode').classList.toggle('ready',valid&&!isDry(d))
  el('deviceCaption').textContent=!valid?'Authorize this device over USB and refresh. '+d.state:
-  isDry(d)?'Practice locally. Nothing runs on your phone.':isEmulator(d)?'Check connectivity and app installation. Use a USB phone for live tasks.':
+  isDry(d)?'Practice locally. Nothing runs on your phone.':isEmulator(d)?'Select Main and TikTok with one emulator connected to share a research video.':
   serial+' · Use cellular data with Wi-Fi and phone VPN off.'
  el('deviceSetup').hidden=!valid
  el('deviceTask').hidden=!valid||isEmulator(d)
@@ -491,6 +568,7 @@ function showDevice(){
  el('workUser').replaceChildren(...d.profiles.map(p=>new Option(p.name+' · '+p.id,p.id)))
  el('workUser').dataset.serial=serial
  if(d.profiles.some(p=>String(p.id)===previous))el('workUser').value=previous
+ mainPanel(true)
  renderHistory()
  deviceControls()
  if(!valid)return
@@ -615,6 +693,7 @@ function reload(){
 }
 function navigate(){
  devicesView=location.hash==='#devices'
+ if(!devicesView)mainPanel(true)
  el('showBrowsers').setAttribute('aria-pressed',String(!devicesView))
  el('showDevices').setAttribute('aria-pressed',String(devicesView))
  el('rosterTitle').textContent=devicesView?'Android devices':'Browser profiles'
