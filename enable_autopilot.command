@@ -26,6 +26,8 @@ log = str(base / "data/dashboard-server.log")
 domain = f"gui/{os.getuid()}"
 service = f"{domain}/{label}"
 temporary = f"{domain}/com.purelabs.suite.dashboard"
+wait_for_work = sys.argv[1:] == ["--boost", "--wait"]
+WAIT_LIMIT = 90 * 60
 job = dict(Label=label, ProgramArguments=script + ["--agent"],
            WorkingDirectory=str(base), RunAtLoad=True, KeepAlive=True,
            ThrottleInterval=30, ExitTimeOut=90, Umask=0o077,
@@ -116,11 +118,34 @@ def verify_service(boost):
         sys.exit("Service is online but five-minute link checks are not enabled for getpurelabs.com. Check Autopilot.")
 
 
-def check_idle():
+def dashboard_present():
+    # A crashed server can leave 'Running' rows until startup recovery.
+    # Workers can also own locks before binding or after closing the port.
+    if listener():
+        return True
+    for name in ("dashboard.lock", "autopilot.lock"):
+        path = base / "data" / name
+        if path.is_symlink():
+            return True
+        try:
+            with path.open("rb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            continue
+        except BlockingIOError:
+            return True
+    return False
+
+
+def active_work():
     # Dashboard shutdown interrupts unfinished research and video processing.
+    # Source checks can outlast the five-minute scheduling interval. Allow
+    # ten minutes for a live pass, but never wait on a future search cooldown.
+    clock = "started>0 AND finished=0 AND (due>unixepoch() OR started BETWEEN unixepoch()-600 AND unixepoch())"
     for name, table, condition in [
         ("autopilot", "runs", "state='Running'"),
-        ("autopilot", "campaign_clock", "started>0 AND finished=0 AND due>strftime('%s','now')"),
+        ("autopilot", "campaign_clock", clock),
+        ("audit", "audits", "state='Running'"),
         ("jobs", "jobs", "status IN ('Queued','Processing','Downloading')"),
         ("mobile", "queue", "state='Running'"),
         ("seo", "drips", "state='Running'"),
@@ -133,12 +158,39 @@ def check_idle():
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
                 if db.execute(f"SELECT 1 FROM {table} WHERE {condition} LIMIT 1").fetchone():
-                    sys.exit(f"Active work in {table}. Retry after it finishes. Engine left running.")
+                    if wait_for_work and table in ("runs", "campaign_clock", "audits") and not dashboard_present():
+                        continue
+                    return table
+    return None
+
+
+def check_idle():
+    if table := active_work():
+        sys.exit(f"Active work in {table}. Retry after it finishes. Engine left running.")
+
+
+def wait_until_idle():
+    deadline = time.monotonic() + WAIT_LIMIT
+    previous, next_update = None, 0
+    while True:
+        table = active_work()
+        now = time.monotonic()
+        if now >= deadline:
+            sys.exit("Waited 90 minutes for active work. No restart attempted. Retry when idle.")
+        if not table:
+            if previous:
+                print("Active work finished. Checking the service before restart.", flush=True)
+            return
+        if table != previous or now >= next_update:
+            print(f"Waiting for {table} to finish. Up to {int(deadline-now)} seconds left. "
+                  "Ctrl-C cancels the wait.", flush=True)
+            previous, next_update = table, now + 60
+        time.sleep(min(5, deadline - now))
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--disable"], ["--growth"], ["--boost"]):
-        sys.exit("Usage: /bin/bash ./enable_autopilot.command [--disable|--growth|--boost]")
+    if not wait_for_work and sys.argv[1:] not in ([], ["--disable"], ["--growth"], ["--boost"]):
+        sys.exit("Usage: /bin/bash ./enable_autopilot.command [--disable|--growth|--boost [--wait]]")
     if plist.is_symlink() or (plist.exists() and plistlib.loads(plist.read_bytes()) != job):
         sys.exit(f"Different LaunchAgent already present. Left {plist} untouched.")
     loaded = subprocess.run(["/bin/launchctl", "print", service],
@@ -151,7 +203,7 @@ def main():
         plist.unlink(missing_ok=True)
         print("Automatic startup disabled. Start manually with /bin/bash ./restart_dashboard.command --start")
         return
-    boost = sys.argv[1:] == ["--boost"]
+    boost = wait_for_work or sys.argv[1:] == ["--boost"]
     if boost:
         from autopilot.distribution import enable_links
         check_idle()
@@ -160,6 +212,8 @@ def main():
     if previous_job:
         transfer_dashboard(previous_job, loaded)
     elif loaded:
+        if boost:
+            check_idle()
         engine("" if boost else "--check")
     else:
         plist.parent.mkdir(parents=True, exist_ok=True)
@@ -196,10 +250,16 @@ def main():
 
 
 try:
+    # Waiting is read-only. Never hold the installer lock for the entire
+    # crawl. main() checks the job, plist and work again under that lock.
+    if wait_for_work:
+        wait_until_idle()
     # Two Finder clicks must not race the install or its rollback.
     with (base / "enable_autopilot.command").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         main()
 except subprocess.CalledProcessError as exc:
     sys.exit(exc.returncode)
+except sqlite3.Error:
+    sys.exit("Unable to verify active work in local storage. Check the dashboard before retrying.")
 PY

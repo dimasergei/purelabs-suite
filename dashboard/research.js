@@ -387,6 +387,10 @@ window.researchWorkbench=({groups,titles,activate,request,refresh,format,label,o
    }
   }
  }
- return {render,navigate,term:()=>term,results:()=>matches,filterRows,
+ function focusRow(view,table,field,url){
+  signature=JSON.stringify([view,table])
+  constraints=[{field,op:'exact',v:lower(url),text:'Equals'}]
+ }
+ return {render,navigate,focusRow,term:()=>term,results:()=>matches,filterRows,
   pageSize:()=>pageSize,rememberRows:rows=>{displayed=rows},displayed:()=>displayed}
 }

@@ -171,6 +171,7 @@
  </div>
  <div id="reportBuilder" class="stack" hidden></div>
  <details class="panel" id="positionSource" hidden><summary>Import a Semrush or Ahrefs organic export</summary></details>
+ <div id="operations" class="panel" hidden></div>
  <div id="enterprise" class="panel" hidden></div>
  <div id="keywordEditor" class="panel" hidden></div>
  <div id="perceptionEditor" class="panel" hidden></div>
@@ -272,8 +273,8 @@
     <code>/suite graph</code><span>Inspect site structure, technical issues and release changes.</span>
     <code>/suite keywords</code><span>Review rank trends, keyword gaps and search share.</span>
     <code>/suite console</code><span>Review Google, social, map and alert summaries.</span>
-    <code>/suite ai</code><span>Check recorded AI citations.</span>
-    <code>/suite briefs</code><span>Review educational briefs and page priorities.</span>
+    <code>/suite ai</code><span>Check AI citations and upcoming prompt checks.</span>
+    <code>/suite briefs</code><span>Review educational briefs, page priorities and task counts.</span>
     <code>/suite audit</code><span>Request a site audit.</span>
     <code>/suite discover</code><span>Request a link discovery pass.</span>
     <code>/suite grow</code><span>Request an audit and a due link check.</span>
@@ -289,6 +290,7 @@
 <script src="/trial.js"></script>
 <script src="/reports.js"></script>
 <script src="/positions.js"></script>
+<script src="/operations.js"></script>
 <script src="/enterprise.js"></script>
 <script src="/research.js"></script>
 <script>
@@ -296,15 +298,15 @@
 'use strict'
 const $=id=>document.getElementById(id)
 const groups={
- 'Action Center':{priorities:'Page priorities',pulse:'Alerts & history'},
+ 'Action Center':{tasks:'SEO tasks',priorities:'Page priorities',pulse:'Alerts & history'},
  'Competitive Research':{competitive:'Keyword Gap & Ads',portfolio:'Projects',traffic:'Traffic & Market',forecast:'Traffic forecast'},
  'Keyword Research':{keywords:'Keyword Overview',magic:'Keyword Magic',writing:'Writing Assistant',rankings:'Position Tracking',share:'Search share',briefs:'Content briefs'},
- 'Link Building':{explorer:'Backlink Analytics',backlink_audit:'Backlink Audit',links:'Backlink Gap',coverage:'Citation coverage',history:'Link changes',sources:'Source index'},
+ 'Link Building':{web_index:'Web index',explorer:'Backlink Analytics',backlink_audit:'Backlink Audit',links:'Backlink Gap',coverage:'Citation coverage',history:'Link changes',sources:'Source index'},
  'Editorial Outreach':{publishers:'Invitations',register:'Publisher register',activity:'Discovery log'},
  'Technical SEO':{graph:'Site structure',comparison:'Crawl changes',release:'Release comparison',quality:'Technical quality',extraction:'Custom extraction',logs:'Log file analysis'},
- 'AI Visibility':{perception:'AI Brand Performance',ai:'AI citations',voice:'AI Share of Voice'},
+ 'AI Visibility':{prompts:'Prompt Tracking',perception:'AI Brand Performance',ai:'AI citations',voice:'AI Share of Voice'},
  'Social & Local':{social:'Social performance',maps:'Map Rank Tracker'},
- 'Performance':{analytics:'Google performance',console:'Search Console'}
+ 'Performance':{analytics:'Google performance',console:'Search Console',experiments:'SEO experiments',delivery:'Report schedule'}
 }
 const titles=Object.assign({},...Object.values(groups))
 for(const [name,items] of Object.entries(groups)){
@@ -314,6 +316,11 @@ for(const [name,items] of Object.entries(groups)){
 }
 $('reportPicker').append(new Option('My Reports','reports'))
 const hints={
+ tasks:'Assign recommendations, set deadlines and review evidence.',
+ web_index:'Inspect historical links and mentions from saved crawls.',
+ prompts:'Monitor which questions have current answer evidence.',
+ delivery:'Create branded local reports on a Toronto schedule.',
+ experiments:'Compare changes across two sets of pages.',
  priorities:'Combine performance and crawl evidence to choose pages to review.',
  pulse:'Track daily changes in saved measurements.',
  backlink_audit:'Check publisher patterns and review domains.',
@@ -350,6 +357,7 @@ const hints={
  briefs:'Review educational topics supported by local evidence.'
 }
 const fields={
+ tasks:['open','suggested'],web_index:['pairs'],prompts:['due','active'],delivery:['generated'],experiments:['eligible_pages'],
  priorities:['prioritized'],pulse:['alerts','snapshots'],backlink_audit:['review_domains','referring_domains'],
  release:['regressions','compared_pages'],maps:['complete_grids','grids'],social:['comparable','domains'],
  traffic:['markets'],magic:['keywords'],writing:['words'],logs:['requests'],perception:['mentions'],
@@ -478,7 +486,8 @@ function displayModule(m){
  $('moduleSummary').textContent=m.error||m.summary||hints[view]
  $('crawlDates').textContent=view==='comparison'?[m.checked_at?'Latest crawl · '+m.checked_at:'',
   m.previous_at?'Prior crawl · '+m.previous_at:''].filter(Boolean).join('   /   '):''
- const route={backlink_audit:['#links','Import backlinks'],release:['/audit','Open Site Audit'],
+ const route={web_index:['/audit','Open Site Audit'],tasks:['#priorities','Page priorities'],delivery:['#reports','My Reports'],
+  experiments:['#console','Search Console'],prompts:['#ai','Record a public answer'],backlink_audit:['#links','Import backlinks'],release:['/audit','Open Site Audit'],
   pulse:['#priorities','Page priorities'],priorities:['#analytics','Google performance'],portfolio:['/audit','Open Site Audit'],explorer:['#coverage','Check attribution'],extraction:['/audit','Open Site Audit'],
   competitive:['#links','Compare backlinks'],register:['#publishers','View invitations'],forecast:['#console','Search Console'],voice:['#ai','Record an answer'],links:['/autopilot#citations','Verify direct sites'],coverage:['/autopilot#citations','View verified links'],
   history:['/autopilot#citations','Review evidence'],sources:['#coverage','Check coverage'],
@@ -519,6 +528,10 @@ function reports(m){
   add('opportunities',actions.sort((a,b)=>(rank[a.priority]??3)-(rank[b.priority]??3)))
  }else{
   const priority={
+   web_index:['backlinks','mentions','changes','publishers','destinations','crawls','excluded'],
+   tasks:['task_history','tasks','suggestions','evidence','history','owners','items'],
+   prompts:['queue','trackers','cohorts','periods','source_changes','changes','sources'],
+   delivery:['inventory'],experiments:['effects','cohorts','pages','exclusions','periods','candidates'],
    priorities:['queue','quick_wins','decay','pages','signals','weights'],
    pulse:['alerts','changes','trends','alert_history'],
    backlink_audit:['matching_pairs','domains','flags','reclaim','changes','targets','anchors','repeated','attributes','decisions','excluded'],
@@ -616,6 +629,7 @@ function paint(){
  for(const [key,id] of Object.entries(editors))$(id).hidden=key!==view
  widgets[view]?.render(m)
  enterprise.render(view,m,snapshot.modules)
+ operations.render(view,m)
  positionSource.show(view==="competitive")
  work.render(snapshot,view)
  $('syncEntry').hidden=view!=='analytics'
@@ -689,6 +703,9 @@ async function refresh(){
   if(requestId!==revision)return
   if(!data.modules||typeof data.modules!=='object')throw Error('Unable to read SEO modules. Check your local PureStudio version.')
   delete panels.perception
+  delete panels.web_index
+  delete panels.experiments
+  delete panels.tasks
   delete panels.release
   delete panels.backlink_audit
   snapshot=data;paint()
@@ -778,6 +795,22 @@ for(const [key,factory] of Object.entries({magic:window.PureKeywords,writing:win
  }})
 }
 window.PureSnapshots({container:$('externalReports')})
+function showEvidence(dest,url){
+ if(!Object.hasOwn(titles,dest))return
+ activate(dest)
+ if(!url)return
+ for(const [name,rows] of tables){
+  const key=['url','target','source','page'].find(k=>rows.some(r=>r[k]===url))
+  if(!key)continue
+  selected=name;$('reports').value=name;$('table').replaceChildren()
+  work.focusRow(dest,name,key,url);drawTable();$('data').scrollIntoView({block:'start'});return
+ }
+}
+const operations=window.PureOperations({container:$('operations'),request,refresh,format,titles,activate,showEvidence,
+ update:(key,mod)=>{
+  panels[key]=mod
+  if(view===key){selected='';$('table').replaceChildren();paint()}
+ }})
 const positionSource=window.PurePositions({box:$('positionSource'),request,refresh})
 const enterprise=window.PureEnterprise({container:$('enterprise'),focus:$('focus'),request,refresh,format,label,activate,
  update:(key,mod)=>{

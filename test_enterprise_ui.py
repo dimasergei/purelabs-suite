@@ -8,6 +8,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import test_dashboard
+import test_experiments
 import test_release_review
 from dashboard import intelligence
 from seo_engine import channel_intel, link_intersect, store
@@ -24,7 +25,7 @@ class Workbench(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("Unexpected request")))
 
     async def test_strict_writes_and_worker(self):
-        for path in ["/intelligence/portable", "/enterprise.css", "/enterprise.js", "/positions.js"]:
+        for path in ["/intelligence/portable", "/enterprise.css", "/enterprise.js", "/positions.js", "/operations.js"]:
             await self.check("GET", path)
         for path in ("/positions/export", "/pulse/configure", "/pulse/capture",
                      "/backlink_audit/browse", "/backlink_audit/decision", "/social", "/maps", "/release/compare"):
@@ -79,13 +80,14 @@ class Workbench(unittest.IsolatedAsyncioTestCase):
         link_intersect.import_csv("source,target,rel,status\nhttps://school.example/a,"
                                   "https://getpurelabs.com/research-documentation,ugc,live")
         graph=test_release_review.ReleaseReview()
-        graph.crawl(graph.page(""),graph.page("old"))
-        graph.crawl(graph.page(""),graph.page("old",status=404))
+        graph.crawl(graph.page("",title=""),graph.page("old"))
+        graph.crawl(graph.page("",title=""),graph.page("old",status=404))
         channel_intel.import_maps("date,source,market,query,domain,size,row,col,depth,position\n"
             "2025-04-01,Map,Toronto,Data,getpurelabs.com,2,1,1,10,3\n"
             "2025-04-01,Map,Toronto,Data,getpurelabs.com,2,1,2,10,absent")
         channel_intel.import_social("date,source,platform,domain,post_id,channel,impressions,engagements\n"
             + "".join(f"2025-04-{d:02},CSV,IG,getpurelabs.com,Post1,organic,40,{d}\n" for d in range(1,15)))
+        intelligence.search_console.import_csv(test_experiments.csv_report()+test_experiments.ROWS)
         errors=[]
         async with async_playwright() as service:
             exe=os.environ.get("PURE_TEST_CHROMIUM") or shutil.which("chromium") or service.chromium.executable_path
@@ -158,5 +160,64 @@ class Workbench(unittest.IsolatedAsyncioTestCase):
             await page.locator("#positionSource button").last.click()
             await page.wait_for_function("document.querySelector('#positionSource [role=status]').textContent.includes('Added 1')")
             await go("priorities")
+            op=page.locator("#operations")
+            async def act(name, status=None):
+                await op.get_by_role("button",name=name,exact=True).click()
+                if status:
+                    await op.locator("[role=status]").filter(has_text=status).wait_for()
+                self.assertEqual(await op.locator("[role=alert]").inner_text(),"")
+                self.assertFalse(await page.evaluate("document.documentElement.scrollWidth>innerWidth+1"))
+            await go("web_index")
+            await op.locator("[name=mode]").select_option("prefix")
+            self.assertIn("/research-documentation",await op.locator("[name=target]").input_value())
+            async with page.expect_response("**/web_index") as web:
+                await act("Search web index")
+            self.assertEqual((await web.value).status,200)
+            await op.locator("[role=status]:not(:empty)").wait_for()
+            await act("Restore default")
+            await go("delivery")
+            await op.locator("[name=frequency]").select_option("monthly")
+            await op.locator("[name=monthday]").fill("31")
+            await op.locator("[name=brand]").fill("Education Team")
+            await op.locator("[name=section]").select_option("tasks")
+            await act("Add section")
+            await act("Move SEO tasks up")
+            await act("Save and generate","Saved a private")
+            link=await op.locator("a[download]").get_attribute("href")
+            report=await self.check("GET",link)
+            self.assertIn("Education Team",report.text)
+            self.assertNotIn("CanaryQuery",report.text)
+            await op.locator("[name=frequency]").select_option("off")
+            await act("Save settings","Report settings saved")
+            await go("prompts")
+            await act("Add all 5 reference questions","Reference questions added")
+            await op.locator("[name=tracker]").select_option(index=1)
+            await act("Pause tracker","Tracker paused")
+            await act("Resume tracker","Tracker resumed")
+            question=await op.locator("[name=prompt]").input_value()
+            await op.get_by_role("button",name="Record public answer").click()
+            self.assertEqual(await page.input_value("#prompt"),question)
+            await go("experiments")
+            await op.locator("[name=test]").fill(test_experiments.A)
+            await op.locator("[name=control]").fill(test_experiments.B)
+            async with page.expect_response("**/experiments") as analysis:
+                await act("Compare groups")
+            self.assertEqual(len((await (await analysis.value).json())["effects"]),4)
+            await op.locator("[role=status]:not(:empty)").wait_for()
+            await act("Clear analysis")
+            await go("tasks")
+            await op.locator("[name=owner]").fill("Editor")
+            await op.locator("[name=state]").select_option("active")
+            await act("Save task","Saved revision 1")
+            await op.locator("[name=state]").select_option("review")
+            await act("Save task","Saved revision 2")
+            await op.locator("[name=state]").select_option("done")
+            await op.locator("[name=note]").fill("Confirmed in test")
+            await act("Save task","Saved revision 3")
+            async with page.expect_response("**/tasks/history") as history:
+                await act("Show history")
+            self.assertEqual(len((await (await history.value).json())["history"]),3)
+            await op.get_by_role("button",name="Open evidence").click()
+            self.assertFalse(page.url.endswith("#tasks"))
             self.assertEqual(errors,[])
             await browser.close()

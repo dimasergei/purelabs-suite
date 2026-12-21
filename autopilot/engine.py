@@ -593,7 +593,8 @@ async def tick():
                 if not await daily_step(job, "authority", authority_watch.check):
                     state = "Partial"
                 if job["target"] == campaigns.SITE and active(job, "placements"):
-                    log(key, "Tier 1–3 checks run separately every hour.", "/autopilot#citations")
+                    log(key, f"Tier 1–3 link checks run separately every {campaigns.INTERVAL // 60} minutes."
+                        " Public search can pause while verification continues.", "/autopilot#citations")
                 elif not await daily_step(job, "placements", link_watch.check,
                                           still_enabled=lambda: active(job, "placements")):
                     state = "Partial"

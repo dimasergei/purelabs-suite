@@ -4,7 +4,13 @@
   'use strict';
   const admin = 'https://getpurelabs.com';
   const protocol = 'pure-suite.v1';
-  const actions = new Set(['status','priorities','pulse','maps','social','backlink_audit','release','analyze','graph','links','ai','keywords','briefs','console','leads','audit','discover','grow']);
+  const actions = new Set(['status','analyze','leads','audit','discover','grow',
+    'tasks','priorities','pulse','competitive','portfolio','traffic','forecast','keywords',
+    'magic','writing','rankings','share','briefs','web_index','explorer','backlink_audit',
+    'links','coverage','history','sources','publishers','register','activity','graph',
+    'comparison','release','quality','extraction','logs','prompts','perception','ai',
+    'voice','social','maps','analytics','console','experiments','delivery'
+  ]);
   const button = document.getElementById('pairStudio');
   const status = document.getElementById('pairStatus');
   if (!button || !status || window !== window.top) return;
@@ -71,7 +77,7 @@
         show('Connected to Admin Studio in this browser. Keep both tabs open.');
       } else void command(channel.port1, event.data);
     };
-    peer.postMessage({protocol,type:'offer'}, admin, [channel.port2]);
+    peer.postMessage({protocol,type:'offer',actions:Array.from(actions)}, admin, [channel.port2]);
   }
   window.addEventListener('message', event => {
     if (!peer || port || event.origin !== admin || event.source !== peer ||

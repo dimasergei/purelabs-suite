@@ -10,12 +10,12 @@ window.PureReports=({container,titles})=>{
   return s
  }
  const presets={
-  'Executive overview':['priorities','pulse','coverage','explorer','analytics','rankings','ai','quality'],
-  'Backlink review':['backlink_audit','explorer','coverage','history','links','activity'],
+  'Executive overview':['tasks','priorities','pulse','coverage','explorer','analytics','rankings','ai','quality'],
+  'Backlink review':['web_index','backlink_audit','explorer','coverage','history','links','activity'],
   'Search performance':['console','analytics','competitive','rankings','share','forecast'],
   'Market visibility':['maps','social','traffic','share','voice'],
   'Technical review':['release','graph','quality','comparison','extraction','logs'],
-  'AI visibility':['ai','voice','perception','analytics']
+  'AI visibility':['prompts','ai','voice','perception','analytics']
  }
  const keys=Object.keys(titles).filter(k=>/^[a-z][a-z0-9_]{0,39}$/.test(k)&&
   !['reports','builder','overview','lookup','writing','drafts','writer','reportBuilder'].includes(k))

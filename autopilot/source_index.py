@@ -1,6 +1,7 @@
 """Local index of citations on already visited public pages. No network access."""
 from collections import Counter, defaultdict
 from contextlib import closing
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 import re
@@ -89,7 +90,7 @@ def capture(source, links, checked):
         conn.execute("DELETE FROM index_anchors WHERE source NOT IN (SELECT source FROM index_pages)")
 
 
-def _read(direct=False):
+def _read(*, related_targets=None):
     now = datetime.now(UTC)
     since = now - timedelta(days=7)
     path = store.ROOT / "outreach.sqlite"
@@ -101,7 +102,13 @@ def _read(direct=False):
             return [], 0
         bounds = (since.isoformat(timespec="microseconds"), now.isoformat(timespec="microseconds"))
         total = conn.execute("SELECT count(*) FROM index_pages WHERE checked>? AND checked<=?", bounds).fetchone()[0]
-        condition = " AND kind!='Related'" if direct else ""
+        # Background discovery needs only exact citations of proven pages.
+        # Filter here rather than materializing the entire context index.
+        condition = ""
+        if related_targets is not None:
+            condition = """ AND (kind!='Related' OR (restrictions='' AND
+                            target IN (SELECT value FROM json_each(?))))"""
+            bounds += (json.dumps(sorted(related_targets)),)
         rows = conn.execute(f"""SELECT publisher,source,target,kind,restrictions,checked FROM index_anchors
             JOIN index_pages USING(source) WHERE checked>? AND checked<=? {condition}
             ORDER BY kind='Related',checked DESC,source,target""", bounds)
@@ -110,19 +117,25 @@ def _read(direct=False):
 
 
 def candidates():
-    """Use the existing registration, parent and daily check gates for additional Pure targets."""
-    rows, _ = _read(direct=True)
-    if not rows:
+    """Queue exact references for re-verification, never follow arbitrary outbound URLs."""
+    path = store.ROOT / "outreach.sqlite"
+    if path.is_symlink() or not path.is_file():
         return []
     known, crm = earned._observations()
-    parents = {r["source"] for r in earned._paths(known)["links"]
-               if r["tier"] < 3 and r["kind"] in {"regular", "owned"} and not r.get("restricted")}
-    allowed = set(resource_rotation.public_resources()) | (_BLOG & parents)
+    verified = [r for r in earned._paths(known)["links"]
+                if r["tier"] < 3 and not r.get("restricted") and not r.get("directory")]
+    parents = {r["source"] for r in verified if r["kind"] == "regular"}
+    rows, _ = _read(related_targets=parents)
+    if not rows:
+        return []
+    blog = _BLOG.intersection(r["source"] for r in verified if r["kind"] == "owned")
+    allowed = set(resource_rotation.public_resources()) | blog | parents
     pairs = []
     for r in rows:
         source, target = r["source"], r["target"]
         if (r["publisher"] in earned._DIRECTORIES or source in crm or (source, target) in known
-                or not _public(source) or target not in allowed):
+                or target not in allowed or not _public(source) or not _public(target)
+                or earned._domain(source) == earned._domain(target)):
             continue
         pairs.append((source, target))
         if len(pairs) >= 20:

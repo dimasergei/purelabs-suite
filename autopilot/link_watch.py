@@ -254,7 +254,7 @@ def _capture(source, links, stamp):
 
 
 async def check(domain="getpurelabs.com", *, still_enabled: Callable[[], bool] = lambda: True,
-                batch_size: int = DAILY_LIMIT) -> str:
+                batch_size: int = DAILY_LIMIT, batch: set[str] | None = None) -> str:
     """Called only for an opted-in, VPN-confirmed plan."""
     site = domain.lower().removeprefix("www.")
     if not indexnow.valid_host(site) or site != store.setting("SITE_HOST", "getpurelabs.com").lower().removeprefix("www."):
@@ -269,6 +269,8 @@ async def check(domain="getpurelabs.com", *, still_enabled: Callable[[], bool] =
         for url in sorted(sources, key=lambda u: seen.get(u, "")):
             if count >= batch_size or not still_enabled() or seen.get(url) == day or not _claim(site, url, day):
                 break
+            if batch is not None:
+                batch.add(url)
             links = None
             try:
                 async with asyncio.timeout(35), queue:

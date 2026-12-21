@@ -2,6 +2,7 @@
 
 import asyncio
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import httpx
@@ -167,8 +168,91 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log["passes"][0]["search_state"], "Cooldown")
         self.assertEqual(log["metrics"]["searches"], 1)
         self.assertEqual(log["metrics"]["invitation_matches"], 1)
+        self.assertIn("No eligible source due", log["passes"][0]["note"])
         self.now.return_value += 8 * 86400
         self.assertFalse(campaigns.activity()["passes"])
+
+    async def test_cooldown_keeps_placement_and_shared_budget_totals_separate(self):
+        self.schedule()
+        self.page(self.article, self.home)
+        self.page(self.guide, self.home)
+        db.query("""INSERT INTO prospects(campaign,url,placement,target)
+                    VALUES('QA','unused',?,?)""", self.guide, self.home)
+        self.assertTrue(earned.register(self.article, self.home))
+        with engine.database() as conn:
+            campaigns._clock(conn)
+            conn.execute("UPDATE campaign_clock SET search_after=?", (self.start + 3600,))
+        with patch.object(earned, "DAILY_LIMIT", 1):
+            await campaigns.run_due()
+            self.now.return_value += self.interval
+            await campaigns.run_due()
+        self.search.assert_not_awaited()
+        self.assertEqual(self.fetch.await_count, 2)
+        log = campaigns.activity()
+        self.assertEqual(log["metrics"]["checked_sources"], 1)
+        self.assertEqual(log["metrics"]["placement_checks"], 1)
+        self.assertIn("1/1 shared checks", log["passes"][0]["note"])
+        self.assertIn("00:00 UTC", log["passes"][0]["note"])
+        self.assertEqual(log["passes"][0]["placement_checks"], 0)
+        self.assertEqual(log["passes"][1]["placement_checks"], 1)
+        self.assertFalse(db.query("SELECT * FROM sequences"))
+
+    async def test_legacy_activity_migration_does_not_invent_placement_counts(self):
+        self.schedule()
+        with engine.database() as conn:
+            conn.execute("""CREATE TABLE campaign_passes(started INTEGER PRIMARY KEY,finished,
+                engine,country,searches,empty,checked_sources,extra_targets,new_publishers,
+                invitation_checks,invitation_matches,search_state,note)""")
+            conn.execute("""INSERT INTO campaign_passes VALUES(?,?,'bing','US',1,0,1,
+                0,0,0,0,'Complete','Prior pass')""", (self.start-300, self.start-290))
+        self.assertEqual(campaigns.activity()["metrics"]["checked_sources"], 1)
+        await campaigns.run_due()
+        new, old = campaigns.activity()["passes"]
+        self.assertEqual(new["placement_checks"], 0)
+        self.assertIsNone(old["placement_checks"])
+        self.assertEqual(old["note"], "Prior pass")
+
+    async def test_cooldown_rechecks_cached_citations_only_after_each_parent_is_verified(self):
+        self.schedule()
+        with engine.database() as conn:
+            campaigns._clock(conn)
+            conn.execute("UPDATE campaign_clock SET search_after=?", (self.start + 3600,))
+
+        def index(source, target, rel="", days=1):
+            html = f'<article><a href="{target}" rel="{rel}">Research records</a></article>'
+            links = link_watch._inspect(source, {}, html.encode())
+            campaigns.source_index.capture(source, links, (datetime.now(UTC)-timedelta(days=days)).isoformat())
+
+        index(self.guide, self.article)
+        index(self.issue, self.guide)
+        index("https://fourth.example/issue", self.issue)
+        index("https://restricted.example/guide", self.article, "sponsored")
+        index("https://stale.example/guide", self.article, days=8)
+        index("https://unrelated.example/guide", self.article + "/unverified")
+        self.assertEqual(campaigns.source_index.candidates(), [])
+        for source, target in [(self.article, self.home), (self.guide, self.article), (self.issue, self.guide)]:
+            self.page(source, target)
+        self.assertTrue(earned.register(self.article, self.home))
+        await campaigns.run_due()
+        self.assertEqual([r["regular"] for r in earned.summary()["tiers"]], [1, 1, 0])
+        self.now.return_value += self.interval
+        await campaigns.run_due()
+        self.assertEqual([r["regular"] for r in earned.summary()["tiers"]], [1, 1, 1])
+        self.assertEqual(campaigns.source_index.candidates(), [])
+        self.assertEqual(campaigns.activity()["metrics"]["extra_targets"], 2)
+        self.assertEqual([x.args[0] for x in self.fetch.await_args_list], [self.article, self.guide, self.issue])
+        self.search.assert_not_awaited()
+        self.assertFalse(db.query("SELECT * FROM prospects"))
+
+    async def test_interrupted_search_is_not_reported_as_successful(self):
+        self.schedule()
+        def interrupted(pages, *, review, **kwargs):
+            review.queries = 1
+            raise RuntimeError("redact")
+        self.search.side_effect = interrupted
+        with self.assertLogs(campaigns.logger, level="WARNING"):
+            await campaigns.run_due()
+        self.assertEqual(campaigns.activity()["passes"][0]["search_state"], "Interrupted")
 
     async def test_market_sweeps_and_suppression(self):
         self.schedule()

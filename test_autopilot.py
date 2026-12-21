@@ -150,6 +150,19 @@ class Workbenches(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(engine.status()["plan"]["due"])
 
+    async def test_daily_log_matches_independent_verifier_clock(self):
+        with (patch.object(engine.store, "settings", return_value={}),
+              patch.object(engine, "research", return_value=5),
+              patch.object(engine, "audit_site", return_value=None),
+              patch.object(engine.link_watch, "check") as placements,
+              patch.object(engine.campaigns, "INTERVAL", 420)):
+            engine.schedule(engine.Schedule(enabled=True, vpn=True, placements=True))
+            await engine.tick()
+        placements.assert_not_awaited()
+        messages = engine.status()["runs"][0]["messages"]
+        citation = next(row for row in messages if row["href"] == "/autopilot#citations")
+        self.assertIn("every 7 minutes", citation["text"])
+
     async def test_fixer_and_guardrails(self):
         path = API + "/run"
         self.assertEqual(

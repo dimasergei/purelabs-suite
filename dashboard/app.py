@@ -487,3 +487,8 @@ def portable_report():
 @app.get("/positions.js")
 def positions_js():
     return FileResponse(ROOT / "positions.js", media_type="text/javascript")
+
+
+@app.get("/operations.js")
+def operations_js():
+    return FileResponse(ROOT / "operations.js", media_type="text/javascript")

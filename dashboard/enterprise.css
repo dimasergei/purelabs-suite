@@ -35,3 +35,22 @@
 #intel .ecPreview th{background:#f3f6fb}
 #intel #positionSource [hidden]{display:none!important}
 #intel #positionSource form p{line-height:1.5;margin:10px 0}
+
+#intel #operations [hidden]{display:none!important}
+#intel #operations :is(fieldset,form,.actions,label){min-width:0;max-width:100%}
+#intel #operations fieldset{border:0;padding:0;margin:12px 0 0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#intel #operations label{display:grid;gap:5px;font-size:13px}
+#intel #operations :is(select,input,textarea){box-sizing:border-box;width:100%;min-width:0;max-width:100%}
+#intel #operations input[type=color]{padding:3px;height:36px}
+#intel #operations .actions{align-items:end;justify-content:flex-start}
+#intel #operations .actions label{flex:1 1 280px}
+#intel #operations button{white-space:normal}
+#intel #operations .ecNote{margin:4px 0}
+#intel #operations [role=alert]{color:#b44218}
+#intel #operations [role=status]{color:#08644d}
+#intel #operations .opSections{display:grid;gap:6px;margin:0;padding:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
+#intel .opSections li{display:flex;align-items:center;gap:4px;padding:6px 8px 6px 12px;background:#f6f9fd;border-radius:6px;font-size:13px}
+#intel .opSections li span{flex:1}
+#intel .opSections li button{padding:3px 9px;font-size:16px}
+#intel .opLink{display:inline-block;padding:8px 12px;color:#0959b2;border:1px solid #a1bfdc;border-radius:6px;font-weight:550;font-size:14px}
+@media print{#intel #operations{display:none!important}}

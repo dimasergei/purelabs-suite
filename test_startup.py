@@ -54,7 +54,7 @@ curl() {
         self.assertTrue(
             {"/autopilot", "/growth", "/studio", "/fleet", "/settings", "/seo",
              "/intelligence", "/intelligence/portable", "/enterprise.js", "/enterprise.css",
-             "/research.js", "/research.css", "/suite-bridge.js", "/positions.js"}
+             "/research.js", "/research.css", "/suite-bridge.js", "/positions.js", "/operations.js"}
             <= set((self.base / "checked").read_text().splitlines())
         )
         self.assertFalse((self.base / "data").exists())

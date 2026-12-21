@@ -73,7 +73,7 @@ class Reports(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 cli.main(self.args + ["--limit", n])
         self.assertEqual(cli.main(["--list"]), 0)
-        self.assertEqual(set(cli._TABLES), (intelligence.READERS.keys() - {"writing"}) | {"briefs", "priorities"})
+        self.assertEqual(set(cli._TABLES), (intelligence.READERS.keys() - {"writing"}) | {"briefs", "priorities", "tasks"})
         self.reader.assert_not_called()
 
     def test_preexisting_files_and_dangling_symlinks(self):

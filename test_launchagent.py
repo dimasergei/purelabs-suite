@@ -1,4 +1,5 @@
 """Simulate the Mac supervisor without contacting a service or sending a signal."""
+import fcntl
 import plistlib
 import sqlite3
 import subprocess
@@ -155,6 +156,106 @@ nohup() { echo manual >> calls; touch listening; }
         (self.base / "autopilot").mkdir()
         (self.base / "autopilot/distribution.py").write_text(
             "def enable_links(): open('enabled','w').close()")
+
+    def simulate_wait(self, on_sleep):
+        # Substitute only the copied installer's polling clock. No real sleeps.
+        script = self.base / "enable_autopilot.command"
+        source = script.read_text().replace("time.monotonic()", "elapsed").replace(
+            "time.sleep(min(5, deadline - now))", "advance(min(5, deadline - now))")
+        source = source.replace("def wait_until_idle():", f"""
+elapsed = 0
+def advance(step):
+    global elapsed
+    elapsed += step
+    with open("calls", "a") as f:
+        print("poll", elapsed, file=f)
+    assert not Path("enabled").exists()
+    {on_sleep}
+
+def wait_until_idle():""")
+        script.write_text(source)
+
+    def test_boost_wait_protects_growth_then_campaign_then_standalone_audit(self):
+        self.run_script()
+        self.prepare_boost()
+        with sqlite3.connect(self.base / "data/autopilot.sqlite") as db:
+            db.executescript("""CREATE TABLE runs(state); INSERT INTO runs VALUES('Running');
+                CREATE TABLE campaign_clock(started,finished,due INTEGER,search_after);
+                INSERT INTO campaign_clock VALUES(unixepoch()-310,0,unixepoch()-10,unixepoch()+86400);""")
+        with sqlite3.connect(self.base / "data/audit.sqlite") as db:
+            db.executescript("""CREATE TABLE audits(id INTEGER PRIMARY KEY, state,checked,created);
+                INSERT INTO audits VALUES(1,'Running',12,datetime('now','-1 day'));""")
+        self.simulate_wait("""with sqlite3.connect("data/autopilot.sqlite") as db:
+        if elapsed == 5:
+            db.execute("UPDATE runs SET state='Complete'")
+        if elapsed == 10:
+            db.execute("UPDATE campaign_clock SET finished=unixepoch()")
+    if elapsed == 15:
+        with sqlite3.connect("data/audit.sqlite") as db:
+            db.execute("UPDATE audits SET state='Complete'")""")
+        calls = self.run_script("--boost", "--wait")
+        self.assertLess(calls.index("poll 15"), calls.index("bootout"))
+        self.assertEqual(calls.count("bootstrap"), 2)
+        for table in ("runs", "campaign_clock", "audits"):
+            self.assertIn("Waiting for " + table, self.last.stdout)
+        self.assertIn("Five-minute link checks enabled", self.last.stdout)
+
+    def test_boost_wait_times_out_without_changes_or_interruptions(self):
+        self.run_script()
+        self.prepare_boost()
+        with sqlite3.connect(self.base / "data/audit.sqlite") as db:
+            db.executescript("CREATE TABLE audits(state); INSERT INTO audits VALUES('Running');")
+        self.simulate_wait("elapsed += 2695")
+        self.run_script("--boost", success=False)
+        self.assertIn("Active work in audits", self.last.stderr)
+        calls = self.run_script("--boost", "--wait", success=False)
+        self.assertEqual([c for c in calls if c.startswith("poll")], ["poll 5", "poll 2705"])
+        self.assertIn("90 minutes", self.last.stderr)
+        self.assertEqual(calls.count("bootstrap"), 1)
+        self.assertNotIn("bootout", calls)
+        self.assertNotIn("term", calls)
+        self.assertFalse((self.base / "enabled").exists())
+        self.assertTrue((self.base / "listening").exists())
+
+    def test_boost_wait_recovers_stale_rows_only_without_listener_and_locks(self):
+        self.prepare_boost()
+        data = self.base / "data"
+        data.mkdir()
+        with sqlite3.connect(data / "autopilot.sqlite") as db:
+            db.executescript("""CREATE TABLE runs(state); INSERT INTO runs VALUES('Running');
+                CREATE TABLE campaign_clock(started,finished,due);
+                INSERT INTO campaign_clock VALUES(unixepoch()-7200,0,unixepoch()-6900);""")
+        with sqlite3.connect(data / "audit.sqlite") as db:
+            db.executescript("CREATE TABLE audits(state); INSERT INTO audits VALUES('Running');")
+        self.simulate_wait("elapsed += 5400")
+        for name in ("autopilot.lock", "dashboard.lock"):
+            with (data / name).open("a") as owner:
+                fcntl.flock(owner, fcntl.LOCK_EX)
+                self.run_script("--boost", "--wait", success=False)
+                self.assertIn("90 minutes", self.last.stderr)
+                self.assertFalse((self.base / "enabled").exists())
+        self.calls.write_text("")
+        calls = self.run_script("--boost", "--wait")
+        self.assertEqual(calls.count("bootstrap"), 1)
+        self.assertNotIn("poll 5", calls)
+
+    def test_wait_is_opt_in_and_rechecks_work_before_restarting(self):
+        self.prepare_boost()
+        for args in (["--wait"], ["--disable", "--wait"], ["--growth", "--wait"],
+                     ["--boost", "--wait", "--wait"]):
+            self.run_script(*args, success=False)
+            self.assertIn("Usage", self.last.stderr)
+        self.assertEqual(self.calls.read_text(), "")
+        self.run_script()
+        (self.base / "autopilot/distribution.py").write_text("""
+import sqlite3
+def enable_links():
+    with sqlite3.connect('data/audit.sqlite') as db:
+        db.executescript("CREATE TABLE audits(state); INSERT INTO audits VALUES('Running');")
+""")
+        calls = self.run_script("--boost", "--wait", success=False)
+        self.assertIn("Active work in audits", self.last.stderr)
+        self.assertNotIn("bootout", calls)
 
     def test_boost_reloads_five_minute_worker_and_preserves_running_jobs(self):
         self.run_script()

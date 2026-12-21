@@ -38,7 +38,8 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
                                                 "explorer", "forecast", "competitive", "voice", "portfolio",
                                                 "extraction", "register", "magic", "perception",
                                                 "traffic", "logs", "writing", "maps", "social", "priorities",
-                                                "pulse", "backlink_audit", "release"})
+                                                "pulse", "backlink_audit", "release", "delivery",
+                                                "tasks", "web_index", "prompts", "experiments"})
         for key, module in data["modules"].items():
             self.assertNotIn("error", module, key)
         self.assertIn("unmeasured", data["modules"]["ai"]["summary"])
@@ -57,7 +58,9 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(modules["ai"]["metrics"]["direct"], 1)
         self.assertEqual(modules["links"]["metrics"]["nofollow"], 1)
         self.assertEqual(modules["console"]["metrics"]["queries_rows"], 1)
-        for action in ["analyze", "status", "links", "ai", "graph", "briefs", "console", "keywords", "leads"]:
+        bridge = (await self.check("GET", "/suite-bridge.js")).text
+        for action in ["analyze", "status", "leads", *modules]:
+            self.assertIn(repr(action), bridge.split("const actions = new Set(")[1].split(");")[0])
             result = (await self.check("POST", self.root+"/command", json={"action":action})).json()
             self.assertTrue(result["message"])
             for secret in ("internal phrase sample", "school.example", "chatgpt.com/share/", "data provenance"):
@@ -110,7 +113,9 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
         for path in ("/links", "/ai", "/console", "/command", "/sync", "/answers", "/rankings",
                      "/register", "/competitive", "/extraction", "/domain", "/writing", "/traffic",
                      "/perception", "/perception/filter", "/magic", "/logs", "/social", "/maps",
-                     "/pulse/configure", "/pulse/capture", "/backlink_audit/decision", "/release/compare"):
+                     "/pulse/configure", "/pulse/capture", "/backlink_audit/decision", "/release/compare",
+                     "/tasks", "/tasks/history", "/web_index", "/prompts", "/delivery",
+                     "/delivery/generate", "/experiments"):
             response = await self.client.post(self.root+path, json={"action":"grow","vpn":True},
                 headers={"Origin":"https://getpurelabs.com"})
             self.assertEqual(response.status_code, 403)

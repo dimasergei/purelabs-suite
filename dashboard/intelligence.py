@@ -7,7 +7,7 @@ import sqlite3
 import time
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, ValidationError
 
@@ -18,6 +18,7 @@ from seo_engine import (ai_visibility, citation_coverage, content_planner, crawl
 from seo_engine import answer_competition, backlink_explorer, competitive, domain_profile, forecast, portfolio
 from seo_engine import keyword_explorer, log_analytics, market_trends, perception, writing
 from seo_engine import channel_intel, link_audit, opportunity_engine, positions_adapter, pulse
+from seo_engine import experiments, prompt_tracking, report_schedule, web_index, work_queue
 from site_auditor import api as auditor, extraction, release_review
 
 router = APIRouter(prefix="/api/intelligence")
@@ -32,6 +33,7 @@ def _empty_draft(_domain):
 
 
 READERS = {
+    "experiments": experiments.snapshot, "web_index": web_index.snapshot, "prompts": prompt_tracking.snapshot, "delivery": report_schedule.snapshot,
     "social": channel_intel.social_snapshot, "maps": channel_intel.map_snapshot,
     "backlink_audit": link_audit.snapshot, "release": release_review.snapshot, "pulse": pulse.snapshot,
     "magic": keyword_explorer.snapshot, "perception": perception.snapshot, "writing": _empty_draft,
@@ -147,6 +149,7 @@ class Command(BaseModel):
                     "portfolio", "competitive", "explorer", "voice", "forecast", "extraction", "register",
                     "perception", "magic", "traffic", "logs", "writing",
                     "social", "maps", "backlink_audit", "release", "pulse", "priorities",
+                    "tasks", "web_index", "prompts", "delivery", "experiments",
                     "briefs", "leads", "audit", "discover", "grow"]
     vpn: StrictBool = False
 
@@ -165,6 +168,7 @@ def _reports():
     modules = {key: _module(key, reader, SITE) for key, reader in READERS.items()}
     modules["briefs"] = _module("briefs", content_planner.plan, modules)
     modules["priorities"] = _module("priorities", opportunity_engine.plan, modules)
+    modules["tasks"] = _module("tasks", work_queue.plan, modules)
     return modules
 
 
@@ -183,9 +187,9 @@ def _import(func, value):
     try:
         return func(value)
     except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None
+        raise HTTPException(400, str(exc), headers=_PRIVATE) from None
     except (OSError, sqlite3.Error):
-        raise HTTPException(503, "Local storage unavailable. Check disk space and retry.") from None
+        raise HTTPException(503, "Local storage unavailable. Check disk space and retry.", headers=_PRIVATE) from None
 
 
 @router.post("/domain")
@@ -226,7 +230,7 @@ def explore_terms(body: KeywordFilters, response: Response):
 _PRIVATE = {"Cache-Control": "no-store"}
 
 
-async def _private_body(request):
+async def _private_body(request: Request):
     # FastAPI validation errors can include the rejected body. Never echo private
     # drafts or raw access logs, even for malformed or oversized JSON.
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
@@ -319,17 +323,18 @@ def _summary(action):
     # Transmit only aggregates through the bridge, never the underlying reports,
     # queries, contact details, file contents, tokens or raw answer observations.
     if action in READERS:
-        related = {"links": ("coverage", "history", "sources", "explorer", "backlink_audit"),
+        related = {"links": ("coverage", "history", "sources", "explorer", "backlink_audit", "web_index"),
                    "graph": ("comparison", "quality", "extraction", "portfolio", "logs", "release"),
                    "keywords": ("share", "rankings", "competitive", "magic", "writing"),
-                   "console": ("analytics", "forecast", "traffic", "social", "maps", "pulse"), "ai": ("voice", "perception")}
+                   "console": ("analytics", "forecast", "traffic", "social", "maps", "pulse", "delivery", "experiments"),
+                   "ai": ("voice", "perception", "prompts")}
         names = (action, *related.get(action, ()))
         return "\n".join(_module(name, READERS[name], SITE)["summary"] for name in names)
-    if action in {"briefs", "priorities"}:
+    if action in {"briefs", "priorities", "tasks"}:
         reports = _reports()
         if action == "briefs":
-            return reports["briefs"]["summary"] + "\n" + reports["priorities"]["summary"]
-        return reports["priorities"]["summary"]
+            return "\n".join(reports[key]["summary"] for key in ("briefs", "priorities", "tasks"))
+        return reports[action]["summary"]
     campaign = _campaign()
     if action == "leads":
         queue = campaign["review"]
@@ -428,6 +433,11 @@ def daily_check():
         _capture(True)
 
 
+def scheduled_report():
+    if report_schedule.due():
+        report_schedule.generate(_reports(), automatic=True)
+
+
 async def worker(stop):
     """Capture saved aggregates only. A failed read must not terminate other schedulers."""
     while not stop.is_set():
@@ -436,7 +446,12 @@ async def worker(stop):
         except Exception as exc:
             log.warning("History check failed (%s)", type(exc).__name__)
         try:
-            await asyncio.wait_for(stop.wait(), timeout=900)
+            if not stop.is_set():
+                await asyncio.to_thread(scheduled_report)
+        except Exception as exc:
+            log.warning("Report schedule check failed (%s)", type(exc).__name__)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=60)
         except asyncio.TimeoutError:
             pass
 
@@ -462,3 +477,51 @@ class PublisherSearch(BaseModel):
 @router.post("/backlink_audit/browse")
 def search_publishers(body: PublisherSearch):
     return JSONResponse(_import(lambda arg: link_audit.browse(**arg), body.model_dump()), headers=_PRIVATE)
+
+
+@router.post("/web_index")
+def search_web_index(body: dict = Depends(_private_body)):
+    return JSONResponse(_import(web_index.search, body), headers=_PRIVATE)
+
+
+@router.post("/prompts")
+def track_prompt(body: dict = Depends(_private_body)):
+    return JSONResponse(_import(prompt_tracking.configure, body), headers=_PRIVATE)
+
+
+@router.post("/tasks")
+def update_task(body: dict = Depends(_private_body)):
+    return JSONResponse(_import(lambda data: work_queue.update(data, _reports()), body), headers=_PRIVATE)
+
+
+@router.post("/tasks/history")
+def task_history(body: dict = Depends(_private_body)):
+    if set(body) != {"id"} or not isinstance(body["id"], str):
+        raise HTTPException(400, "Select a saved task.", headers=_PRIVATE)
+    return JSONResponse(_import(work_queue.history, body["id"]), headers=_PRIVATE)
+
+
+@router.post("/delivery")
+def configure_delivery(body: dict = Depends(_private_body)):
+    return JSONResponse(_import(report_schedule.configure, body), headers=_PRIVATE)
+
+
+@router.post("/delivery/generate")
+def generate_report(body: dict = Depends(_private_body)):
+    if set(body) != {"confirmed"} or body["confirmed"] is not True:
+        raise HTTPException(400, "Confirm creation of this local report.", headers=_PRIVATE)
+    return JSONResponse(_import(report_schedule.generate, _reports()), headers=_PRIVATE)
+
+
+@router.get("/delivery/{report_id}")
+def report_download(report_id: str):
+    content = _import(report_schedule.download, report_id)
+    return Response(content, media_type="text/html", headers={
+        **_PRIVATE, "Content-Disposition": 'attachment; filename="Search-Report.html"',
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.post("/experiments")
+def compare_experiment(body: dict = Depends(_private_body)):
+    return JSONResponse(_import(experiments.analyze, body), headers=_PRIVATE)

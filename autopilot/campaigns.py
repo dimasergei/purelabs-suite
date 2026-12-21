@@ -92,7 +92,10 @@ def _clock(db):
         started INTEGER PRIMARY KEY, finished INTEGER, engine TEXT, country TEXT,
         searches INTEGER, empty INTEGER, checked_sources INTEGER, extra_targets INTEGER,
         new_publishers INTEGER, invitation_checks INTEGER, invitation_matches INTEGER,
-        search_state TEXT, note TEXT)""")
+        search_state TEXT, note TEXT, placement_checks INTEGER)""")
+    # Older passes recorded only non-CRM attempts. Leave unknown counts NULL.
+    if not any(r["name"] == "placement_checks" for r in db.execute("PRAGMA table_info(campaign_passes)")):
+        db.execute("ALTER TABLE campaign_passes ADD COLUMN placement_checks INTEGER")
     db.execute("""CREATE TABLE IF NOT EXISTS publisher_review(
         domain TEXT PRIMARY KEY, url TEXT NOT NULL, topic TEXT NOT NULL,
         found INTEGER NOT NULL)""")
@@ -266,6 +269,24 @@ def _market(rotation, resources):
     return markets[(turn + index) % len(markets)]
 
 
+def _cooldown_note(attempts):
+    """Explain an idle pass from the durable ledger without spending another request."""
+    parts = ["Search cooling down"]
+    if attempts:
+        parts.append(f"{attempts} source checks")
+    try:
+        used = earned.db.query("""SELECT count(*) AS n FROM link_visits
+                                 WHERE site='earned' AND day=date('now')""")[0]["n"]
+    except sqlite3.Error:
+        return " · ".join(parts + ["Daily source count unavailable"])
+    if used >= earned.DAILY_LIMIT:
+        parts.append("Daily source limit reached until 00:00 UTC")
+    elif not attempts:
+        parts.append("No eligible source due")
+    parts.append(f"{used}/{earned.DAILY_LIMIT} shared checks today (UTC)")
+    return " · ".join(parts)
+
+
 def activity(domain=SITE):
     from .engine import database
     now = int(time.time())
@@ -277,11 +298,16 @@ def activity(domain=SITE):
     recent = [r for r in rows if r["started"] > now-86400]
     metrics = {k: sum(r[k] for r in recent) for k in ("searches", "empty", "checked_sources",
                "extra_targets", "new_publishers", "invitation_checks", "invitation_matches")}
-    metrics.update(passes=len(recent), cooling=sum(r["search_state"] == "Cooldown" for r in recent))
+    metrics.update(passes=len(recent), cooling=sum(r["search_state"] == "Cooldown" for r in recent),
+                   placement_checks=sum(r.get("placement_checks") or 0 for r in recent))
     latest = next((r for r in rows if r["engine"]), None)
     notes = ["Totals cover the last 24 hours. Pass history covers seven days in UTC.",
-             "Source checks are attempts by the link verifier. Repeat checks, leads and invitations earn no credit."]
+             "Source checks and invitation checks share one daily quota. Saved placement checks have their own quota.",
+             "Attempts, leads and invitations earn no credit."]
+    if any(r.get("placement_checks") is None for r in recent):
+        notes.append("Older passes lack saved placement counts. The placement total covers recorded attempts only.")
     summary = (f'{metrics["searches"]} searches · {metrics["checked_sources"]} source checks · '
+               f'{metrics["placement_checks"]} saved placement checks · {metrics["invitation_checks"]} invitation checks · '
                f'{metrics["new_publishers"]} new leads in 24 hours.')
     if latest:
         last = f'Last search · {latest["engine"]} {latest["country"]} · {latest["search_state"]}'
@@ -306,11 +332,13 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         return not stopped() and _enabled()
 
     note = "Interrupted"
-    batch, review, scans, extra, count = set(), None, {}, 0, 0
+    batch, placements = set(), set()
+    review, scans, extra, count = None, {}, 0, 0
+    searched = False
     paused = claim["search_after"] > claim["started"]
     try:
         # A full CRM must not block research, drafts or the site audit.
-        await link_watch.check(SITE, still_enabled=enabled, batch_size=3)
+        await link_watch.check(SITE, still_enabled=enabled, batch_size=3, batch=placements)
         if not enabled():
             return
         # A public editorial call can be checked even while search is on hold.
@@ -339,7 +367,7 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         if paused:
             if enabled() and new and len(batch) < earned.BATCH_SIZE:
                 await earned.check(SITE, still_enabled=enabled, batch=batch)
-            note = f"{len(batch)} public sources checked · Search cooling down"
+            note = _cooldown_note(len(batch)) if enabled() else "Paused"
             return
         rotation = claim["rotation"] - 1
         resources = await asyncio.to_thread(resource_rotation.public_resources)
@@ -353,6 +381,7 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         review = referral_search.Review(rotation, excluded, len(resources))
         review.engine, review.country = _market(rotation, len(resources))
         results = await referral_search.discover(pages, still_enabled=enabled, review=review)
+        searched = True
         _search_result(claim, review)
         fresh = set()
         for source, target in results:
@@ -381,10 +410,12 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         note = "Check incomplete · retry at next interval"
     finally:
         finished = int(time.time())
+        if placements:
+            note += f" · {len(placements)} saved placement checks"
         if scans.get("checked"):
             matches = scans.get("invitations", 0)
             noun = "invitation" if matches == 1 else "invitations"
-            note += f' · {matches} possible {noun} in {scans["checked"]} check'
+            note += f' · {matches} possible {noun} in {scans["checked"]} publisher check'
         if scans.get("unavailable"):
             note += " · Publisher check unavailable"
         if extra:
@@ -392,15 +423,18 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         if review and review.queries:
             note += f" · {review.engine} {review.country}"
         state = ("Cooldown" if paused else "Not run" if not review or not review.queries
-                 else review.stopped or "Complete")
+                 else review.stopped or ("Complete" if searched else "Interrupted"))
         with database() as db:
             db.execute("UPDATE campaign_clock SET finished=?,note=? WHERE id=1 AND started=?",
                        (finished, note, claim["started"]))
-            db.execute("INSERT OR REPLACE INTO campaign_passes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            db.execute("""INSERT OR REPLACE INTO campaign_passes(
+                       started,finished,engine,country,searches,empty,checked_sources,extra_targets,
+                       new_publishers,invitation_checks,invitation_matches,search_state,note,placement_checks)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (claim["started"], finished, review.engine if review and review.queries else "",
                         review.country if review and review.queries else "", review.queries if review else 0,
                         review.empty if review else 0, len(batch), extra, count,
-                        scans.get("checked", 0), scans.get("invitations", 0), state, note))
+                        scans.get("checked", 0), scans.get("invitations", 0), state, note, len(placements)))
             db.execute("DELETE FROM campaign_passes WHERE started<=?", (finished-7*86400,))
 
 
