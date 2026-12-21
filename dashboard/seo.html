@@ -21,6 +21,7 @@
 <div class="fields">
 <label>Keyword<input id="seed" placeholder="peptide testing" maxlength="140"></label>
 <label>Domain<input id="site" value="getpurelabs.com"></label>
+<label hidden>Domain report<select id="domainEngine"><option value="openpagerank">Open PageRank · Authority</option><option value="dataforseo">DataForSEO · Backlinks (paid)</option></select></label>
 <label>Competitors · up to three<input id="others" placeholder="example.com, site.ca"></label>
 <label>Market<select id="market"><option>US</option><option>CA</option></select></label>
 <label>Search source<select id="serpEngine"><option value="duckduckgo">DuckDuckGo · free</option><option value="bing">Bing · free</option><option value="dataforseo">Google via DataForSEO · paid</option></select></label>
@@ -385,7 +386,7 @@ function table(parent,title,rows){
 }
 let tool='keywords'
 const report=el('reportResults')
-const sourceNames={duckduckgo:'DuckDuckGo',bing:'Bing',dataforseo:'DataForSEO'}
+const sourceNames={duckduckgo:'DuckDuckGo',bing:'Bing',dataforseo:'DataForSEO',openpagerank:'Open PageRank'}
 function ranks(data){
  report.replaceChildren()
  const free=data.trackers.some(t=>t.engine!=='dataforseo')
@@ -419,7 +420,8 @@ function selectTool(value){
  const free=val('serpEngine')!=='dataforseo'
  if(free&&tracking)el('reportHint').textContent='One public top-10 search per UTC day. Approval saves VPN confirmation for this schedule. Keep Proton VPN connected while PureStudio runs, or stop the tracker first. The desktop or mobile user agent approximates the selected device.'
  if(free&&tool==='keywords')el('reportHint').textContent='Google Autocomplete and People Also Ask plus up to ten organic results from your selected engine. Connect Proton VPN. Free results omit paid volume, KD and CPC metrics.'
- if(tool==='domain')el('reportHint').textContent='Live reports use DataForSEO credits when configured. Without those credentials PureStudio checks Open PageRank if available.'
+ el('domainEngine').parentNode.hidden=tool!=='domain'
+ if(tool==='domain')el('reportHint').textContent=val('domainEngine')==='openpagerank'?'Each live check uses one Open PageRank domain lookup. Saved reports use no quota.':'Live backlink checks require approval for paid DataForSEO requests.'
  if(optimize){
   el('optSource').querySelector('[value="live"]').hidden=free
   if(free)el('optSource').value='saved_urls'
@@ -433,6 +435,7 @@ function selectTool(value){
 }
 for(const btn of el('tools').children)btn.onclick=()=>selectTool(btn.value)
 el('serpEngine').onchange=()=>selectTool(tool)
+el('domainEngine').onchange=()=>selectTool(tool)
 selectTool(tool)
 bind('copyDraft',async()=>{
  if(!val('body'))throw Error('Load a draft in the article editor first.')
@@ -456,19 +459,20 @@ async function analyzeDraft(live){
 async function lookup(live){
  if(tool==='optimizer')return analyzeDraft(live)
  if(!live&&tool==='rank')return ranks(await api('intel/ranks'))
- const engine=el('serpEngine').parentNode.hidden?'dataforseo':val('serpEngine')
+ const engine=tool==='domain'?val('domainEngine'):el('serpEngine').parentNode.hidden?'dataforseo':val('serpEngine')
  const free=engine!=='dataforseo'
- if(live&&free){
+ const search=engine==='duckduckgo'||engine==='bing'
+ if(live&&search){
   vpn()
   if(tool==='rank'&&!confirm('Schedule daily '+sourceNames[engine]+' top-10 searches and save Proton VPN confirmation? Keep the Mac connected to Proton VPN while this tracker is active.'))return 'Cancelled'
- }else if(live&&!confirm(tool==='rank'?'Approve daily paid rank checks, starting once credentials are configured?':'Use DataForSEO credits if configured?'))return 'Cancelled'
- const data=await api('intel','POST',{tool,engine,vpn:free&&protonConfirmed(),confirm:live,domain:el('site').parentNode.hidden?'':val('site'),
+ }else if(live&&!free&&!confirm(tool==='rank'?'Approve daily paid rank checks, starting once credentials are configured?':'Use DataForSEO credits if configured?'))return 'Cancelled'
+ const data=await api('intel','POST',{tool,engine,vpn:search&&protonConfirmed(),confirm:live,domain:el('site').parentNode.hidden?'':val('site'),
   keyword:el('seed').parentNode.hidden?'':val('seed'),country:val('market'),device:val('screen'),
   competitors:el('others').parentNode.hidden?[]:val('others').split(/[,\s]+/).filter(Boolean)})
  if(tool==='rank')return ranks(data)
  report.replaceChildren()
  const status=data.offline?(data.saved?'Saved '+data.saved+' UTC':'No saved report for this search.'):'Live results'
- el('reportStatus').textContent=[status,free?sourceNames[engine]:'',data.note].filter(Boolean).join(' · ')
+ el('reportStatus').textContent=[status,free?sourceNames[engine]:'',data.note===sourceNames[engine]?'':data.note].filter(Boolean).join(' · ')
  for(const [title,rows] of Object.entries(data.results))table(report,title,rows)
 }
 bind('liveReport',()=>lookup(true))

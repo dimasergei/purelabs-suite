@@ -59,7 +59,9 @@ Set `WHISPER_ENGINE` to `faster-whisper` to use an installed CTranslate2 model w
 
 ## Integration limits
 
-- The [Open PageRank API](https://keywordseverywhere.com/openpagerank/docs) supplies a weighted referring domain count and authority history. A separate DataForSEO report supplies backlink data. Check [pricing](https://dataforseo.com/pricing) before approving paid reports.
+- In Growth → SEO → Domain overview, choose **Open PageRank** for authority and weighted referring domains. A live lookup uses one domain. **Saved domain** reloads that provider’s report without using quota. Settings tests the account through the [usage endpoint](https://keywordseverywhere.com/openpagerank/docs) without looking up a domain.
+- Free keys work from the IPv4 address registered on the [Open PageRank account](https://keywordseverywhere.com/account/openpagerank). A VPN reconnect can change the outgoing address. For an address error, compare the test with recent account activity before changing anything. The address applies to every key in the account.
+- Select **DataForSEO** separately for backlink details. Check [pricing](https://dataforseo.com/pricing) before approving a live report.
 - The manual browser bridge needs USB tethering visible as an IPv4 network interface on macOS. It binds the web connection to that interface, uses the Mac resolver and listens only on 127.0.0.1:8888. Restore the profile connection to disconnect. After a restart, explicitly reconnect the tether. Desktop workflows and publishing stay separate.
 - Sign-ins remain in the original browser storage. Only theme, locale, language and currency are portable. Image OCR is for local tests. Browser challenges and SMS codes require manual completion.
 - FFmpeg processed local fixtures. Supplied scripts and ad remix cuts use estimated timings. Install mlx-audio separately for local voice cloning. The fallback uses the macOS system voice. Local lip sync requires a trusted LIPSYNC_COMMAND wrapper accepting {video}, {audio} and {output}. Remote processing sends media to LIPSYNC_ENDPOINT only when selected.

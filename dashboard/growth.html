@@ -101,9 +101,13 @@
 <div class="panel">
 <div class="headingRow"><h2>Domain overview</h2><span id="domainSource"></span></div>
 <label>Domain<input id="rankSite" value="getpurelabs.com" autocapitalize="none" spellcheck="false"></label>
-<div class="row"><button id="domainSearch">Check backlinks</button><button id="domainSaved" class="alt">Saved domain</button></div>
+<label>Report<select id="domainProvider">
+<option value="openpagerank" selected>Open PageRank · Authority</option>
+<option value="dataforseo">DataForSEO · Backlinks (paid)</option>
+</select></label>
+<div class="row"><button id="domainSearch">Check authority</button><button id="domainSaved" class="alt">Saved domain</button></div>
 <div id="domainStats" class="counts" hidden></div>
-<p class="muted" id="domainNote">Load saved authority metrics or check a domain with Open PageRank or DataForSEO.</p>
+<p class="muted" id="domainNote">Each live check uses one Open PageRank domain lookup. Saved reports use no quota.</p>
 <div class="more"><button class="minor" data-tool="/seo#intel">Ranking history &amp; paid searches</button></div>
 </div>
 <div class="panel wide" id="keywordResults" hidden>
@@ -452,9 +456,12 @@ byId('track').onclick=()=>perform(async()=>{
 async function domainOverview(live){
  const domain=value('rankSite')
  if(!domain)throw Error('Enter a domain first.')
- if(live&&!confirm('Refresh '+domain+' with DataForSEO if configured? Five paid requests cover the summary, referring domains, anchors, top pages and individual links. Otherwise PureStudio will use Open PageRank if available.'))return
+ const engine=value('domainProvider')
+ const free=engine==='openpagerank'
+ if(!free&&engine!=='dataforseo')throw Error('Choose a report provider.')
+ if(live&&!free&&!confirm('Refresh '+domain+' with DataForSEO? Five paid requests cover the summary, referring domains, anchors, top pages and individual links.'))return
  const request=++domainVersion
- const data=await api('seo/intel',{tool:'domain',domain,confirm:live,include_links:true})
+ const data=await api('seo/intel',{tool:'domain',domain,confirm:live,engine,include_links:!free})
  if(request!==domainVersion)return
  const results=data.results
  const profile=results['Backlink profile']?.[0]
@@ -463,7 +470,7 @@ async function domainOverview(live){
  byId('domainStats').hidden=byId('domainResults').hidden=!found
  byId('domainSource').replaceChildren()
  if(!found){
-  set('domainNote','No saved report for '+domain+'. Configure Open PageRank or DataForSEO in Settings for a live lookup.')
+  set('domainNote','No saved '+(free?'Open PageRank':'DataForSEO')+' report for '+domain+'.')
   return
  }
  const origin=authority?'Open PageRank':'DataForSEO'
@@ -477,11 +484,11 @@ async function domainOverview(live){
   'Follow share':profile['follow %']==null?'—':profile['follow %']+'%'
  }
  counts('domainStats',stats)
- set('domainNote',[domain,data.saved?'Saved '+date(data.saved):'Live report',authority?'Weighted referring domains are provider estimates.':profile['DataForSEO rank']!=null?'DataForSEO rank '+profile['DataForSEO rank']:null].filter(Boolean).join(' · '))
+ set('domainNote',[domain,data.saved?'Saved '+date(data.saved):'Live report',authority?.['as of']?'Data as of '+authority['as of']:null,authority?'Weighted referring domains are provider estimates.':profile['DataForSEO rank']!=null?'DataForSEO rank '+profile['DataForSEO rank']:null].filter(Boolean).join(' · '))
  set('domainTitle',authority?'Authority history · '+domain:'Backlinks · '+domain)
  domainReports=results
  const options=authority?['Authority history']:['Backlinks','Referring domains','Anchor text','Top pages']
- const choices=options.filter(key=>results[key]?.length)
+ const choices=authority?options:options.filter(key=>results[key]?.length)
  byId('linkType').replaceChildren(...choices.map(key=>new Option(key,key)))
  byId('linkType').hidden=choices.length===0||authority!=null
  const series=(results['Authority history']||[]).filter(r=>Number.isFinite(r.authority)).map(r=>({label:r.month,value:r.authority})).sort((a,b)=>a.label.localeCompare(b.label))
@@ -513,17 +520,22 @@ function linkTable(){
   set('linkNote',type?'':'Individual backlinks require a DataForSEO report. No detailed rows are available.')
   columns=[{key:field||'domain',label:type||'Domain'},{key:'backlinks',label:'Backlinks',render:r=>number(r.backlinks)}]
  }
- rows('linksTable',data,columns,'Filter '+(type||'backlinks').toLowerCase(),'No rows for this report.')
+ rows('linksTable',data,columns,'Filter '+(type||'backlinks').toLowerCase(),type==='Authority history'?'No monthly scores available yet.':'No rows for this report.')
 }
 byId('linkType').onchange=linkTable
 byId('domainSearch').onclick=()=>perform(()=>domainOverview(true),'Checking the domain…')
 byId('domainSaved').onclick=()=>perform(()=>domainOverview(false),'Loading the saved domain report…')
-byId('rankSite').addEventListener('input',()=>{
+function resetDomainReport(){
  domainVersion++
+ domainReports={}
  byId('domainStats').hidden=byId('domainResults').hidden=true
  byId('domainSource').replaceChildren()
- set('domainNote','Check this domain or load a saved report.')
-})
+ const free=value('domainProvider')==='openpagerank'
+ set('domainSearch',free?'Check authority':'Check backlinks')
+ set('domainNote',free?'Each live check uses one Open PageRank domain lookup. Saved reports use no quota.':'Live backlink checks require approval for paid DataForSEO requests.')
+}
+byId('rankSite').addEventListener('input',resetDomainReport)
+byId('domainProvider').addEventListener('change',resetDomainReport)
 
 function plotRank(){
  const selected=rankSeries.find(series=>series.key===value('trendKeyword'))||rankSeries[0]

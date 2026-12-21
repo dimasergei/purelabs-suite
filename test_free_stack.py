@@ -23,7 +23,10 @@ class FreeStack(unittest.IsolatedAsyncioTestCase):
         async def handler(transport, request):
             requests.append(request)
             if request.method == "GET":
-                return httpx.Response(200, json={"status_code": 200}, request=request)
+                return httpx.Response(200, json={
+                    "tier": "free", "monthly_domain_limit": 30000,
+                    "domains_used": 0, "domains_remaining": 30000,
+                }, request=request)
             return httpx.Response(
                 200,
                 json={
@@ -67,8 +70,8 @@ class FreeStack(unittest.IsolatedAsyncioTestCase):
                 "POST", "/api/seo/intel", json={**payload, "confirm": False}
             )
             self.assertEqual(cache.json()["results"], result["results"])
-            self.assertEqual(requests[0].url.path, "/api/v1.0/getPageRank")
-            self.assertEqual(requests[0].headers["API-OPR"], "fixture")
+            self.assertEqual(requests[0].url.path, "/v1/usage")
+            self.assertEqual(requests[0].headers["Authorization"], "Bearer fixture")
             self.assertEqual(requests[1].url.path, "/v1/domains/bulk")
             self.assertEqual(len(requests), 2)
 

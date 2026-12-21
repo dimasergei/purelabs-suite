@@ -69,11 +69,15 @@ class Query(BaseModel):
     confirm: bool = False
     vpn: bool = Field(False, exclude=True)
     include_links: bool = Field(False, exclude=True)
-    engine: Engine = Field("dataforseo", exclude_if=lambda x: x == "dataforseo")
+    engine: Engine | Literal["openpagerank"] = Field(
+        "dataforseo", exclude_if=lambda x: x == "dataforseo"
+    )
 
     @model_validator(mode="after")
     def validate_query(self):
-        if self.engine != "dataforseo" and self.tool not in ("keywords", "rank"):
+        if self.engine == "openpagerank" and self.tool != "domain":
+            raise ValueError("Open PageRank only supports domain reports")
+        if self.engine in ("duckduckgo", "bing") and self.tool not in ("keywords", "rank"):
             raise ValueError("Choose a search engine only for keywords or ranks")
         if self.tool in ("keywords", "rank") and not self.keyword:
             raise ValueError("Enter a keyword")
@@ -289,8 +293,8 @@ def saved_report(key):
 @router.post("")
 async def search(q: Query):
     init()
-    free = q.engine != "dataforseo"
-    if free and q.confirm and not q.vpn:
+    public_search = q.engine in ("duckduckgo", "bing")
+    if public_search and q.confirm and not q.vpn:
         raise HTTPException(400, "Confirm Proton VPN first")
     if q.tool == "rank":
         if not q.confirm:
@@ -304,13 +308,19 @@ async def search(q: Query):
             q.country,
             q.device,
             q.engine,
-            int(q.vpn and free),
+            int(q.vpn and public_search),
         )
         return tracking()
-    key = q.model_dump_json(exclude={"confirm"})
+    # Open PageRank has no search market or device. Its cache must never
+    # replace the user's paid backlink report for the same domain.
+    opr = q.engine == "openpagerank"
+    key = (
+        q.model_dump_json(include={"tool", "domain", "engine"})
+        if opr else q.model_dump_json(exclude={"confirm"})
+    )
     if not q.confirm:
         return saved_report(key)
-    if free:
+    if public_search:
         results, failed = await domain_research.free_keywords(
             q.keyword, q.country, q.device, q.engine
         )
@@ -327,8 +337,10 @@ async def search(q: Query):
         else:
             note += " · Partial report, previous cache retained"
         return {"offline": False, "results": results, "note": note, "engine": q.engine, **limits}
-    if not credentials():
+    if opr or not credentials():
         if q.tool == "domain":
+            if not opr and "engine" in q.model_fields_set:
+                raise HTTPException(400, "Configure DataForSEO or select Open PageRank for authority.")
             from . import authority
 
             results = await authority.report(q.domain)
@@ -339,6 +351,8 @@ async def search(q: Query):
                     json.dumps(results),
                 )
                 return {"offline": False, "results": results, "note": "Open PageRank"}
+            if opr:
+                raise HTTPException(400, "Save an Open PageRank API key in Settings first.")
         return saved_report(key)
     try:
         async with client() as session:
