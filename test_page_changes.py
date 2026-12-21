@@ -89,6 +89,86 @@ class PageChanges(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tiered_campaign.indexing()[0]["state"], "Cancelled")
         self.verify.assert_awaited_once()
 
+    async def test_key_failure_then_unchanged_crawls_queue_once(self):
+        self.crawl({"": {}, "guide": {}})
+        pages = {"": {}, "guide": {"description": "Updated"}, "new": {}}
+        self.values.pop("INDEXNOW_KEY")
+        self.assertIn("2 held", await self.check(self.crawl(pages)))
+        self.verify.assert_not_called()
+        self.values["INDEXNOW_KEY"] = "replacement"
+        self.verify.return_value = (False, "sensitive")
+        self.assertIn("2 held", await self.check(self.crawl(pages)))
+        self.assertFalse(tiered_campaign.indexing())
+        self.verify.return_value = (True, "")
+        key = self.crawl(pages)
+        self.assertIn("2 queued", await self.check(key))
+        self.assertEqual({r["url"] for r in tiered_campaign.indexing()},
+                         {self.home + "guide", self.home + "new"})
+        store.query("UPDATE indexing_queue SET state='Submitted'")
+        await self.check(key)
+        await self.check(self.crawl(pages))
+        self.assertTrue(all(r["state"] == "Submitted" for r in tiered_campaign.indexing()))
+        self.assertEqual(self.verify.await_count, 2)
+
+    async def test_retry_requires_current_public_change_and_preserves_queue_states(self):
+        self.crawl({"": {}, "reverted": {}})
+        self.verify.return_value = (False, "")
+        pages = {"": {}, "reverted": {"title": "Changed"}, "gone": {}, "unlisted": {},
+                 "blocked": {}, "private-later": {}, "failed": {}, "cancel": {}, "valid": {}}
+        await self.check(self.crawl(pages))
+        for path, state in (("failed", "Failed"), ("cancel", "Cancelled")):
+            store.query("INSERT INTO indexing_queue(provider,url,state) VALUES('indexnow',?,?)",
+                        self.home + path, state)
+        self.verify.return_value = (True, "")
+        pages.pop("gone")
+        pages.update({"reverted": {}, "unlisted": {"in_sitemap": False},
+                      "blocked": {"meta_robots": "noindex"}, "private-later": {"issues": ["Private"]}})
+        key = self.crawl(pages)
+        self.assertIn("1 queued", await self.check(key))
+        await self.check(key)
+        self.assertEqual({r["url"]: r["state"] for r in tiered_campaign.indexing()}, {
+            self.home + "failed": "Failed", self.home + "cancel": "Cancelled",
+            self.home + "valid": "Queued",
+        })
+
+    async def test_stale_and_incomplete_audits_cannot_flush_held_changes(self):
+        first = self.crawl({"": {}, "guide": {}})
+        self.verify.return_value = (False, "")
+        pages = {"": {}, "guide": {"title": "New"}}
+        await self.check(self.crawl(pages))
+        self.verify.return_value = (True, "")
+        await self.check(first)
+        await self.check(self.crawl(pages, state="Stopped"))
+        await self.check(self.crawl(pages, message="Sitemap unavailable"))
+        self.assertFalse(tiered_campaign.indexing())
+        self.verify.assert_awaited_once()
+        self.assertIn("1 queued", await self.check(self.crawl(pages)))
+
+    async def test_opt_out_clears_a_held_change(self):
+        self.crawl({"": {}})
+        pages = {"": {"title": "Changed"}}
+        self.verify.return_value = (False, "")
+        key = self.crawl(pages)
+        await self.check(key)
+        await page_changes.check(self.host, key, still_enabled=lambda: False)
+        self.verify.return_value = (True, "")
+        await self.check(self.crawl(pages))
+        self.verify.assert_awaited_once()
+        self.assertFalse(tiered_campaign.indexing())
+
+    async def test_newer_private_audit_wins_during_verification(self):
+        self.crawl({"": {}})
+        key = self.crawl({"": {}, "new": {}})
+
+        async def newer(*args):
+            await self.check(self.crawl({"": {}, "new": {"meta_robots": "noindex"}}))
+            return True, ""
+
+        self.verify.side_effect = newer
+        self.assertIn("audit changed", await self.check(key))
+        self.verify.assert_awaited_once()
+        self.assertFalse(tiered_campaign.indexing())
+
     async def test_unreadable_prior_crawl_cannot_trigger_bulk_submissions(self):
         self.crawl({"": {"status": 503}})
         await self.check(self.crawl({"": {}, "first": {}, "second": {}}))
@@ -121,6 +201,8 @@ class PageChanges(unittest.IsolatedAsyncioTestCase):
         result = await page_changes.check(self.host, key, still_enabled=lambda: enabled)
         self.assertIn("disabled", result)
         await page_changes.check(self.host, key, still_enabled=lambda: enabled)
+        enabled = True
+        await self.check(self.crawl({"": {"title": "Updated"}}))
         self.verify.assert_awaited_once()
         self.assertFalse(tiered_campaign.indexing())
 

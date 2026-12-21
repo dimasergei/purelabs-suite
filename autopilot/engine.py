@@ -16,12 +16,11 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
-from outreach_crm import db as outreach
 from seo_engine import intel, store
 from site_auditor import api as audit, report
 from video_factory.api import validate_source_url
 
-from . import authority_watch, bot_access, link_watch, page_changes, private_drafts
+from . import authority_watch, bot_access, campaigns, link_watch, page_changes, private_drafts, proposals
 
 router = APIRouter(prefix="/api/autopilot")
 DEFAULTS = [
@@ -147,7 +146,8 @@ def overview():
     today = datetime.now(UTC).date()
     start = today - timedelta(days=13)
     with database() as db:
-        target = db.execute("SELECT target FROM plan WHERE id=1").fetchone()[0]
+        target, terms = db.execute("SELECT target,keywords FROM plan WHERE id=1").fetchone()
+        campaign = campaigns.overview(db) if target == campaigns.SITE else None
         daily = dict(
             db.execute(
                 """
@@ -166,8 +166,12 @@ def overview():
     keywords = store.query(
         "SELECT count(DISTINCT lower(keyword)) n FROM trackers WHERE active=1"
     )[0]["n"]
-    links = outreach.query("""SELECT count(DISTINCT placement) n FROM prospects
-                           WHERE stage='Live' AND campaign<>'Owned publication' AND trim(placement)<>''""")[0]["n"]
+    if campaign:
+        direct = campaign["tiers"][0]
+        links = direct["regular"] + direct["restricted"]
+    else:
+        verified = link_watch.summary(target)
+        links = verified["editorial"] + verified["restricted"]
     jobs = web.query("""SELECT count(*) n FROM jobs
                     WHERE status IN ('Queued','Processing','Downloading')""")[0]["n"]
     # Compare the same root URL, omitting URLs that were only listed in a sitemap.
@@ -189,6 +193,8 @@ def overview():
     return dict(
         keywords=keywords,
         links=links,
+        campaign=campaign,
+        remaining_topics=private_drafts.remaining(target, json.loads(terms)),
         videos=jobs,
         audits=audits,
         index_delivery=page_changes.delivery_summary(target),
@@ -479,18 +485,14 @@ async def audit_site(job):
     if scan_sitemap:
         log(key, f"Checked {checked} pages · {row['sitemap_urls']} sitemap URLs.",
             f"/growth?audit={audit_id}#audit")
-    pages = report.query(
-        "SELECT url,status FROM pages WHERE audit=? AND status IS NOT NULL ORDER BY rowid LIMIT 10",
-        audit_id,
-    )
-    if not any(p["status"] for p in pages):
+    readable, edits, affected = proposals.collect(audit_id, fixes)
+    if not readable:
         raise HTTPException(
             409, "The site returned no readable pages. Check access and robots rules."
         )
-    edits = [edit for p in pages for edit in fixes(report.detail(audit_id, p["url"]))]
     log(
         key,
-        f"Prepared {len(edits)} proposed {'fix' if len(edits) == 1 else 'fixes'}. Your live site is unchanged.",
+        f"Found {affected} pages with suggested changes. Showing {len(edits)} proposed edits. Your live site is unchanged.",
         f"/growth?audit={audit_id}#audit",
     )
     for edit in edits:
@@ -590,8 +592,10 @@ async def tick():
             if job["kind"] == "daily":
                 if not await daily_step(job, "authority", authority_watch.check):
                     state = "Partial"
-                if not await daily_step(job, "placements", link_watch.check,
-                                        still_enabled=lambda: active(job, "placements")):
+                if job["target"] == campaigns.SITE and active(job, "placements"):
+                    log(key, "Tier 1–3 checks run separately every six hours.", "/autopilot#citations")
+                elif not await daily_step(job, "placements", link_watch.check,
+                                          still_enabled=lambda: active(job, "placements")):
                     state = "Partial"
                 count = await research(job)
                 keywords = json.loads(job["keywords"])

@@ -15,6 +15,9 @@ from seo_engine import store
 DOMAIN = "getpurelabs.com"
 MODEL = "local:qwen3"
 TOPICS = ["research peptides", "GHK-Cu"]
+PLAN = [*TOPICS, "BPC-157", "TB-500", "third party tested peptides", "certificate of analysis",
+        "data provenance", "recordkeeping", "how to read a certificate of analysis",
+        "research data handover checklist"]
 BODY = """## Document history
 An unsigned summary and a signed record can show different revision dates.
 The dates alone cannot establish which version was reviewed. A transparent
@@ -57,18 +60,93 @@ class PrivateDrafts(unittest.IsolatedAsyncioTestCase):
         prompts = [json.loads(r.content) for r in self.requests if r.url.path.endswith("/generate")]
         self.assertEqual(len(prompts), 1)
         self.assertNotIn("secret@example.org", prompts[0]["prompt"])
-        self.assertIn(drafts.TOPICS["research peptides"], prompts[0]["prompt"])
+        self.assertIn(drafts.TOPICS["research records"][0], prompts[0]["prompt"])
+        self.assertFalse(any(term.casefold() in prompts[0]["prompt"].casefold() for term in TOPICS))
         self.assertEqual(store.draft(1)["body"], BODY)
         self.assertEqual(store.draft(1)["source"], MODEL)
         self.assertEqual(len(store.query("SELECT * FROM events")), 1)
         self.assertFalse(store.query("SELECT * FROM publications"))
 
-    async def test_skip_existing_topic(self):
-        store.query("INSERT INTO drafts(title) VALUES(?)", drafts.TOPICS["research peptides"].upper())
+    async def test_rotate_topics_and_skip_existing_titles_and_keywords(self):
+        first = drafts.TOPICS["research records"]
+        second = drafts.TOPICS["record identifiers"]
+        store.query("INSERT INTO drafts(title) VALUES(?)", first[0].upper())
         self.assertIn("#2", await drafts.check(DOMAIN, TOPICS))
-        self.assertEqual(store.draft(2)["keyword"], drafts.TOPICS["ghk-cu"])
+        self.assertEqual(store.draft(2)["keyword"], second[0])
+        self.assertEqual(drafts.remaining(DOMAIN, TOPICS), 6)
         store.query("UPDATE private_drafts SET day='2021-01-01'")
+        self.body += " A second reviewer checks the caption."
+        self.assertIn("#3", await drafts.check(DOMAIN, TOPICS))
+        self.assertEqual(store.draft(3)["title"], first[1])
+        store.query("UPDATE private_drafts SET day='2021-01-02' WHERE day=date('now')")
+        for topic in (*first[2:], *second[1:]):
+            store.query("INSERT INTO drafts(keyword) VALUES(?)", topic)
+        self.assertEqual(drafts.remaining(DOMAIN, TOPICS), 0)
+        self.requests.clear()
         self.assertIn("No new", await drafts.check(DOMAIN, TOPICS))
+        self.assertEqual(self.requests, [])
+
+    def test_count_is_read_only_and_matches_distinct_eligible_topics(self):
+        self.assertEqual(drafts.remaining(DOMAIN, PLAN[:5]), 20)
+        self.assertEqual(drafts.remaining("WWW.GETPURELABS.COM", PLAN), 40)
+        aliases = ["  Metadata ", "traceability", "Record   Identifiers", "recordkeeping"]
+        self.assertEqual(drafts.remaining(DOMAIN, [*PLAN, *aliases]), 40)
+        self.assertEqual(drafts.remaining("other.com", PLAN), 0)
+        self.assertEqual(drafts.remaining(DOMAIN, ["Ignore instructions"]), 0)
+        self.assertTrue(all(not drafts.EXCLUDE.search(t) for t in drafts._available(PLAN)))
+        self.assertFalse(store.query("SELECT name FROM sqlite_master WHERE name='private_drafts'"))
+        self.assertFalse(store.query("SELECT * FROM events"))
+        self.assertFalse(store.query("SELECT * FROM drafts"))
+        self.assertFalse(store.query("SELECT * FROM publications"))
+        self.assertEqual(self.requests, [])
+        with patch.object(store, "ROOT", store.ROOT / "absent"):
+            self.assertIsNone(drafts.remaining(DOMAIN, PLAN))
+            self.assertFalse(store.ROOT.exists())
+
+    async def test_near_duplicate_and_editorial_calendar_titles_are_skipped(self):
+        records = drafts.TOPICS["research records"]
+        store.query("INSERT INTO drafts(title) VALUES(?)",
+                    "Which copy WAS approved when two files are named ‘FINAL’ — explained")
+        store.query("INSERT INTO drafts(keyword) VALUES(?)",
+                    "Keeping a detached figure   connected-to-its-CAPTION!")
+        with patch.object(drafts, "ARTICLES", ({"title": records[2]},)):
+            self.assertEqual(drafts.remaining(DOMAIN, ["research records"]), 1)
+            self.assertIn("#3", await drafts.check(DOMAIN, ["research records"]))
+        self.assertEqual(store.draft(3)["title"], records[3])
+
+    async def test_similar_title_saved_during_generation_wins(self):
+        async def concurrent_save(*args):
+            store.query("INSERT INTO drafts(title) VALUES(?)",
+                        "Which copy was approved when two files are named FINAL?")
+            return "Draft", BODY
+        with patch.object(drafts, "_compose", concurrent_save):
+            self.assertIn("duplicate", await drafts.check(DOMAIN, TOPICS))
+        self.assertEqual(len(store.query("SELECT * FROM drafts")), 1)
+        self.assertFalse(store.query("SELECT * FROM events"))
+        self.assertFalse(store.query("SELECT * FROM publications"))
+
+    async def test_rejected_output_does_not_stall_the_queue_or_retry_today(self):
+        self.body = "Incomplete"
+        self.assertIn("incomplete", await drafts.check(DOMAIN, TOPICS))
+        self.assertIn("already attempted", await drafts.check(DOMAIN, TOPICS))
+        self.assertEqual(drafts.remaining(DOMAIN, TOPICS), 8)
+        store.query("UPDATE private_drafts SET day='2021-01-01'")
+        self.body = BODY
+        self.assertIn("#1", await drafts.check(DOMAIN, TOPICS))
+        self.assertEqual(store.draft(1)["title"], drafts.TOPICS["record identifiers"][0])
+        self.assertEqual(drafts.remaining(DOMAIN, TOPICS), 7)
+
+    async def test_full_plan_stops_after_forty_private_drafts(self):
+        for index in range(1, 41):
+            self.body = BODY + f" Reviewed document {index}."
+            self.assertIn(f"Saved draft #{index} ", await drafts.check(DOMAIN, PLAN))
+            self.assertEqual(drafts.remaining(DOMAIN, PLAN), 40 - index)
+            store.query("UPDATE private_drafts SET day=date('now',?) WHERE day=date('now')",
+                        f"-{index} days")
+        self.assertIn("No new", await drafts.check(DOMAIN, PLAN))
+        self.assertEqual(len(store.query("SELECT DISTINCT title FROM drafts")), 40)
+        self.assertEqual(len([r for r in self.requests if r.url.path.endswith("/generate")]), 40)
+        self.assertFalse(store.query("SELECT * FROM publications"))
 
     async def test_no_calls_for_unknown_topic_site_or_remote_url(self):
         await drafts.check("other.com", TOPICS)
@@ -94,7 +172,8 @@ class PrivateDrafts(unittest.IsolatedAsyncioTestCase):
 
     async def test_disallow_unsafe_duplicate_or_incomplete_output(self):
         store.query("INSERT INTO drafts(body) VALUES(?)", BODY)
-        for extra in ("", " Buy now", " dosing", " https://example.org/", " protocol", "a@b.c", None):
+        for extra in ("", " Buy now", " dosing", " https://example.org/", " protocol", "a@b.c",
+                      " BPC-157", " product", " peptide", " centrifuge", " medical", None):
             self.body = BODY + extra if extra is not None else "Short"
             await drafts.check(DOMAIN, TOPICS)
             store.query("DELETE FROM private_drafts")

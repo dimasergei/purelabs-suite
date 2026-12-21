@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import test_dashboard
 from autopilot import engine
 from dashboard import app as web
+from outreach_crm import db as outreach
 from site_auditor import report
 
 API = "/api/autopilot"
@@ -67,7 +68,7 @@ class Workbenches(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(empty["trend"]), 14)
         engine.store.query("""INSERT INTO trackers(keyword,active) VALUES
                           ('research',1),('Research',1),('disabled',0)""")
-        engine.outreach.query("""INSERT INTO prospects(campaign,url,stage,placement)
+        outreach.query("""INSERT INTO prospects(campaign,url,stage,placement)
                               VALUES('News','https://example.org','Live','https://example.org/story')""")
         web.query(
             "INSERT INTO jobs(id,status) VALUES('a','Queued'),('b','Processing'),('c','Ready')"
@@ -85,7 +86,8 @@ class Workbenches(unittest.IsolatedAsyncioTestCase):
             )
             report.finish(key, "Complete", "", {root + "unseen"}, True)
         data = await summary()
-        self.assertEqual((data["keywords"], data["links"], data["videos"]), (1, 1, 2))
+        self.assertEqual((data["keywords"], data["links"], data["videos"]), (1, 0, 2))
+        self.assertEqual(data["campaign"]["tiers"][0]["regular"], 0)
         self.assertEqual(data["trend"][-1]["runs"], 1)
         self.assertEqual([r["score"] for r in data["audits"]], [50])
 

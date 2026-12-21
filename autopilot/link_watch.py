@@ -189,7 +189,8 @@ def _record(rows, links, detail):
                              (row["id"], state, stamp, report))
 
 
-async def check(domain="getpurelabs.com", *, still_enabled: Callable[[], bool] = lambda: True) -> str:
+async def check(domain="getpurelabs.com", *, still_enabled: Callable[[], bool] = lambda: True,
+                batch_size: int = DAILY_LIMIT) -> str:
     """Called only for an opted-in, VPN-confirmed plan."""
     site = domain.lower().removeprefix("www.")
     if not indexnow.valid_host(site) or site != store.setting("SITE_HOST", "getpurelabs.com").lower().removeprefix("www."):
@@ -202,7 +203,7 @@ async def check(domain="getpurelabs.com", *, still_enabled: Callable[[], bool] =
         seen = {r["url"]: r["day"] for r in db.query("SELECT * FROM link_visits WHERE site=?", site)}
         count = 0
         for url in sorted(sources, key=lambda u: seen.get(u, "")):
-            if not still_enabled() or seen.get(url) == day or not _claim(site, url, day):
+            if count >= batch_size or not still_enabled() or seen.get(url) == day or not _claim(site, url, day):
                 break
             links = None
             try:

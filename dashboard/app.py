@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ad_swipe import api as ads
 from antidetect import profile_manager, workflow_builder
-from autopilot import engine
+from autopilot import campaigns, engine
 from dashboard import settings
 from mobile_bot import scheduler
 from mobile_bot.api import router as mobile_router
@@ -56,12 +56,14 @@ async def run_workers():
         )
     ]
     autopilot = asyncio.create_task(engine.worker(stop))
+    citations = asyncio.create_task(campaigns.worker(stop))
     try:
         yield
     finally:
         stop.set()
         autopilot.cancel()
-        await asyncio.gather(autopilot, return_exceptions=True)
+        citations.cancel()
+        await asyncio.gather(autopilot, citations, return_exceptions=True)
         await asyncio.gather(*workers)
         await profile_manager.manager.shutdown()
 

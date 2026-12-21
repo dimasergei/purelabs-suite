@@ -35,6 +35,11 @@ class Distribution(unittest.IsolatedAsyncioTestCase):
               patch.object(engine.bot_access, "check", return_value="robots.txt allows · 1/1") as access,
               patch.object(engine.link_watch, "check", return_value="OK") as checks):
             await engine.tick()
+            checks.assert_not_awaited()  # The crawl no longer waits for a placement batch.
+            with (patch.object(engine.campaigns.earned, "check", return_value={"links":[]}),
+                  patch.object(engine.campaigns.referral_search, "discover", return_value=[]),
+                  patch.object(engine.campaigns.earned, "register", return_value=False)):
+                await engine.campaigns.run_due()
             checks.assert_awaited_once()
             access.assert_awaited_once_with(setup.DOMAIN)
             self.assertIn("robots.txt allows · 1/1", [msg["text"] for msg in engine.status()["runs"][0]["messages"]])
