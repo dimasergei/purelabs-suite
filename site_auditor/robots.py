@@ -10,6 +10,7 @@ class Robots:
     def __init__(self, body):
         self.maps = []
         groups = {}
+        delays = {}
         names = []
         started = False
         for line in body.splitlines():
@@ -24,6 +25,15 @@ class Robots:
                     started = False
                 names.append(value.lower())
                 groups.setdefault(value.lower(), [])
+            elif key == "crawl-delay" and names:
+                try:
+                    seconds = float(value)
+                except ValueError:
+                    continue
+                if seconds > 0:
+                    started = True
+                    for name in names:
+                        delays[name] = max(delays.get(name, 0), seconds)
             elif key in ("allow", "disallow"):
                 started = True
                 if not value:
@@ -37,6 +47,7 @@ class Robots:
                     groups[name].append(
                         (len(value.rstrip("$")), key == "allow", pattern)
                     )
+        self.delay = delays.get(AGENT.lower(), delays.get("*", 0))
         self.rules = groups.get(AGENT.lower(), groups.get("*", []))
 
     def allows(self, url):

@@ -11,6 +11,7 @@ from . import crawler, render_delta, render_retry, report, resume
 from .extractors import Extractor
 
 active = {}
+meters = {}
 
 
 @asynccontextmanager
@@ -36,6 +37,7 @@ class Options(BaseModel):
     max_depth: int = Field(default=3, ge=0, le=30)
     sitemap: str = Field(default="", max_length=4096)
     render_js: bool = False
+    incremental: StrictBool = False
     sample_only: StrictBool = False
     vpn: bool = False
     extractors: list[Extractor] = Field(default_factory=list, max_length=10)
@@ -57,6 +59,8 @@ async def validate_scope(options, vpn):
     if not vpn:
         raise HTTPException(400, "Confirm Proton VPN first")
     seed = crawler.normalize("", options.url)
+    if options.incremental and (seed != "https://getpurelabs.com/" or options.render_js or options.sample_only):
+        raise HTTPException(400, "Incremental checks require a Pure homepage crawl with JavaScript off.")
     if options.sample_only and (not options.render_js or options.max_depth or options.max_urls != 1
                                 or options.sitemap or options.extractors or seed != options.url
                                 or not render_delta.sample_path(seed)):
@@ -79,9 +83,12 @@ async def launch(worker):
     key = worker.key
     task = asyncio.create_task(worker.run())
     active[key] = task
+    if getattr(worker, "fast", False) is True:
+        meters[key] = (worker, lookup(key)["checked"])
 
     def release(finished):
         active.pop(key, None)
+        meters.pop(key, None)
         # A concurrent stop can cancel a scheduled task before run() even starts.
         if finished.cancelled():
             report.query("UPDATE audits SET state='Stopped' WHERE id=? AND state='Running'", key)
@@ -200,7 +207,15 @@ async def resume_audit(key: int, body: ResumeRequest):
 @router.get("/{key}")
 def results(key: int, issue: str = "", q: str = "", offset: int = Query(0, ge=0)):
     audit = lookup(key)
-    return dict(audit=audit, render_progress=render_retry.progress(audit),
+    speed = None
+    if current := meters.get(key):
+        worker, base = current
+        speed = worker.gate.stats()
+        n = audit["checked"] - base
+        speed["workers"] = worker.page_workers
+        speed["per_minute"] = round(60*n/speed["seconds"],1) if n>1 and speed["seconds"]>0 else None
+        speed["target"] = min(worker.options.max_urls, len(worker.sitemap)) or None
+    return dict(audit=audit, render_progress=render_retry.progress(audit), speed=speed,
                 **report.results(key, issue, q, offset))
 
 

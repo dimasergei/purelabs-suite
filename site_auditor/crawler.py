@@ -22,6 +22,7 @@ from seo_engine.keyword_research import public_host
 
 from . import extraction, extractors, render_delta, report
 from .robots import AGENT, Robots
+from .pace import CoolingDown, Origin
 
 try:
     from playwright.async_api import Error as BrowserError
@@ -280,6 +281,11 @@ class Crawler:
         self.notes = []
         self.browser = None
         self.lock = asyncio.Lock()
+        self.fast = self.seed == "https://getpurelabs.com/" and getattr(options, "vpn", False) is True
+        self.page_workers = (3 if getattr(options, "render_js", False) else 4) if self.fast else 1
+        self.gate = Origin()
+        # Fixed stripes bound lock memory even on pages containing unique URLs.
+        self._script_locks = [asyncio.Lock() for _ in range(128)] if self.fast else []
         self._scripts = OrderedDict()
         self._script_bytes = 0
         self._script_failures = Counter()
@@ -287,29 +293,53 @@ class Crawler:
     async def request(self, url, *, validator=""):
         if not same_site(url, self.host):
             raise ValueError("Off-site")
+        if self.fast and url.startswith("https://getpurelabs.com/"):
+            for attempt in range(2):
+                async with self.gate.slot():
+                    try:
+                        result = await self._get(url, validator)
+                    except (OSError, httpx.HTTPError):
+                        self.gate.result(0, {})
+                        raise
+                    self.gate.result(result[0], result[1])
+                    if self.gate.paused:
+                        raise CoolingDown
+                    if result[0] not in (429, 503):
+                        return result
+                    if attempt:
+                        self.gate.paused = True
+                        raise CoolingDown
         async with self.lock:
             await asyncio.sleep(random.uniform(3, 7))
-            await validate(url)
-            headers = {"User-Agent": f"{AGENT}/{random.choice(('1.0', '1.1', '1.2'))}"}
-            if validator:
-                headers["If-None-Match"] = validator
-            start = time.monotonic()
-            # A public audit must never carry an incidental cookie from a
-            # preceding page or redirect into a later request.
-            self.client.cookies.clear()
-            async with self.client.stream("GET", url, headers=headers) as res:
-                body = bytearray()
-                if res.status_code not in REDIRECTS:
-                    async for chunk in res.aiter_bytes():
-                        body.extend(chunk)
-                        if len(body) > MAX_BYTES:
-                            raise ValueError("Response exceeds 8 MB")
-                return (
-                    res.status_code,
-                    res.headers,
-                    bytes(body),
-                    round((time.monotonic() - start) * 1000),
-                )
+            return await self._get(url, validator)
+
+    async def _get(self, url, validator):
+        await validate(url)
+        headers = {"User-Agent": f"{AGENT}/{random.choice(('1.0', '1.1', '1.2'))}"}
+        if validator:
+            headers["If-None-Match"] = validator
+        start = time.monotonic()
+        # A public audit must never carry an incidental cookie from a
+        # preceding page or redirect into a later request.
+        self.client.cookies.clear()
+        request = self.client.build_request("GET", url, headers=headers)
+        request.headers.pop("cookie", None)
+        res = await self.client.send(request, stream=True, follow_redirects=False)
+        try:
+            body = bytearray()
+            if res.status_code not in REDIRECTS:
+                async for chunk in res.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_BYTES:
+                        raise ValueError("Response exceeds 8 MB")
+            return (
+                res.status_code,
+                res.headers,
+                bytes(body),
+                round((time.monotonic() - start) * 1000),
+            )
+        finally:
+            await res.aclose()
 
     async def rules(self, url, *, charge=None):
         root = urljoin(url, "/robots.txt")
@@ -328,6 +358,8 @@ class Crawler:
         elif not 200 <= code < 300:
             raise Blocked(f"Could not read robots.txt (HTTP {code})")
         policy = Robots(body.decode("utf-8-sig", errors="replace"))
+        if self.fast and root == "https://getpurelabs.com/robots.txt":
+            self.gate.floor = max(self.gate.floor, policy.delay)
         self.robots[root] = policy
         return policy
 
@@ -450,12 +482,19 @@ class Crawler:
     async def _script(self, url, charge):
         if not _static_script(url, self.host):
             return await self.fetch(url, charge=charge)
+        if self.fast:
+            async with self._script_locks[hash(url) % len(self._script_locks)]:
+                return await self._load_script(url, charge)
+        return await self._load_script(url, charge)
+
+    async def _load_script(self, url, charge):
         entry = self._scripts.get(url)
         if entry and entry.fresh():
             # A cache hit grants no exemption from the current crawl rules.
             if not (await self.rules(url, charge=charge)).allows(url):
                 raise Blocked("Blocked by robots.txt")
             if entry.fresh() and self._scripts.get(url) is entry:
+                self.gate.hits += 1
                 self._scripts.move_to_end(url)
                 return 200, {"content-type": entry.mime}, entry.data
         if entry:
@@ -481,7 +520,7 @@ class Crawler:
         """Replay the document and mediate script and data requests through the same crawler."""
         context = await self.browser.new_context(service_workers="block", offline=True)
         loaded, accepting = False, True
-        remaining = self.replay_limit
+        remaining = 48 if self.fast else self.replay_limit
         replay_slots = remaining + _SCRIPT_CACHE_ITEMS
         reusable = render_delta.eligible(page)
         failures = Counter()
@@ -525,6 +564,8 @@ class Crawler:
                             failures["JS script content type"] += 1
                     await handler.fulfill(status=code, content_type=content_type, body=data)
                     return
+                except CoolingDown:
+                    reason = "origin cooldown"
                 except _ReplayLimit:
                     reason = "request limit"
                 except Blocked:
@@ -543,9 +584,11 @@ class Crawler:
             tab = await context.new_page()
             # Allow for pacing at seven seconds per uncached subrequest.
             await tab.goto(page.final_url, wait_until="networkidle",
-                           timeout=(40 + 7 * self.replay_limit) * 1000)
+                           timeout=(90 if self.fast else 40 + 7 * self.replay_limit) * 1000)
             # Diagnostics must never extend the existing subrequest budget.
             accepting = False
+            if self.gate.paused:
+                raise CoolingDown
             html = await tab.content()
             if observed is not None:
                 if tab.url != page.final_url:
@@ -567,7 +610,8 @@ class Crawler:
                 self._script_failures.update(failures)
             await context.close()
 
-    async def visit(self, url, depth):
+    async def inspect_page(self, url, depth):
+        """Fetch and inspect one page without committing a visit."""
         page = report.Page(url, depth, final_url=url, in_sitemap=url in self.sitemap)
         try:
             status, headers, body = await self.fetch(url, page)
@@ -585,6 +629,11 @@ class Crawler:
             if status >= 400:
                 page.issues.append("HTTP error")
             if body and "html" in headers.get("content-type", "text/html").lower():
+                if self.fast and not self.browser and not self.options.render_js:
+                    from . import incremental
+
+                    await asyncio.to_thread(incremental.analyze, self, page, headers, body, extract)
+                    return page
                 before = observed = None
                 if self.browser:
                     # A script may remove privacy signals from the original HTML.
@@ -601,7 +650,20 @@ class Crawler:
             page.issues.append(str(exc))
         except (OSError, ValueError, httpx.HTTPError) as exc:
             page.issues.append(str(exc) if type(exc) is ValueError else "Fetch failed")
+        return page
+
+    def prepare_page(self, url, depth):
+        """Checkpoint crawlers can replay an earlier visit without a fetch."""
+        return None
+
+    def save_page(self, page):
         report.save(self.key, page)
+
+    async def visit(self, url, depth):
+        page = self.prepare_page(url, depth)
+        if page is None:
+            page = await self.inspect_page(url, depth)
+            self.save_page(page)
         return page
 
     async def crawl(self):
@@ -630,14 +692,14 @@ class Crawler:
             await self.walk()
 
     async def walk(self):
-        queue = deque([(self.seed, 0)])
+        from itertools import islice
+        from . import ordered
+
+        queue = [(self.seed, 0)]
         seen = {self.seed}
-        count = 0
         limit = self.options.max_urls
-        while queue and count < limit:
-            url, depth = queue.popleft()
-            page = await self.visit(url, depth)
-            count += 1
+
+        def discover(page, depth):
             if depth < self.options.max_depth and page.status and page.status < 400:
                 for target in page.internal:
                     if len(seen) > limit:
@@ -645,19 +707,31 @@ class Crawler:
                     if target not in seen:
                         seen.add(target)
                         queue.append((target, depth + 1))
-        for url in self.sitemap:
-            if count >= limit:
-                break
-            if url not in seen:
-                await self.visit(url, None)
-                count += 1
-        if queue or len(set(self.sitemap) | seen) > limit:
+
+        # Keep the first discovery (including link order) independent of
+        # response timing. Never schedule the extra URL used to detect a cap.
+        count = 0
+        while queue and count < limit:
+            level, queue = queue, []
+            size = min(len(level), limit - count)
+            await ordered.run(self, islice(level, size), discover)
+            count += size
+        extra = ((url, None) for url in self.sitemap if url not in seen)
+        await ordered.run(self, islice(extra, limit - count))
+        if len(set(self.sitemap) | seen) > limit:
             self.notes.append("URL limit reached")
+        if self.fast and getattr(self.options, "incremental", False):
+            from . import incremental
+
+            self.notes.append(await asyncio.to_thread(incremental.summary, self.key))
 
     async def run(self):
         state = "Complete"
         try:
             await self.crawl()
+        except CoolingDown:
+            self.notes.append("Site requested a cooldown. Resume later after the origin recovers.")
+            state = "Stopped"
         except asyncio.CancelledError:
             state = "Stopped"
         except Exception as exc:  # noqa: BLE001 - record failure before this background task exits
@@ -666,6 +740,10 @@ class Crawler:
                 str(exc) if type(exc) in (ValueError, Blocked) else type(exc).__name__
             )
         finally:
+            if self.fast:
+                data = self.gate.stats()
+                self.notes.append(f"Pure · {data['seconds']}s · {data['requests']} network requests · "
+                                  f"{data['cached_scripts']} script cache hits · {data['backoffs']} backoffs")
             self._scripts.clear()
             self._script_bytes = 0
             if self._script_failures:

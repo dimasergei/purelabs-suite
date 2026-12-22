@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from . import crawler, report
+from . import crawler, ordered, report
 
 
 def ensure_table(db):
@@ -199,7 +199,7 @@ class CheckpointCrawler(crawler.Crawler):
                 update={"max_urls": self.options.max_urls - missing}
             )
 
-    async def visit(self, url, depth):
+    def prepare_page(self, url, depth):
         if url in self.previous:
             page = self.previous[url]
             if depth != page.depth:
@@ -208,9 +208,10 @@ class CheckpointCrawler(crawler.Crawler):
         if not self.remaining:
             raise ValueError("Saved crawl exceeded its URL budget")
         self._check_url(url)
-        page = await super().visit(url, depth)
+        # Reserve before dispatch, including concurrent inspections. Only
+        # committed visits count in SQLite when a stopped crawl is resumed.
         self.remaining -= 1
-        return page
+        return None
 
     async def run(self):
         await super().run()
@@ -242,9 +243,7 @@ class SitemapCompletion(CheckpointCrawler):
             raise ValueError("Missing original sitemap")
 
     async def walk(self):
-        for url in self.sitemap:
-            if url not in self.previous:
-                await self.visit(url, None)
+        await ordered.run(self, ((url, None) for url in self.sitemap if url not in self.previous))
 
     def fork(self, audit):
         from . import extraction

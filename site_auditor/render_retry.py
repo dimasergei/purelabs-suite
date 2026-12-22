@@ -7,7 +7,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from seo_engine import site_graph, store
-from . import crawler, extraction, render_delta, report, resume
+from . import crawler, extraction, ordered, render_delta, report, resume
 
 
 # Cache counts only, never URLs, page content or browser data. Audit visits
@@ -192,9 +192,8 @@ class RenderRetry(resume.CheckpointCrawler):
             raise ValueError("Missing rendering checkpoint.")
 
     async def walk(self):
-        for url, depth in self.targets.items():
-            if url not in self.previous:
-                await self.visit(url, depth)
+        await ordered.run(self, ((url, depth) for url, depth in self.targets.items()
+                                 if url not in self.previous))
 
     def fork(self, audit):
         parent = audit["id"]

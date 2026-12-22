@@ -199,7 +199,14 @@ def detail(key, url):
     if not rows:
         return None
     row = rows[0]
-    row.pop("quality", None)  # Keep comparison sketches local to the quality report.
+    # The inspector can identify a reused analysis without exposing the
+    # comparison sketches or fingerprints stored in the quality column.
+    try:
+        prior = json.loads(row.pop("quality", None) or "{}").get("reused_from")
+        if type(prior) is int and 0 < prior < key:
+            row["html_analysis_from_audit"] = prior
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        pass
     row.pop("render_delta", None)  # Only the rendering report exposes validated comparisons.
     row["extracted"] = json.loads(row["extracted"] or "{}")
     for f in fields(Page):

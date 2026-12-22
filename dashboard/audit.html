@@ -61,6 +61,8 @@
 <label><input id="render" type="checkbox"> Render JavaScript<small>Requires Playwright and Chromium or Chrome</small></label>
 <button id="start">Start crawl</button>
 </div>
+<label id="incrementalOption"><input id="incremental" type="checkbox"> Incremental HTML
+<small>Fetch every page again. Reuse the previous Pure crawl’s analysis only for identical public HTML with matching extraction rules. The first run collects a baseline.</small></label>
 <details id="extractPanel">
 <summary>Custom extractors</summary>
 <p>Choose up to 10 fields. CSS reads text or an attribute, XPath reads elements or values, and regex reads the first capture group or full match in the HTML. The inspector and CSV keep up to 25 matches per field, each up to 1,000 characters.</p>
@@ -99,6 +101,8 @@ Choose up to 50,000 URLs. After following links to your depth limit, the crawler
 <small id="finishHelp" hidden></small>
 <small id="resumeHelp" hidden>Confirm Proton VPN above. Resume keeps checked pages and the original crawl settings. Start a new crawl to refresh all pages.</small>
 <p id="status" role="status"></p>
+<div id="speedLine" hidden style="padding:12px 0"><strong id="rate"></strong>
+<small id="efficiency" style="display:block"></small></div>
 <div id="report" hidden>
 <div id="jsView" hidden>
 <strong>JavaScript rendering</strong>
@@ -182,6 +186,15 @@ const requestedHost=new URLSearchParams(location.hash.slice(1)).get('host')||''
 if(requestedHost.length<=253&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(requestedHost)){
  el('url').value='https://'+requestedHost+'/'
 }
+function incrementalOption(){
+ let eligible=false
+ try{eligible=new URL(el('url').value).href==='https://getpurelabs.com/'&&!el('render').checked}catch{}
+ el('incrementalOption').hidden=el('incremental').disabled=!eligible
+ if(!eligible)el('incremental').checked=false
+}
+el('url').addEventListener('input',incrementalOption)
+el('render').addEventListener('change',incrementalOption)
+incrementalOption()
 let timer, offset = 0, generation = 0
 const root = '/api/audit'
 const path = () => root + '/' + el('runs').value
@@ -409,7 +422,7 @@ async function refresh(reset=false){
  if(reset)offset=0
  const issue=el('issue').value
  const params=new URLSearchParams({issue,q:el('query').value.trim()})
- const {audit,issues,pages,total,render_progress}=await request(path()+'?'+params+'&offset='+offset)
+ const {audit,issues,pages,total,render_progress,speed}=await request(path()+'?'+params+'&offset='+offset)
  await window.reconcileCrawl?.(audit)
  if(epoch!==generation)return
  const settings=JSON.parse(audit.options||'{}')
@@ -441,6 +454,15 @@ async function refresh(reset=false){
   if(audit.state==='Complete')rendering(epoch,render_progress).catch(err=>{if(epoch===generation)showError(err)})
  }else el('jsView').hidden=true
  el('sampleStart').disabled=el('start').disabled=audit.state==='Running'
+ el('speedLine').hidden=!speed||audit.state!=='Running'
+ if(speed){
+  const target=render_progress?.retry_total||speed.target
+  const checked=render_progress?.retry_total?render_progress.retry_attempted:audit.checked
+  const eta=target>checked&&speed.per_minute?Math.ceil((target-checked)/speed.per_minute):null
+  el('rate').textContent=['Pure · '+speed.workers+' page workers',speed.per_minute?speed.per_minute+' pages/min':'Measuring speed',
+   eta?'~'+eta+' min to '+target+' checks at this pace':''].filter(Boolean).join(' · ')
+  el('efficiency').textContent=speed.requests+' network requests · '+speed.cached_scripts+' script cache hits · '+speed.backoffs+' slowdowns. Discovery and retries can change the total.'
+ }
  el('checked').textContent=audit.checked
  el('mapped').textContent=audit.state==='Running'?'…':audit.sitemap_urls
  el('errors').textContent=issues.find(x=>x.value==='HTTP error')?.n??0
@@ -458,14 +480,15 @@ async function refresh(reset=false){
 async function historyList(preferred){
  const runs=await request(root)
  el('runs').replaceChildren(...runs.map(r=>{
-  let parent, sample, retry
+  let parent, sample, retry, incremental
   try{
    const settings=JSON.parse(r.options||'{}')
    parent=settings.sitemap_completion_of
    retry=settings.retry_rendering_of
    sample=settings.sample_only
+   incremental=settings.incremental
   }catch{}
-  const option=new Option('#'+r.id+(retry?' · Replay retry from #'+retry:parent?' · Sitemap from #'+parent:sample?' · JavaScript sample':'')+' · '+r.url+' · '+new Date(r.created.replace(' ','T')+'Z').toLocaleString(),r.id)
+  const option=new Option('#'+r.id+(retry?' · Replay retry from #'+retry:parent?' · Sitemap from #'+parent:sample?' · JavaScript sample':incremental?' · Incremental HTML':'')+' · '+r.url+' · '+new Date(r.created.replace(' ','T')+'Z').toLocaleString(),r.id)
   option.dataset.state=r.state
   if(retry)option.dataset.retry=String(retry)
   else if(parent)option.dataset.parent=String(parent)
@@ -496,6 +519,7 @@ el('crawl').onsubmit=async e=>{
  el('start').disabled=true
  try{
   await request(root,{url:el('url').value,sitemap:el('sitemap').value,max_urls:+el('limit').value,
+    incremental:el('incremental').checked,
     extractors:rules(),max_depth:+el('depth').value,render_js:el('render').checked,vpn:protonConfirmed()})
   switchTab(false)
   await historyList()
