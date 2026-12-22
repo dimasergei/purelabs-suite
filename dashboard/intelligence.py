@@ -24,6 +24,7 @@ from seo_engine import channel_intel, link_audit, opportunity_engine, positions_
 from seo_engine import experiments, prompt_tracking, report_schedule, web_index, work_queue
 from site_auditor import api as auditor, extraction, release_review
 
+from seo_engine import market_answers, provider_index, google_inspections, public_rank, archive_index, open_graph
 from seo_engine import bing_performance, action_history, local_answers, paired_google, reference_index
 from autopilot import reference_watch
 from site_auditor import render_delta
@@ -59,6 +60,11 @@ class RecordedRoute(APIRoute):
 
 
 router = APIRouter(prefix="/api/intelligence", route_class=RecordedRoute)
+router.include_router(provider_index.router)
+router.include_router(public_rank.router)
+router.include_router(archive_index.router)
+router.include_router(open_graph.router)
+router.include_router(market_answers.router)
 log = logging.getLogger(__name__)
 SITE = campaigns.SITE
 
@@ -83,8 +89,21 @@ def _ai_reports(domain):
     return result
 
 
+def _google_history(domain):
+    result = paired_google.snapshot(domain)
+    checks = _module("google_inspections", google_inspections.snapshot, domain)
+    result["metrics"].update(checks["metrics"])
+    for name in ("inspection_pages", "inspection_history"):
+        result[name] = checks.get(name, [])
+    result["notes"] = [*result.get("notes", []), *checks.get("notes", [])]
+    result["summary"] += " " + checks["summary"]
+    return result
+
+
 READERS = {
-    "journal": action_history.snapshot, "paired_google": paired_google.snapshot,
+    "open_graph": open_graph.snapshot, "archive_index": archive_index.snapshot, "public_rank": public_rank.snapshot,
+    "market_answers": market_answers.snapshot, "provider_index": provider_index.snapshot,
+    "journal": action_history.snapshot, "paired_google": _google_history,
     "references": reference_index.snapshot, "verification": reference_watch.snapshot,
     "render_delta": render_delta.snapshot, "local_answers": local_answers.snapshot,
     "experiments": experiments.snapshot, "web_index": web_index.snapshot, "prompts": prompt_tracking.snapshot, "delivery": report_schedule.snapshot,
@@ -175,6 +194,7 @@ class PublisherDecision(BaseModel):
 
 
 class ReleasePair(BaseModel):
+    page: int = Field(default=1, ge=1, le=10)
     model_config = ConfigDict(extra="forbid", strict=True)
     baseline_id: int = Field(ge=1, le=2**63 - 1)
     candidate_id: int = Field(ge=1, le=2**63 - 1)
@@ -203,7 +223,8 @@ class Command(BaseModel):
                     "portfolio", "competitive", "explorer", "voice", "forecast", "extraction", "register",
                     "perception", "magic", "traffic", "logs", "writing",
                     "social", "maps", "backlink_audit", "release", "pulse", "priorities",
-                    "journal", "paired_google", "references", "verification", "render_delta", "local_answers",
+                    "open_graph", "public_rank", "archive_index",
+                    "market_answers", "provider_index", "journal", "paired_google", "references", "verification", "render_delta", "local_answers",
                     "tasks", "web_index", "prompts", "delivery", "experiments",
                     "briefs", "leads", "audit", "discover", "grow"]
     vpn: StrictBool = False
@@ -615,6 +636,14 @@ def approve_sources(body: dict = Depends(_private_body)):
     if set(body) != {"ids", "confirm", "vpn"}:
         raise HTTPException(400, "Select public references for a single check.", headers=_PRIVATE)
     return JSONResponse(_import(lambda d: reference_watch.enqueue_many(**d), body), headers=_PRIVATE)
+
+
+@router.post("/inspections/import")
+def save_inspections(body: dict = Depends(_private_body)):
+    if set(body) != {"inspections"}:
+        raise HTTPException(400, "Select only the Google URL Inspection export.", headers=_PRIVATE)
+    result = _import(google_inspections.ingest, body["inspections"])
+    return JSONResponse(dict(message=result["reason"], saved=result["saved"]), headers=_PRIVATE)
 
 
 @router.post("/paired_google")

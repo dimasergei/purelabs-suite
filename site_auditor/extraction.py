@@ -191,14 +191,13 @@ def _read(db, audit, rules):
         WHERE audit=? AND status=200 AND final_url=url AND redirects='[]'
           AND length(url)<=400 AND length(issues)<=4096 AND length(meta_robots)<=1024
           AND length(extracted)<=300000 AND length(quality)>2
-        ORDER BY url LIMIT 5000
-    """, (*paths, audit["id"]))
-    pages = {}
+        ORDER BY url LIMIT ?
+    """, (*paths, audit["id"], report.MAX_URLS))
     for row in rows:
         if (not site_graph._safe(row["url"], _ROOT)
                 or site_graph._EXCLUDE.search(row["issues"] + " " + row["meta_robots"])):
             continue
-        page = pages[row["url"]] = {}
+        page = {}
         for i, rule in enumerate(rules):
             name, kind = rule["name"], rule["kind"]
             try:
@@ -215,7 +214,7 @@ def _read(db, audit, rules):
                         ("Matched" if count else "Missing"))
             if state == expected and (not value or kind == "css"):
                 page[name] = (state, count, _sample(value))
-    return pages
+        yield row["url"], page
 
 
 def _describe(result):
@@ -223,6 +222,48 @@ def _describe(result):
         return "Skipped"
     state, count, value = result
     return f"{state} ({count})" + (" · " + value if value else "")
+
+
+def _summarize(db, current, prior, rules, data):
+    # Merge two sorted cursors instead of retaining 1.2 million captures.
+    previous = _read(db, prior, rules) if prior else iter(())
+    old_url, old_page = next(previous, (None, {}))
+    coverage = {r["name"]: dict(name=r["name"], checked=0, matched=0, flagged=0, skipped=0)
+                for r in rules}
+    checked = affected = changed = 0
+    flagged, clean, changes = [], [], []
+    for url, page in _read(db, current, rules):
+        while old_url is not None and old_url < url:
+            old_url, old_page = next(previous, (None, {}))
+        checked += bool(page)
+        has_failure = False
+        for name, row in coverage.items():
+            result = page.get(name)
+            if not result:
+                row["skipped"] += 1
+                continue
+            state, count, value = result
+            row["checked"] += 1
+            row["matched"] += int(count > 0)
+            failure = state in ("Found", "Missing")
+            if failure:
+                row["flagged"] += 1
+                has_failure = True
+            bucket = flagged if failure else clean
+            if len(bucket) < _ROWS:
+                bucket.append(dict(url=url, name=name, state=state, matches=count, value=value))
+            old = old_page.get(name) if old_url == url else None
+            if old and old != result:
+                changed += 1
+                if len(changes) < _ROWS:
+                    changes.append(dict(url=url, name=name, before=_describe(old), after=_describe(result)))
+        affected += has_failure
+    data["coverage"] = list(coverage.values())
+    data["changes"] = changes
+    data["results"] = (flagged + clean)[:_ROWS]
+    data["metrics"].update(pages=checked, affected_pages=affected, changes=changed if prior else None)
+    if checked:
+        data["summary"] = f"{affected} of {checked} checked pages flagged · Audit {current['id']}"
 
 
 def snapshot(domain=_DOMAIN):
@@ -248,47 +289,17 @@ def snapshot(domain=_DOMAIN):
                 return data
             scope = site_graph._scope(audits[0])
             prior = next((a for a in audits[1:] if scope and site_graph._scope(a) == scope), None)
-            pages = _read(db, audits[0], rules)
-            previous = _read(db, prior, rules) if prior else {}
+            _summarize(db, audits[0], prior, rules, data)
     except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
         data["notes"] = ["The saved rules or audit could not be read. Check local storage."]
         return data
 
-    checked, affected, changed, flagged, clean = set(), set(), 0, [], []
-    for rule in rules:
+    for rule, row in zip(rules, data["coverage"]):
         name = rule["name"]
-        row = dict(name=name, checked=0, matched=0, flagged=0, skipped=0)
-        for url, page in pages.items():
-            result = page.get(name)
-            if not result:
-                row["skipped"] += 1
-                continue
-            checked.add(url)
-            state, count, value = result
-            row["checked"] += 1
-            row["matched"] += int(count > 0)
-            failure = state in ("Found", "Missing")
-            if failure:
-                row["flagged"] += 1
-                affected.add(url)
-            bucket = flagged if failure else clean
-            if len(bucket) < _ROWS:
-                bucket.append(dict(url=url, name=name, state=state, matches=count, value=value))
-            old = previous.get(url, {}).get(name)
-            if old and old != result:
-                changed += 1
-                if len(data["changes"]) < _ROWS:
-                    data["changes"].append(dict(url=url, name=name, before=_describe(old), after=_describe(result)))
-        data["coverage"].append(row)
         if row["flagged"]:
             detail = "Check for unwanted text" if rule["kind"] == "exclude" else "Review missing content"
             data["opportunities"].append(dict(title=name, priority="medium",
                                               detail=f"{detail} on {row['flagged']} page(s)."))
-    data["results"] = (flagged + clean)[:_ROWS]
-    data["metrics"].update(pages=len(checked), affected_pages=len(affected),
-                           changes=changed if prior else None)
-    if checked:
-        data["summary"] = f"{len(affected)} of {len(checked)} checked pages flagged · Audit {audits[0]['id']}"
     data["notes"] = [
         "Text checks ignore case and normalize spaces. Hidden markup is filtered without computing stylesheet visibility.",
         "CSS counts nonempty values. Samples show the first three, up to 180 characters combined.",

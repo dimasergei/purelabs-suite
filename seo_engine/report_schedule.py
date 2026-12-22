@@ -27,6 +27,8 @@ _LIMIT = 512 * 1024
 _NAMES = {
     "paired_google": "Google history", "render_delta": "JavaScript rendering",
     "references": "Reference index", "verification": "Link verification",
+    "public_rank": "Domain rankings", "archive_index": "Page archives", "open_graph": "Web graph",
+    "provider_index": "Provider indexes", "market_answers": "AI markets",
     "journal": "Activity history", "local_answers": "Local AI tests",
     "priorities": "Page priorities", "pulse": "Alerts and history", "social": "Social performance",
     "maps": "Map rankings", "backlink_audit": "Backlink audit", "release": "Release comparison",

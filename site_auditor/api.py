@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
 
-from . import crawler, report, resume
+from . import crawler, render_delta, report, resume
 from .extractors import Extractor
 
 active = {}
@@ -32,10 +32,11 @@ router = APIRouter(prefix="/api/audit", lifespan=lifespan)
 class Options(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     url: str = Field(min_length=8, max_length=4096)
-    max_urls: int = Field(default=100, ge=1, le=5000)
+    max_urls: int = Field(default=100, ge=1, le=report.MAX_URLS)
     max_depth: int = Field(default=3, ge=0, le=30)
     sitemap: str = Field(default="", max_length=4096)
     render_js: bool = False
+    sample_only: StrictBool = False
     vpn: bool = False
     extractors: list[Extractor] = Field(default_factory=list, max_length=10)
 
@@ -56,6 +57,10 @@ async def validate_scope(options, vpn):
     if not vpn:
         raise HTTPException(400, "Confirm Proton VPN first")
     seed = crawler.normalize("", options.url)
+    if options.sample_only and (not options.render_js or options.max_depth or options.max_urls != 1
+                                or options.sitemap or options.extractors or seed != options.url
+                                or not render_delta.sample_path(seed)):
+        raise HTTPException(400, "Choose a public HTTPS subpage for one JavaScript check.")
     try:
         await crawler.validate(seed)
     except (ValueError, OSError) as exc:
@@ -181,6 +186,17 @@ def export(key: int, issue: str = "", q: str = ""):
 
 
 @router.get("/{key}/diff")
-def compare(key: int):
+def compare(key: int, after: str = "", kind: str = ""):
     audit = lookup(key)
-    return report.diff(key, audit["url"])
+    if kind not in ("", "status", "title", "canonical"):
+        raise HTTPException(400, "Choose a change type.")
+    return report.diff(key, audit["url"], after=after, kind=kind)
+
+
+@router.get("/{key}/rendering")
+def rendering(key: int):
+    """Open the scoped comparison even when another crawl has finished since."""
+    audit = lookup(key)
+    if audit["state"] != "Complete":
+        raise HTTPException(409, "Wait for this crawl to finish.")
+    return render_delta.snapshot(urlsplit(audit["url"]).hostname or "", audit_id=key)

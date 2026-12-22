@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import test_dashboard
 import test_paired_google
+import test_google_inspections as inspections
 from seo_engine import paired_google, store
 
 LOCAL = "http://localhost:8000"
@@ -75,7 +76,7 @@ class SuiteTransfer(unittest.IsolatedAsyncioTestCase):
             return await route.fulfill(content_type="text/html", body=PEER)
         if url.path == "/favicon.ico":
             return await route.fulfill(status=204)
-        if origin != LOCAL or (req.method != "GET" and url.path not in (IMPORT, "/api/intelligence/command")):
+        if origin != LOCAL or (req.method != "GET" and url.path not in (IMPORT, "/api/intelligence/inspections/import", "/api/intelligence/command")):
             self.errors.append(("unexpected request", req.method, url.path))
             return await route.abort()
         if url.path.startswith("/api/mobile/"):
@@ -98,11 +99,12 @@ class SuiteTransfer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(offers[0]["protocol"], "pure-suite.v1")
         self.assertEqual(set(offers[0]), {"type", "protocol", "features", "actions"})
         self.assertIn("google-history-v1", offers[0]["features"])
+        self.assertIn("google-inspection-v1", offers[0]["features"])
         self.assertIn("paired_google", offers[0]["actions"])
 
     async def send(self, peer, report, **extra):
         ident = str(uuid4())
-        msg = dict(type="google-history-v1", id=ident, report=report, **extra)
+        msg = dict(type=extra.pop("type", "google-history-v1"), id=ident, report=report, **extra)
         await peer.evaluate("m => channel.postMessage(m)", msg)
         await peer.wait_for_function("id => receipts.some(r => r.id === id)", arg=ident)
         reply = await peer.evaluate("id => receipts.find(r => r.id === id)", ident)
@@ -207,6 +209,15 @@ class SuiteTransfer(unittest.IsolatedAsyncioTestCase):
         denied = await self.client.post(LOCAL + IMPORT, headers={"Origin": OTHER}, json=test_paired_google.fixture())
         self.assertEqual(denied.status_code, 403)
         self.assertFalse((store.ROOT / "paired_google.sqlite").exists())
+        payload = {"inspections": [inspections.fixture()]}
+        with patch.object(inspections.gi, "_now",return_value=datetime(2026,12,22,tzinfo=UTC)):
+            result = await self.send(peer,payload,type="google-inspection-v1")
+            self.assertTrue(result["ok"])
+            self.assertNotIn("traceability",result["message"])
+            self.assertEqual(inspections.gi.snapshot()["metrics"]["inspection_pass"],1)
+            result = await self.send(peer,dict(**payload,access_token="no"),type="google-inspection-v1")
+            self.assertFalse(result["ok"])
+            self.assertEqual(self.writes()[-1][1:],("/api/intelligence/inspections/import",400))
         await peer.evaluate("channel.postMessage({type:'closed'})")
         await local.wait_for_selector("#pairStatus:has-text('Disconnected')")
         self.assertEqual(self.errors, [])

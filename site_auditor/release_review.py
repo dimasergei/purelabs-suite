@@ -18,7 +18,8 @@ _SITE = "getpurelabs.com"
 _PROD = (_SITE, "www." + _SITE)
 _HOSTS = _PROD + tuple(f"{sub}.{_SITE}" for sub in ("stage", "staging", "preview", "test"))
 _ROOTS = {host: f"https://{host}/" for host in _HOSTS}
-_LIMIT = 5000
+_LIMIT = site_graph.MAX_AUDIT_URLS
+_BATCH = 5_000
 _SELECT = 100
 _RANK = {"high": 0, "medium": 1, "low": 2}
 _TARGET_CHECKS = {"Broken canonical", "Canonical chain", "Canonical loop", "Canonical redirects"}
@@ -96,7 +97,7 @@ def _route(url, root, prefix):
     return None
 
 
-@dataclass
+@dataclass(slots=True)
 class _Page:
     url: str
     code: int
@@ -232,7 +233,7 @@ def _read(db, run, prefix, production):
                 raise ValueError
             signals = " ".join([row["meta_robots"], *issues])
             if (row["status"] in (401, 403, 407)
-                    or re.search(r"\b(?:private|blocked)\b|rendering failed", signals, re.I)):
+                    or re.search(r"\b(?:private|blocked)\b|rendering failed|incomplete JS replay", signals, re.I)):
                 hidden.update((key, dest))
                 continue
             code = row["status"]
@@ -370,7 +371,7 @@ def _changes(old, page, consistent):
     return flags, new, fixed, changed
 
 
-def _review(out, before, after, consistent, detailed):
+def _review(out, before, after, consistent, detailed, number=1):
     base, hidden_before, skipped_b = before
     now, hidden_after, skipped_c = after
     common = now.keys() & base.keys()
@@ -393,6 +394,7 @@ def _review(out, before, after, consistent, detailed):
                             "A noindex transition can be intentional on a test host.")
     findings, segments, transitions = defaultdict(Counter), defaultdict(Counter), Counter()
     actions = []
+    ranked = {"pages": [], "redirects": [], "canonicals": []}
     if added_noindex:
         findings["Noindex added"].update(current=added_noindex, introduced=added_noindex)
         actions.append((0, 0, 0, "Noindex added", ""))
@@ -423,13 +425,47 @@ def _review(out, before, after, consistent, detailed):
         if flags:
             important = min(new or flags, key=lambda name: (_RANK[_ADVICE[name][0]], name))
             actions.append((int(not new), _RANK[_ADVICE[important][0]], -page.inlinks, important, page.url))
+        rank = (state != "regression", priority, route)
+        ranked["pages"].append(rank)
+        if page.hops or (old and old.hops):
+            ranked["redirects"].append(rank)
+        if page.html and (page.kind != "Self" or "canonical" in changes):
+            ranked["canonicals"].append(rank)
+    # All totals use the complete selected scope. Build expensive detail rows
+    # only for this window and never keep 50k rendered rows in memory.
+    limit = _BATCH if detailed else 250
+    start = (number - 1) * limit
+    counts = {name: len(rows) for name, rows in ranked.items()}
+    counts.update(segments=len(segments), transitions=len(transitions))
+    last = max(1, (max(counts.values()) + limit - 1) // limit)
+    if number > last:
+        raise _SelectionError("Choose an available release page.")
+    if last > 1:
+        stats["sampled_tables"] = sum(n > limit for n in counts.values())
+        if detailed:
+            out["notes"].append(f"Detail page {number} of {last}. Each table shows up to {limit:,} rows. "
+                                "Issue totals and metrics cover the complete comparison.")
+        else:
+            out["notes"].append("Tables show up to 250 rows. Compare the two crawl IDs to browse all pages.")
+    if detailed:
+        out["pagination"] = dict(page=number, pages=last, rows_per_page=limit, totals=counts)
+    selected = {name: {key[-1] for key in sorted(values)[start:start+limit]}
+                for name, values in ranked.items()}
+    for route in sorted(set().union(*selected.values())):
+        old, page = base.get(route), now[route]
+        flags, new, fixed, changes = _changes(old, page, consistent)
+        priority = min((_RANK[_ADVICE[name][0]] for name in flags), default=3)
+        state = ("unpaired" if not old else "regression" if new else "improved" if fixed
+                 else "changed" if changes else "unchanged")
+        segment = "/" + route.split("/")[1] + "/" if route.count("/") > 1 else "/"
         signals = dict(url=page.url, state=state, priority=("high", "medium", "low", "")[priority])
-        out["pages"].append(dict(**signals, segment=segment, before=old.status if old else None,
+        if route in selected["pages"]:
+            out["pages"].append(dict(**signals, segment=segment, before=old.status if old else None,
                                  after=page.status, final_status=page.code, changes=", ".join(changes),
                                  introduced=", ".join(sorted(new)), resolved=", ".join(sorted(fixed)),
                                  current=", ".join(sorted(flags)), inlinks=page.inlinks,
                                  depth=page.depth, before_ms=old.ms if old else None, after_ms=page.ms))
-        if page.hops or (old and old.hops):
+        if route in selected["redirects"]:
             # A row's final URL may not have its own crawl row. Reveal it only if observed directly.
             dest = now.get(page.final)
             out["redirects"].append(dict(**signals, previous_hops=len(old.hops) if old else None,
@@ -437,7 +473,7 @@ def _review(out, before, after, consistent, detailed):
                                          if page.code not in (301, 302, 303, 307, 308) else
                                          " → ".join(map(str, page.hops)),
                                          target=dest.url if dest else "", changed="redirect" in changes))
-        if page.html and (page.kind != "Self" or "canonical" in changes):
+        if route in selected["canonicals"]:
             target = now.get(page.canonical) if not page.kind.startswith("Production") else None
             out["canonicals"].append(dict(**signals, before=old.kind if old else "", after=page.kind,
                                           target=target.url if target else "", changed="canonical" in changes,
@@ -449,18 +485,11 @@ def _review(out, before, after, consistent, detailed):
                      for name, counts in sorted(findings.items(), key=lambda pair:
                                                 (_RANK[_ADVICE[pair[0]][0]], -pair[1]["introduced"], pair[0]))]
     out["segments"] = [dict(segment=name, **values) for name, values in sorted(
-        segments.items(), key=lambda pair: (-pair[1]["regressions"], -pair[1]["pages"], pair[0]))]
+        segments.items(), key=lambda pair: (-pair[1]["regressions"], -pair[1]["pages"], pair[0]))[start:start+limit]]
     out["transitions"] = [dict(before=a, after=b, final_before=c, final_after=d, pages=n)
-                          for (a, b, c, d), n in transitions.most_common()]
+                          for (a, b, c, d), n in transitions.most_common()[start:start+limit]]
     for table in ("pages", "redirects", "canonicals"):
         out[table].sort(key=lambda r: (r["state"] != "regression", _RANK.get(r["priority"], 3), r["url"]))
-    if not detailed:
-        for key in ("pages", "redirects", "canonicals", "segments", "transitions"):
-            if len(out[key]) > 250:
-                out[key] = out[key][:250]
-                if not stats.get("sampled_tables"):
-                    out["notes"].append("Default tables show up to 250 rows. Select both crawl IDs for all rows.")
-                stats["sampled_tables"] = stats.get("sampled_tables", 0) + 1
     out["summary"] = (f"{len(common)} matched public routes · {stats['regressions']} regressions"
                       f" · {stats['resolved_issues']} resolved issues · {stats['unobserved']} unobserved")
     if not common:
@@ -518,7 +547,7 @@ def _load(body):
         prod = next(((_ROOTS[r["host"]], p) for r, p in ((b, bp), (c, cp)) if r["host"] in _PROD), None)
         before = _read(db, b, bp, prod if b["host"] not in _PROD else None)
         after = _read(db, c, cp, prod if c["host"] not in _PROD else None)
-    return _review(out, before, after, consistent, bool(body))
+    return _review(out, before, after, consistent, bool(body), body.get("page", 1))
 
 
 class _SelectionError(ValueError):
@@ -537,8 +566,11 @@ def snapshot(domain=_SITE):
 
 def compare(body):
     """Explicit comparison of two eligible runs. Only literal public path prefixes are allowed."""
-    if not isinstance(body, dict) or body.keys() - {"baseline_id", "candidate_id", "baseline_prefix", "candidate_prefix"}:
+    if not isinstance(body, dict) or body.keys() - {"page", "baseline_id", "candidate_id", "baseline_prefix", "candidate_prefix"}:
         raise ValueError("Use crawl IDs and optional public directory prefixes only.")
+    number = body.get("page", 1)
+    if type(number) is not int or not 1 <= number <= (_LIMIT + _BATCH - 1) // _BATCH:
+        raise ValueError("Choose a valid release page.")
     ids = [body.get(k) for k in ("baseline_id", "candidate_id")]
     if not all(type(i) is int and 0 < i < 2**63 for i in ids) or ids[0] == ids[1]:
         raise ValueError("Choose two different completed crawl IDs.")

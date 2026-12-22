@@ -15,13 +15,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ad_swipe import api as ads
 from antidetect import profile_manager, workflow_builder
 from autopilot import campaigns, engine
-from dashboard import intelligence, settings
+from dashboard import governance, intelligence, settings
 from mobile_bot import scheduler
 from mobile_bot.api import router as mobile_router
 from outreach_crm import api as outreach
 from seo_engine import domain_research, intel, tiered_campaign
 from seo_engine.api import router as seo_router
-from site_auditor import api as audit
+from site_auditor import api as audit, private_audit
 from video_factory import DATA, scraper, tts_captions, uniqueizer
 from video_factory import api as video_api
 from video_factory import caption_and_compose as compose
@@ -71,6 +71,7 @@ async def run_workers():
 
 
 app = FastAPI(lifespan=lifespan)
+governance.install(app)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 ROOT = Path(__file__).parent
 DATA.mkdir(exist_ok=True)
@@ -327,6 +328,7 @@ def outreach_page():
 
 
 app.include_router(audit.router)
+app.include_router(private_audit.router)
 app.include_router(outreach.router)
 app.include_router(scheduler.router)
 app.include_router(mobile_router)
@@ -487,6 +489,31 @@ def portable_report():
 @app.get("/positions.js")
 def positions_js():
     return FileResponse(ROOT / "positions.js", media_type="text/javascript")
+
+
+@app.get("/market-answers.js")
+def market_answers_js():
+    return FileResponse(ROOT / "market-answers.js", media_type="text/javascript")
+
+
+@app.get("/public-rank.js")
+def public_rank_js():
+    return FileResponse(ROOT / "public-rank.js", media_type="text/javascript")
+
+
+@app.get("/archive-index.js")
+def archive_index_js():
+    return FileResponse(ROOT / "archive-index.js", media_type="text/javascript")
+
+
+@app.get("/open-graph.js")
+def open_graph_js():
+    return FileResponse(ROOT / "open-graph.js", media_type="text/javascript")
+
+
+@app.get("/provider-index.js")
+def provider_index_js():
+    return FileResponse(ROOT / "provider-index.js", media_type="text/javascript")
 
 
 @app.get("/operations.js")

@@ -13,7 +13,7 @@ verify_dashboard() {
        cmp -s dashboard/autopilot.html -; then
       for route in / /growth /studio /fleet /settings /audit /outreach /ads /video /mobile /antidetect /seo /shell.js /studio.js /style.css \
           /intelligence /intelligence/portable /research.css /research.js /reports.js /trial.js \
-          /keywords.js /perception.js /writing.js /suite-bridge.js /enterprise.js /enterprise.css /positions.js /operations.js /evidence-charts.js; do
+          /keywords.js /perception.js /writing.js /suite-bridge.js /enterprise.js /enterprise.css /positions.js /operations.js /market-answers.js /provider-index.js /public-rank.js /archive-index.js /open-graph.js /private-audit.js /governance /governance.js /evidence-charts.js; do
         status=$(curl -q --noproxy '*' -sS --max-time 5 -o /dev/null -w '%{http_code}:%{redirect_url}' "$url$route")
         # Only allow a home redirect when it leads to the verified local page.
         if [[ "$route" == / && "$status" == 30[1278]:"$url/autopilot" ]]; then continue; fi

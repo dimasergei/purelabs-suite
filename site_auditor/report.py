@@ -41,6 +41,8 @@ class Page:
     render_delta: dict = field(default_factory=dict)
 
 
+MAX_URLS = 50_000
+CHANGE_BATCH = 100
 COLUMNS = [f.name for f in fields(Page)]
 
 
@@ -68,6 +70,8 @@ def init():
                 extracted TEXT DEFAULT '{}', quality TEXT DEFAULT '{}',
                 render_delta TEXT DEFAULT '{}', PRIMARY KEY(audit,url));
             CREATE INDEX IF NOT EXISTS by_hash ON pages(audit,content_hash);
+            CREATE INDEX IF NOT EXISTS by_visit ON pages(audit);
+            CREATE INDEX IF NOT EXISTS by_issue_set ON pages(audit,issues);
             CREATE TABLE IF NOT EXISTS links(
                 audit INTEGER, target TEXT, source TEXT, PRIMARY KEY(audit,target,source));
         """)
@@ -107,11 +111,7 @@ def save(key, page):
         # A redirect alias and its destination share one document's links.
         db.executemany(
             "INSERT OR IGNORE INTO links VALUES(?,?,?)",
-            [
-                (key, target, page.final_url)
-                for target in page.internal
-                if target != page.final_url
-            ],
+            ((key, target, page.final_url) for target in page.internal if target != page.final_url),
         )
         # A page write proves the crawler survived a competing startup recovery.
         db.execute("""UPDATE audits SET checked=checked+1,
@@ -176,10 +176,12 @@ def filters(key, issue, search):
 def results(key, issue, search, offset):
     where, args = filters(key, issue, search)
     total = query(f"SELECT count(*) AS n FROM pages WHERE {where}", *args)[0]["n"]
+    # Many pages have the same issue set. Use the narrow covering index
+    # instead of expanding every wide record at each dashboard refresh.
     issues = query(
-        """SELECT value, count(*) AS n FROM pages,json_each(pages.issues)
-                      WHERE audit=? GROUP BY value ORDER BY n DESC, value""",
-        key,
+        """SELECT value, sum(occurrences) AS n FROM
+           (SELECT issues, count(*) AS occurrences FROM pages WHERE audit=? GROUP BY issues) AS groups_,
+           json_each(groups_.issues) GROUP BY value ORDER BY n DESC, value""", key,
     )
     rows = query(
         f"""SELECT url,status,final_url,title,depth,inlinks,response_ms,issues
@@ -238,7 +240,7 @@ def csv_rows(key, issue, search):
     # Stream short batches without keeping a SQLite reader open during a download.
     last = 0
     while rows := query(
-        f"""SELECT rowid, * FROM pages WHERE {where}
+        f"""SELECT rowid, {','.join(fields)}, extracted FROM pages WHERE {where}
                           AND rowid>? ORDER BY rowid LIMIT 50""",
         *args,
         last,
@@ -257,7 +259,7 @@ def csv_rows(key, issue, search):
         yield output.getvalue()
 
 
-def diff(key, url):
+def diff(key, url, *, after="", kind=""):
     """Use the last completed run for the same normalized start URL."""
     # A combined snapshot did not remeasure the copied pages.
     if query("""SELECT 1 FROM audits WHERE id=? AND json_valid(options)
@@ -272,25 +274,31 @@ def diff(key, url):
     )
     if not previous:
         return {"previous": None, "changes": []}
+    # A change cursor ends on a complete URL. Even when title and canonical
+    # changed together, advancing the cursor cannot split or lose that pair.
+    conditions = {
+        "status": "p.status=404 AND b.status IS NOT 404",
+        "title": "p.status=200 AND b.status=200 AND p.title<>b.title",
+        "canonical": "p.status=200 AND b.status=200 AND p.canonical<>b.canonical",
+    }
+    if kind and kind not in conditions:
+        raise ValueError("Unknown change type")
+    where = conditions[kind] if kind else " OR ".join(conditions.values())
     pairs = query(
-        """
+        f"""
         SELECT p.url, p.status, b.status AS old_status, p.title, b.title AS old_title,
                p.canonical, b.canonical AS old_canonical
         FROM pages p LEFT JOIN pages b ON p.url=b.url AND b.audit=?
-        WHERE p.audit=? AND (
-            (p.status=404 AND b.status IS NOT 404)
-            OR (p.status=200 AND b.status=200 AND
-               (p.title<>b.title OR p.canonical<>b.canonical)))
-        ORDER BY p.url""",
-        previous[0]["id"],
-        key,
+        WHERE p.audit=? AND p.url>? AND ({where})
+        ORDER BY p.url LIMIT ?""",
+        previous[0]["id"], key, after, CHANGE_BATCH + 1,
     )
     changes = []
-    for row in pairs:
+    for row in pairs[:CHANGE_BATCH]:
         columns = ["status"] if row["status"] == 404 else ["title", "canonical"]
         for column in columns:
             before, after = row["old_" + column], row[column]
-            if before != after:
+            if before != after and (not kind or column == kind):
                 changes.append(
                     {
                         "url": row["url"],
@@ -299,4 +307,7 @@ def diff(key, url):
                         "after": after,
                     }
                 )
-    return {"previous": previous[0], "changes": changes}
+    out = {"previous": previous[0], "changes": changes}
+    if len(pairs) > CHANGE_BATCH:
+        out["next"] = pairs[CHANGE_BATCH-1]["url"]
+    return out

@@ -116,7 +116,15 @@ class Workbench(unittest.IsolatedAsyncioTestCase):
             async def go(key):
                 await page.evaluate("(v)=>document.querySelector('[data-view='+v+']').click()",key)
                 self.assertFalse(await page.evaluate("document.documentElement.scrollWidth>innerWidth+1"),key)
+            for key in ("provider_index","open_graph","public_rank","archive_index","market_answers","paired_google"):
+                await go(key)
+                self.assertTrue(await page.locator("#operations").is_visible(),key)
+                self.assertTrue(await page.locator("#operations button").count(),key)
+            self.assertEqual(await page.locator("#googleInspection").get_attribute("href"),
+                             "https://getpurelabs.com/admin-studio.html#suite-inspection")
+            self.assertTrue(await page.locator("#googleInspection").is_visible())
             await go("maps")
+            self.assertFalse(await page.locator("#googleInspection").is_visible())
             self.assertEqual(await page.locator(".ecGrid .empty").count(),2)
             await page.click(".ecGrid .outside")
             self.assertIn("outside top 10",await page.inner_text("#enterprise"))

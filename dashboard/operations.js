@@ -412,7 +412,29 @@ window.PureOperations=function({container,request,refresh,titles,activate,showEv
    notice.set('ai',r.summary);await refresh({sourceView:'ai'})
   })
  }
- const renderers={ai:bing,references,local_answers,web_index:index,prompts,tasks,experiments,delivery}
+ function inspectionHistory(){
+  const key='paired_google'
+  const {fields,submit}=editor(key,'Google URL Inspection history',
+   'Run /suite inspection in paired Admin Studio and save the checks to this Mac, or import the inspection JSON. These records describe the version Google last indexed.')
+  const file=input('inspection','','file',{accept:'.json,application/json',required:true})
+  fields.append(row(entry('Inspection JSON',file),button('Import checks',null,'primary')))
+  submit(async()=>{
+   const selected=file.files[0]
+   if(!selected||selected.size>1048576)throw Error('Choose an inspection export up to 1 MiB.')
+   const result=await request('/inspections/import',{inspections:await selected.text()})
+   notice.set(key,result.message)
+   await refresh({sourceView:key})
+  })
+ }
+ const helpers={editor,node,entry,row,bar,note,button,input,options,select,request,activate,notice,update,refresh,container}
+ const renderers={
+  paired_google:inspectionHistory,
+  open_graph:m=>window.PureOpenGraph(m,helpers),
+  public_rank:m=>window.PurePublicRank(m,helpers),
+  archive_index:m=>window.PureArchiveIndex(m,helpers),
+  provider_index:m=>window.PureProviderIndex({container,request,update,refresh},m),
+  market_answers:m=>window.PureMarketAnswers(m,helpers),
+  ai:bing,references,local_answers,web_index:index,prompts,tasks,experiments,delivery}
  return {render(key,report){
   clearTimeout(poll)
   container.hidden=!Object.hasOwn(renderers,key)

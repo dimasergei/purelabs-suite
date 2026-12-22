@@ -6,6 +6,7 @@ and discovery notes need a separate checkpoint before the first page visit.
 
 import asyncio
 import json
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -26,6 +27,15 @@ def _reset_derived(db, key):
            WHERE audit=?""",
         (key,),
     )
+
+
+@dataclass(slots=True)
+class _Saved:
+    # Full Page objects retain several lists and dictionaries per URL. The
+    # replay needs just the first-discovered children across the whole crawl.
+    depth: int | None
+    status: int | None
+    internal: list[str]
 
 
 class CheckpointCrawler(crawler.Crawler):
@@ -60,8 +70,11 @@ class CheckpointCrawler(crawler.Crawler):
         """Cache the first discovery of each URL, bounded by the traversal cap."""
         seen = {self.seed: 0}
         for row in db.execute(
-            """SELECT url,depth,status,internal,json_valid(issues) AS valid
-               FROM pages WHERE audit=? ORDER BY rowid""", (self.key,),
+            """SELECT url,depth,status,CASE WHEN depth<?
+                      AND status<400 THEN internal ELSE '[]' END AS internal,
+                      CASE WHEN json_valid(internal) THEN json_type(internal)='array' ELSE 0 END
+                      AND json_valid(issues) AS valid
+               FROM pages WHERE audit=? ORDER BY rowid""", (self.options.max_depth, self.key),
         ):
             url, depth, status = row["url"], row["depth"], row["status"]
             self._check_url(url)
@@ -70,11 +83,11 @@ class CheckpointCrawler(crawler.Crawler):
                 or (status is not None and not isinstance(status, int))
             ):
                 raise ValueError("Invalid saved page")
-            links = json.loads(row["internal"])
-            if not isinstance(links, list):
-                raise ValueError("Invalid saved links")
-            page = report.Page(url, depth, status)
+            page = _Saved(depth, status, [])
             if depth is not None and depth < self.options.max_depth and status and status < 400:
+                links = json.loads(row["internal"])
+                if not isinstance(links, list):
+                    raise ValueError("Invalid saved links")
                 for target in links:
                     if len(seen) > self.options.max_urls:
                         break
@@ -211,9 +224,9 @@ class SitemapCompletion(CheckpointCrawler):
         # A sitemap pass is an ordered work list, not a deeper graph crawl.
         if not self.has_snapshot or not self.compared or not self.sitemap:
             raise ValueError("Missing sitemap checkpoint")
-        for row in db.execute("SELECT url, internal FROM pages WHERE audit=?", (self.key,)):
+        for row in db.execute("SELECT url, internal IS NULL AS pending FROM pages WHERE audit=?", (self.key,)):
             self._check_url(row["url"])
-            if row["internal"] is None:
+            if row["pending"]:
                 raise ValueError("Invalid saved page")
             self.previous[row["url"]] = None
         self.remaining -= len(self.previous)
@@ -253,8 +266,8 @@ class SitemapCompletion(CheckpointCrawler):
                           (parent, self.seed)).fetchone():
                 raise ValueError("Choose the most recent completed crawl for this address.")
             total = db.execute("SELECT count(*) FROM pages WHERE audit=?", (parent,)).fetchone()[0]
-            if total > 5000 or total <= source["checked"]:
-                raise ValueError("Choose a crawl with missing sitemap entries and at most 5,000 combined URLs.")
+            if total > report.MAX_URLS or total <= source["checked"]:
+                raise ValueError("Choose a crawl with missing sitemap entries and at most 50,000 combined URLs.")
             for row in db.execute("""SELECT url, in_sitemap, issues, internal IS NULL AS pending
                                    FROM pages WHERE audit=? ORDER BY rowid""", (parent,)):
                 url = row["url"]

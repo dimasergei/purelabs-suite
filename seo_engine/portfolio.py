@@ -2,13 +2,14 @@
 
 from collections import defaultdict
 from datetime import datetime
+from heapq import nsmallest
 
 from . import crawl_compare, indexnow, search_gaps, site_graph
 
 _PROPERTIES = 100
 _AUDITS = 3000
 _TRACKERS = 10000
-_MAX_ROWS = 30000
+_MAX_ROWS = 2 * site_graph.MAX_AUDIT_URLS
 _STATES = {"Queued", "Running", "Complete", "Stopped", "Interrupted", "Failed"}
 _ORDER = {"high": 0, "medium": 1, "low": 2}
 _BAD_ROW = (AttributeError, TypeError, ValueError, RecursionError)
@@ -83,7 +84,7 @@ def _scope(audit):
     if scope:
         js, sitemap, depth, limit = scope
         if (type(js) is bool and isinstance(sitemap, str) and len(sitemap) <= 4096
-                and type(depth) is int and 0 <= depth <= 30 and type(limit) is int and 1 <= limit <= 5000):
+                and type(depth) is int and 0 <= depth <= 30 and type(limit) is int and 1 <= limit <= site_graph.MAX_AUDIT_URLS):
             return scope
     return None
 
@@ -105,15 +106,14 @@ def _history(db):
 
 def _triage(host, pages, states):
     # Bound each property's share so a single large crawl cannot fill the entire table.
-    rows = []
-    for url, (_, issues) in pages.items():
-        for issue in issues:
-            priority, action = crawl_compare._ADVICE[issue]
-            state = states.get((url, issue), "observed")
-            rows.append(dict(domain=host, priority=priority, url=url, issue=issue, state=state, action=action))
-    rows.sort(key=lambda r: (_ORDER[r["priority"]], r["state"] != "new",
-                             crawl_compare._ORDER[r["issue"]], r["url"]))
-    return rows[:10]
+    def candidates():
+        for url, (_, issues) in pages.items():
+            for issue in issues:
+                priority, action = crawl_compare._ADVICE[issue]
+                state = states.get((url, issue), "observed")
+                yield dict(domain=host, priority=priority, url=url, issue=issue, state=state, action=action)
+    return nsmallest(10, candidates(), key=lambda r: (_ORDER[r["priority"]], r["state"] != "new",
+                                                      crawl_compare._ORDER[r["issue"]], r["url"]))
 
 
 def _analyze(db, host, history, item, report, remaining):

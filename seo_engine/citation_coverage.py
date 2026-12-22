@@ -9,11 +9,11 @@ from urllib.parse import urlsplit
 from autopilot import earned, page_changes, resource_rotation
 from autopilot.referral_search import publisher
 
-from . import link_history, store
+from . import link_history, site_graph, store
 
 _ROOT = "https://getpurelabs.com/"
 _BLOG = "https://purelabsresearch.wordpress.com/"
-_LIMIT = 5000
+_RECENT_AUDITS = 100
 
 
 def _open(path):
@@ -28,20 +28,34 @@ def _audit(targets):
     result = {}
     with closing(_open(path)) as db:
         db.row_factory = sqlite3.Row
-        for row in db.execute("""SELECT p.url,p.status,p.in_sitemap,p.content_hash,p.final_url,p.canonical,
-                p.redirects,p.duplicate,p.issues,p.meta_robots,a.created FROM pages p
-                JOIN audits a ON a.id=p.audit WHERE a.url=? AND a.state='Complete'
-                AND a.created BETWEEN datetime('now','-7 days') AND datetime('now')
-                AND (p.status IS NOT NULL OR p.issues!='["Uncrawled"]')
-                ORDER BY a.id DESC LIMIT ?""", (_ROOT, _LIMIT * 4)):
-            url = row["url"]
-            if url not in targets or url in result:
-                continue
-            status = row["status"]
-            state = "checked" if page_changes._eligible(row, _ROOT) else "review"
-            if status in (404, 410):
-                state = "broken"
-            result[url] = (state, status, row["created"])
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        # Indexed lookups avoid scanning old snapshots or missing late-sorted
+        # resources when a recent audit contains many thousands of URLs.
+        runs = db.execute("""SELECT id, created FROM audits WHERE url=? AND state='Complete'
+                AND created BETWEEN datetime('now','-7 days') AND datetime('now')
+                ORDER BY id DESC LIMIT ?""", (_ROOT, _RECENT_AUDITS))
+        remaining = set(targets)
+        for run in runs:
+            if not remaining:
+                break
+            urls = sorted(remaining)
+            for start in range(0, len(urls), 400):
+                batch = urls[start:start + 400]
+                markers = ",".join("?" for _ in batch)
+                rows = db.execute(f"""SELECT url,status,in_sitemap,content_hash,final_url,canonical,
+                    redirects,duplicate,issues,meta_robots FROM pages
+                    WHERE audit=? AND url IN ({markers})
+                    AND (status IS NOT NULL OR issues!='["Uncrawled"]')""", (run["id"], *batch))
+                for row in rows:
+                    status = row["status"]
+                    eligible = page_changes._eligible(row, _ROOT) and not site_graph._EXCLUDE.search(row["issues"] or "")
+                    state = "checked" if eligible else "review"
+                    if status in (404, 410):
+                        state = "broken"
+                    result[row["url"]] = (state, status, run["created"])
+                    remaining.discard(row["url"])
     return result
 
 
@@ -128,8 +142,9 @@ def snapshot(domain="getpurelabs.com"):
             reclaims.append(dict(target=url, source=None, checked=checked, reason=f"Audit HTTP {status}"))
         elif row["educational"] and not row["independent"] and health in {"checked", "unchecked"}:
             unreferenced.append(row)
+    resource_order = {url: n for n, url in enumerate(pool)}
     unreferenced.sort(key=lambda r: (r["audit"] != "checked", r["restricted"] > 0, r["unverified"] > 0,
-                                     pool.index(r["url"])))
+                                     resource_order[r["url"]]))
     for rank, row in enumerate(unreferenced, 1):
         row["rank"] = rank
     for row in destinations:
@@ -152,6 +167,6 @@ def snapshot(domain="getpurelabs.com"):
                f'covered · {len(repairs)} broken targets · {metrics["lost"]} prior links absent')
     return dict(summary=summary, metrics=metrics, opportunities=opportunities[:30], destinations=destinations,
                 evidence=direct, wordpress=blog, reclamation=reclaims,
-                note=" ".join(notices + ["Seven-day HTML checks. Legacy links may lack exact anchor evidence. "
+                note=" ".join(notices + ["Seven-day HTML checks with up to 100 recent homepage audits. Legacy links may lack exact anchor evidence. "
                                          "Loss requires prior evidence and two missing UTC dates. "
                                          "Unavailable sources remain unverified. No outreach is authorized by this report."]))

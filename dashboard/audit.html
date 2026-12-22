@@ -23,7 +23,13 @@
 #diffTable th:nth-child(2){width:18%}
 #diffTable th:last-child{width:25%}
 #rules .row{border-bottom:1px solid var(--line)}
-#extractPanel{margin:12px 0}
+#extractPanel,#renderPanel{margin:12px 0}
+#singlePage,#jsView{margin:12px 0;padding:14px;border:1px solid var(--line);border-radius:12px}
+#singlePage label{flex:1 1 320px}
+#sampleUrl{width:100%}
+#jsView small{display:block;overflow-wrap:anywhere}
+#jsView a{text-decoration:underline;font-size:13px}
+#jsView p{margin:8px 0}
 #export{text-decoration:underline;font-size:13px;font-weight:550}
 </style>
 <body>
@@ -39,7 +45,7 @@
 <label>XML sitemap<input id="sitemap" placeholder="Auto-discover from robots.txt"></label>
 </div>
 <div class="row">
-<label>Max URLs<input id="limit" type="number" min="1" max="5000" value="100" required></label>
+<label>Max URLs<input id="limit" type="number" min="1" max="50000" value="100" required></label>
 <label>Max depth<input id="depth" type="number" min="0" max="30" value="3" required></label>
 <label><input id="render" type="checkbox"> Render JavaScript<small>Requires Playwright and Chromium or Chrome</small></label>
 <button id="start">Start crawl</button>
@@ -63,8 +69,18 @@
 </div>
 </details>
 <small>Connect Proton VPN first. Requests stay on this host, follow robots.txt and run 3–7 seconds apart.
-After following links to your depth limit, the crawler uses the remaining URL budget for sitemap entries.</small>
+Choose up to 50,000 URLs. After following links to your depth limit, the crawler uses the remaining URL budget for sitemap entries.</small>
 </form>
+<details id="renderPanel">
+<summary>Check JavaScript on one page</summary>
+<form id="singlePage">
+<div class="row">
+<label>Public HTTPS subpage<input type="url" required id="sampleUrl" maxlength="400" value="https://getpurelabs.com/research-documentation/report-traceability"></label>
+<button id="sampleStart">Check this page</button>
+</div>
+<small>Compare the initial HTML with a Chromium replay. This skips the sitemap and keeps your full homepage crawl in the reports. Use a public subpage without query parameters. Confirm Proton VPN above.</small>
+</form>
+</details>
 <div class="row"><label>Saved audits<select id="runs"></select></label>
 <button id="stop" class="alt" hidden>Stop crawl</button>
 <button id="resume" hidden aria-describedby="resumeHelp">Resume crawl</button>
@@ -73,6 +89,12 @@ After following links to your depth limit, the crawler uses the remaining URL bu
 <small id="resumeHelp" hidden>Confirm Proton VPN above. Resume keeps checked pages and the original crawl settings. Start a new crawl to refresh all pages.</small>
 <p id="status" role="status"></p>
 <div id="report" hidden>
+<div id="jsView" hidden>
+<strong>JavaScript rendering</strong>
+<p id="jsSummary" role="status"></p>
+<small id="jsMetrics"></small>
+<a href="/intelligence#render_delta">Open latest rendering report ↗</a>
+</div>
 <div class="audit-metrics">
 <div><span class="micro">Checked</span><b id="checked"></b></div>
 <div><span class="micro">In sitemap</span><b id="mapped"></b></div>
@@ -91,7 +113,11 @@ After following links to your depth limit, the crawler uses the remaining URL bu
 <thead><tr><th>Page</th><th>Change</th><th>Previous</th><th>Current</th></tr></thead>
 <tbody id="changes"></tbody></table>
 </div>
+<div class="row">
 <p id="changeCount"></p>
+<button class="alt" id="diffBack" hidden>Previous changes</button>
+<button class="alt" id="diffMore" hidden>Next changes</button>
+</div>
 </div>
 <div id="pagesPanel">
 <div class="row">
@@ -128,7 +154,7 @@ if(requestedHost.length<=253&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]
 let timer, offset = 0, generation = 0
 const root = '/api/audit'
 const path = () => root + '/' + el('runs').value
-let savedRules=[], comparison
+let savedRules=[], comparison, cursors=[''], diffVersion=0
 function addRule(rule={}){
  const row=el('ruleTemplate').content.firstElementChild.cloneNode(true)
  const [name,kind,expression,attribute]=row.querySelectorAll('input,select')
@@ -167,12 +193,16 @@ function showDiff(){
    row.insertCell().textContent=item==null?'Not checked':item===''?'Missing':item
   }
  }
- el('changeCount').textContent=comparison?.previous?matches.length+' changes':''
+ el('changeCount').textContent=comparison?.previous?matches.length+' changes'+(comparison.next||cursors.length>1?' · Page '+cursors.length:''):''
+ el('diffBack').hidden=cursors.length<2
+ el('diffMore').hidden=!comparison?.next
 }
-async function loadDiff(){
- const current=path()
- const data=await request(current+'/diff')
- if(current!==path())return
+async function loadDiff(nextCursors=['']){
+ const current=path(), version=++diffVersion
+ const params=new URLSearchParams({after:nextCursors.at(-1),kind:el('changeKind').value})
+ const data=await request(current+'/diff?'+params)
+ if(current!==path()||version!==diffVersion)return
+ cursors=nextCursors
  comparison=data
  const prev=data.previous
  el('baseline').textContent=data.supplement?'This sitemap pass reused earlier checks. Run a fresh audit to measure changes.':prev?'Compared with audit #'+prev.id+' · '+new Date(prev.created.replace(' ','T')+'Z').toLocaleString()+'. Titles and canonicals compare pages returning HTTP 200 in both runs.':'No earlier completed crawl for this start URL.'
@@ -189,7 +219,9 @@ function switchTab(diff){
 }
 el('pagesTab').onclick=()=>switchTab(false)
 el('diffTab').onclick=()=>switchTab(true)
-el('changeKind').onchange=showDiff
+el('changeKind').onchange=()=>loadDiff().catch(showError)
+el('diffBack').onclick=()=>loadDiff(cursors.slice(0,-1)).catch(showError)
+el('diffMore').onclick=()=>{if(comparison?.next)loadDiff([...cursors,comparison.next]).catch(showError)}
 function showError(error){el('notice').textContent=error.message}
 async function request(url, data){
  const res=await fetch(url,data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)} : {})
@@ -227,8 +259,24 @@ function pageRow(page){
  row.insertCell().textContent=page.response_ms==null?'—':page.response_ms+' ms'
  row.insertCell().textContent=page.issues.join(' · ')||'—'
 }
+async function rendering(epoch) {
+ const data=await request(path()+'/rendering')
+ if(epoch!==generation)return
+ const scope=data.coverage?.[0], page=data.pages?.[0]
+ el('jsSummary').textContent=data.summary
+ const details=[]
+ if(scope)details.push(scope.measured+' measured',scope.unmeasured+' unmeasured',scope.failures+' failures')
+ if(scope?.scope==='Single URL'&&page){
+  details.push(page.html_words+' → '+page.dom_words+' words',page.html_links+' → '+page.dom_links+' links')
+  if(data.changes?.[0])details.push('Changed fields · '+data.changes[0].fields)
+ }
+ if(scope?.incomplete)details.push(scope.incomplete+' incomplete script loads')
+ el('jsMetrics').textContent=details.join(' · ')
+ el('jsView').hidden=false
+}
 async function refresh(reset=false){
  clearTimeout(timer)
+ el('jsView').hidden=true
  const epoch=++generation
  el('resume').hidden=el('resumeHelp').hidden=true
  el('finishMap').hidden=el('finishHelp').hidden=true
@@ -239,7 +287,9 @@ async function refresh(reset=false){
  const {audit,issues,pages,total}=await request(path()+'?'+params+'&offset='+offset)
  await window.reconcileCrawl?.(audit)
  if(epoch!==generation)return
- savedRules=JSON.parse(audit.options||'{}').extractors||[]
+ const settings=JSON.parse(audit.options||'{}')
+ savedRules=settings.extractors||[]
+ if(audit.state==='Complete'&&settings.render_js===true)rendering(epoch).catch(err=>{if(epoch===generation)showError(err)})
  el('reuseRules').disabled=!savedRules.length
  el('report').hidden=false
  if(!el('diffPanel').hidden)loadDiff().catch(showError)
@@ -250,16 +300,16 @@ async function refresh(reset=false){
  if(audit.state==='Complete'&&missing&&audit.message?.includes('URL limit reached')){
   const existing=Array.from(el('runs').options).find(o=>o.dataset.parent===String(audit.id))
   const newer=Array.from(el('runs').options).some(o=>Number(o.value)>audit.id&&o.dataset.completed===audit.url)
-  const tooLarge=missing+audit.checked>5000
+  const tooLarge=missing+audit.checked>50000
   el('finishHelp').hidden=false
   el('finishMap').hidden=!!existing||tooLarge||newer
   el('finishMap').textContent='Check '+missing+' remaining sitemap URLs'
   el('finishHelp').textContent=existing?'Open audit #'+existing.value+' in Saved audits for the sitemap pass.':
    newer?'Select the latest completed crawl for this address to check its remaining URLs.':
-   tooLarge?'Over 5,000 combined URLs. Use a new depth-zero crawl to prioritize the sitemap.':
+   tooLarge?'Over 50,000 combined URLs. Use a new depth-zero crawl to prioritize the sitemap.':
    'Checks only missed URLs on the saved sitemap. A separate report keeps the original date and all '+audit.checked+' earlier checks. Confirm Proton VPN first.'
  }
- el('start').disabled=audit.state==='Running'
+ el('sampleStart').disabled=el('start').disabled=audit.state==='Running'
  el('checked').textContent=audit.checked
  el('mapped').textContent=audit.state==='Running'?'…':audit.sitemap_urls
  el('errors').textContent=issues.find(x=>x.value==='HTTP error')?.n??0
@@ -277,9 +327,13 @@ async function refresh(reset=false){
 async function historyList(){
  const runs=await request(root)
  el('runs').replaceChildren(...runs.map(r=>{
-  let parent
-  try{parent=JSON.parse(r.options||'{}').sitemap_completion_of}catch{}
-  const option=new Option('#'+r.id+(parent?' · Sitemap from #'+parent:'')+' · '+r.url+' · '+new Date(r.created.replace(' ','T')+'Z').toLocaleString(),r.id)
+  let parent, sample
+  try{
+   const settings=JSON.parse(r.options||'{}')
+   parent=settings.sitemap_completion_of
+   sample=settings.sample_only
+  }catch{}
+  const option=new Option('#'+r.id+(parent?' · Sitemap from #'+parent:sample?' · JavaScript sample':'')+' · '+r.url+' · '+new Date(r.created.replace(' ','T')+'Z').toLocaleString(),r.id)
   if(parent)option.dataset.parent=String(parent)
   if(r.state==='Complete')option.dataset.completed=r.url
   return option
@@ -290,6 +344,16 @@ async function historyList(){
  el('issue').value=''
  el('query').value=''
  await refresh(true)
+}
+el('singlePage').onsubmit=async e=>{
+ e.preventDefault()
+ el('notice').textContent=''
+ el('sampleStart').disabled=true
+ try{
+  await request(root,{url:el('sampleUrl').value.trim(),max_urls:1,max_depth:0,render_js:true,sample_only:true,vpn:protonConfirmed()})
+  switchTab(false)
+  await historyList()
+ }catch(err){showError(err);el('sampleStart').disabled=false}
 }
 el('crawl').onsubmit=async e=>{
  e.preventDefault()
@@ -338,5 +402,6 @@ el('prev').onclick=()=>{offset-=50;refresh().catch(showError)}
 el('next').onclick=()=>{offset+=50;refresh().catch(showError)}
 historyList().catch(showError)
 </script>
+<script src="/private-audit.js" defer></script>
 </body>
 </html>

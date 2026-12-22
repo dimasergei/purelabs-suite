@@ -9,14 +9,16 @@ import heapq
 import json
 import re
 import sqlite3
+import struct
 from collections import Counter, defaultdict
 from contextlib import closing
+from functools import lru_cache
 from itertools import islice
 from urllib.parse import urlsplit
 
 from . import indexnow, site_graph, store
 
-_PAGE_LIMIT = 5000
+_PAGE_LIMIT = site_graph.MAX_AUDIT_URLS
 _TABLE_LIMIT = 250
 _SAMPLE = 64
 _LANG = re.compile(r"[a-z]{2,3}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?|x-default")
@@ -272,16 +274,22 @@ def _similarities(pages):
     The fraction also present in both estimates the Jaccard resemblance.
     """
     index = defaultdict(list)
-    clusters, samples, matches = {}, {}, []
+    clusters, matches, total = {}, [], 0
+    unpack = struct.Struct(f">{_SAMPLE}Q").unpack
+
+    @lru_cache(maxsize=512)
+    def representative_sample(data):
+        return frozenset(unpack(data))
+
     for url, row in pages.items():
-        sketch = row["sketch"]
-        if not sketch:
+        if not row["sketch"]:
             continue
+        sketch = unpack(row["sketch"])
         sample = set(sketch)
         candidates = {u for key in sketch[:6] for u in index[key]}
         best = (0, "")
         for candidate in candidates:
-            other = samples[candidate]
+            other = representative_sample(pages[candidate]["sketch"])
             shared = sample & other
             if len(shared) < _SAMPLE * .8:
                 continue
@@ -291,15 +299,16 @@ def _similarities(pages):
         score, representative = best
         if score >= 0.8:
             row["flags"]["Similar main content"] += 1
-            matches.append({"url": url, "representative": representative,
-                            "cluster": clusters.setdefault(representative, len(clusters) + 1),
-                            "similarity_pct": round(100 * score, 1)})
+            total += 1
+            cluster = clusters.setdefault(representative, len(clusters) + 1)
+            if len(matches) < _TABLE_LIMIT:
+                matches.append({"url": url, "representative": representative,
+                                "cluster": cluster, "similarity_pct": round(100 * score, 1)})
         else:
-            samples[url] = sample
             for key in sketch[:6]:
                 if len(index[key]) < 12:
                     index[key].append(url)
-    return matches, len(clusters)
+    return matches, len(clusters), total
 
 
 def _alternates(pages):
@@ -349,6 +358,7 @@ def snapshot(domain="getpurelabs.com"):
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.25)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
             db.execute("BEGIN")
             audit = db.execute("""SELECT id FROM audits WHERE url=? AND state='Complete'
                                   AND checked>0 ORDER BY id DESC LIMIT 1""", (root,)).fetchone()
@@ -368,7 +378,11 @@ def snapshot(domain="getpurelabs.com"):
                     continue
                 decoded = _decode(row["quality"])
                 if decoded:
-                    pages[row["url"]] = decoded
+                    # Retain only the checked keys. A 64-word sketch uses 512
+                    # bytes instead of 64 separate strings for each document.
+                    decoded["sketch"] = bytes.fromhex("".join(decoded["sketch"]))
+                    pages[row["url"]] = {key: decoded[key] for key in (
+                        "sketch", "locales", "entities", "flags", "truncated", "partial")}
                 else:
                     skipped += 1
     except (sqlite3.Error, OSError):
@@ -377,9 +391,9 @@ def snapshot(domain="getpurelabs.com"):
         return _empty("No eligible pages with diagnostics. Run a new public HTTPS homepage audit.")
 
     alternate_rows, unknown = _alternates(pages)
-    matches, clusters = _similarities(pages)
+    matches, clusters, total_matches = _similarities(pages)
     counts, by_issue, examples = Counter(), Counter(), {}
-    issues, results, opportunities = [], [], []
+    samples, results, opportunities = defaultdict(list), [], []
     affected = 0
     for url, page in pages.items():
         flags = page["flags"]
@@ -389,13 +403,16 @@ def snapshot(domain="getpurelabs.com"):
             counts[category] += n
             by_issue[label] += 1
             examples.setdefault(label, url)
-            issues.append({"url": url, "issue": label, "category": category,
-                           "priority": priority, "occurrences": n})
+            if len(samples[label]) < _TABLE_LIMIT:
+                samples[label].append({"url": url, "issue": label, "category": category,
+                                       "priority": priority, "occurrences": n})
         if len(results) < _TABLE_LIMIT:
             results.append({"url": url, "findings": sum(flags.values()), "schema_nodes": page["entities"],
                             "alternates": len(page["locales"]), "sampled": bool(page["sketch"]),
                             "partial": page["partial"]})
-    issues.sort(key=lambda item: (_SEVERITY[item["priority"]], item["issue"], item["url"]))
+    issues = []
+    for label in sorted(samples, key=lambda k: (_SEVERITY[_ADVICE[k][1]], k)):
+        issues.extend(samples[label][:_TABLE_LIMIT - len(issues)])
     for label in sorted(by_issue, key=lambda k: (_SEVERITY[_ADVICE[k][1]], -by_issue[k], k)):
         _, priority, detail = _ADVICE[label]
         noun = "page" if by_issue[label] == 1 else "pages"
@@ -406,7 +423,7 @@ def snapshot(domain="getpurelabs.com"):
                "schema_issues": counts["schema"], "hreflang_issues": counts["hreflang"],
                "unverified_alternates": unknown, "near_duplicate_clusters": clusters,
                "sampled_pages": sum(bool(p["sketch"]) for p in pages.values()),
-               "similar_pages": len(matches), "partial_pages": sum(p["partial"] for p in pages.values())}
+               "similar_pages": total_matches, "partial_pages": sum(p["partial"] for p in pages.values())}
     notes = [
         f"Audit {audit['id']} covers eligible direct HTTPS pages. Tables show up to {_TABLE_LIMIT} examples each.",
         "Markup checks flag common issues for review. They cannot certify accessibility, mobile layout or rich results.",

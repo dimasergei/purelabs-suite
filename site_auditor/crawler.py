@@ -31,6 +31,8 @@ except ImportError:
 
 REDIRECTS = {301, 302, 303, 307, 308}
 MAX_BYTES = 8_000_000
+MAX_MAPS = 100
+MAX_SITEMAP = 50_000
 NOINDEX = re.compile(r"(?:^|[,:\s])(?:noindex|none)(?=$|[,\s])", re.I)
 ROBOTS_META = re.compile(
     r"(?:robots|[\w.-]*(?:bot|spider|crawler)|googleother|slurp|yandex|ia_archiver)"
@@ -189,6 +191,9 @@ class Crawler:
             await validate(url)
             headers = {"User-Agent": f"{AGENT}/{random.choice(('1.0', '1.1', '1.2'))}"}
             start = time.monotonic()
+            # A public audit must never carry an incidental cookie from a
+            # preceding page or redirect into a later request.
+            self.client.cookies.clear()
             async with self.client.stream("GET", url, headers=headers) as res:
                 body = bytearray()
                 if res.status_code not in REDIRECTS:
@@ -251,15 +256,39 @@ class Crawler:
             url = target
         raise ValueError("Too many redirects")
 
+    def _map_entries(self, url, body, room):
+        # XML parsing and normalizing 50,000 URLs should not hold the web
+        # server's event loop. Return values first and commit them atomically.
+        xml = ElementTree.fromstring(body)
+        root = xml.tag.split("}")[-1]
+        if root not in ("sitemapindex", "urlset"):
+            raise ValueError("Invalid sitemap")
+        cap = MAX_MAPS if root == "sitemapindex" else room
+        entries = {}
+        for loc in xml.iterfind("./*/{*}loc"):
+            target = normalize(url, loc.text or "") if loc.text else ""
+            if not target or not same_site(target, self.host):
+                continue
+            if root == "urlset" and target in self.sitemap:
+                continue
+            entries[target] = None
+            if len(entries) == cap:
+                break
+        return root, entries
+
     async def compare(self, rules):
+        if getattr(self.options, "sample_only", False):
+            self.notes.append("Single-page JavaScript check")
+            return
         roots = (
             [self.options.sitemap]
             if self.options.sitemap
             else rules.maps or ["/sitemap.xml"]
         )
-        maps = deque(normalize(self.seed, path) for path in roots)
+        maps = deque(normalize(self.seed, path) for path in roots[:MAX_MAPS])
+        limited = len(roots) > MAX_MAPS
         visited = set()
-        while maps and len(visited) < 20 and len(self.sitemap) < 50_000:
+        while maps and len(visited) < MAX_MAPS and len(self.sitemap) < MAX_SITEMAP:
             url = maps.popleft()
             if not url or url in visited or not same_site(url, self.host):
                 continue
@@ -268,24 +297,20 @@ class Crawler:
                 code, _, body = await self.fetch(url)
                 if code != 200:
                     raise ValueError("Missing sitemap")
-                xml = ElementTree.fromstring(body)
-                root = xml.tag.split("}")[-1]
-                if root not in ("sitemapindex", "urlset"):
-                    raise ValueError("Invalid sitemap")
+                root, entries = await asyncio.to_thread(
+                    self._map_entries, url, body, MAX_SITEMAP - len(self.sitemap)
+                )
                 if root == "urlset":
                     self.compared = True
-                for loc in xml.iterfind("./*/{*}loc"):
-                    target = normalize(url, loc.text or "") if loc.text else ""
-                    if not target or not same_site(target, self.host):
-                        continue
-                    if root == "sitemapindex":
-                        if len(maps) >= 20:
+                    self.sitemap.update(entries)
+                else:
+                    for target in entries:
+                        if target in visited or target in maps:
+                            continue
+                        if len(maps) + len(visited) >= MAX_MAPS:
+                            limited = True
                             break
                         maps.append(target)
-                    else:
-                        self.sitemap[target] = None
-                        if len(self.sitemap) >= 50_000:
-                            break
             except (
                 ValueError,
                 OSError,
@@ -294,7 +319,7 @@ class Crawler:
                 DefusedXmlException,
             ):
                 self.notes.append("Sitemap unavailable or invalid")
-        if maps or len(self.sitemap) >= 50_000:
+        if limited or maps or len(self.sitemap) >= MAX_SITEMAP:
             self.notes.append("Sitemap limit reached")
         if not self.compared:
             self.notes.append("No same-host sitemap could be compared")
@@ -304,9 +329,10 @@ class Crawler:
         context = await self.browser.new_context(service_workers="block", offline=True)
         loaded = False
         remaining = 20
+        incomplete = False
 
         async def route(handler):
-            nonlocal loaded, remaining
+            nonlocal loaded, remaining, incomplete
             req = handler.request
             if not loaded and req.is_navigation_request():
                 loaded = True
@@ -323,6 +349,8 @@ class Crawler:
                 remaining -= 1
                 try:
                     code, headers, data = await self.fetch(url)
+                    if req.resource_type == "script" and not 200 <= code < 300:
+                        incomplete = True
                     await handler.fulfill(
                         status=code,
                         content_type=headers.get("content-type", "text/plain"),
@@ -331,6 +359,8 @@ class Crawler:
                     return
                 except (ValueError, OSError, httpx.HTTPError):
                     pass
+            if url and same_site(url, self.host) and req.resource_type == "script":
+                incomplete = True
             await handler.abort()
 
         try:
@@ -340,6 +370,8 @@ class Crawler:
             # Diagnostics must never extend the existing subrequest budget.
             remaining = 0
             html = await tab.content()
+            if incomplete:
+                page.issues.append("Incomplete JS replay")
             if observed is not None:
                 if tab.url != page.final_url:
                     observed["location_changed"] = True
@@ -455,10 +487,14 @@ class Crawler:
                 str(exc) if type(exc) in (ValueError, Blocked) else type(exc).__name__
             )
         finally:
-            report.finish(
-                self.key,
-                state,
-                " · ".join(dict.fromkeys(self.notes)),
-                self.sitemap,
-                self.compared,
-            )
+            # A large index rebuild may take several seconds. Keep other
+            # dashboard views usable and retain exclusive ownership until
+            # SQLite has committed, even if Stop is clicked during finalization.
+            finishing = asyncio.create_task(asyncio.to_thread(
+                report.finish, self.key, state, " · ".join(dict.fromkeys(self.notes)),
+                self.sitemap, self.compared,
+            ))
+            try:
+                await asyncio.shield(finishing)
+            except asyncio.CancelledError:
+                await finishing

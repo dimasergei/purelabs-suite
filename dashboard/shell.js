@@ -26,6 +26,7 @@ const pages = [
  ['/studio','Studio','M3 5h18v14H3z M10 9l5 3-5 3z'],
  ['/fleet','Fleet','M11 17H2V4h17v4M6 21h5 M14 10h8v11h-8z M17 18h2'],
  ['/intelligence','SEO Intelligence','M3 20h18 M5 16v-4 M11 16V8 M17 16V4 M3 9l7-6'],
+ ['/governance','Team access','M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z M8 11l3 3 5-5'],
  ['/settings','Settings','M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6']
 ]
 const icon = i => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${pages[i][2]}"/></svg>`

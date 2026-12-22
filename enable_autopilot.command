@@ -138,6 +138,16 @@ def dashboard_present():
 
 
 def active_work():
+    scan = base / "data/graph-scan.lock"
+    if scan.is_symlink():
+        return "graph-scan.lock"
+    try:
+        with scan.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        pass
+    except BlockingIOError:
+        return "Common Crawl graph"
     # Dashboard shutdown interrupts unfinished research and video processing.
     # Source checks can outlast the five-minute scheduling interval. Allow
     # ten minutes for a live pass, but never wait on a future search cooldown.
@@ -146,6 +156,9 @@ def active_work():
         ("autopilot", "runs", "state='Running'"),
         ("autopilot", "campaign_clock", clock),
         ("audit", "audits", "state='Running'"),
+        ("audit", "private_runs", "state='Running'"),
+        ("market_answers", "jobs", "finished IS NULL AND unixepoch(started) > unixepoch()-4500"),
+        ("market_answers", "external", "finished IS NULL AND unixepoch(started) > unixepoch()-180"),
         ("jobs", "jobs", "status IN ('Queued','Processing','Downloading')"),
         ("mobile", "queue", "state='Running'"),
         ("seo", "drips", "state='Running'"),
@@ -158,7 +171,8 @@ def active_work():
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
                 if db.execute(f"SELECT 1 FROM {table} WHERE {condition} LIMIT 1").fetchone():
-                    if wait_for_work and table in ("runs", "campaign_clock", "audits") and not dashboard_present():
+                    if (wait_for_work and (table in ("runs", "campaign_clock", "audits", "private_runs")
+                                           or name == "market_answers") and not dashboard_present()):
                         continue
                     return table
     return None
@@ -208,6 +222,12 @@ def main():
         from autopilot.distribution import enable_links
         check_idle()
         enable_links()
+        from seo_engine import market_answers
+        try:
+            if market_answers.enable_default():
+                print("Daily US and Canada AI checks enabled for the pinned local model.")
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            print("Check the local model in AI markets. The schedule could not be enabled.")
     previous_job = submitted_dashboard() if boost and plist.exists() else None
     if previous_job:
         transfer_dashboard(previous_job, loaded)

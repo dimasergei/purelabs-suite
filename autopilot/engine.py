@@ -16,7 +16,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
-from seo_engine import intel, local_answers, store
+from seo_engine import intel, local_answers, market_answers, store
 from site_auditor import api as audit, report
 from video_factory.api import validate_source_url
 
@@ -679,6 +679,10 @@ async def worker(stop):
                         await asyncio.to_thread(local_answers.tick)
                     except Exception as exc:
                         logger.warning("Local answer schedule unavailable (%s)", type(exc).__name__)
+                    try:
+                        await asyncio.to_thread(market_answers.tick)
+                    except Exception as exc:
+                        logger.warning("AI market schedule unavailable (%s)", type(exc).__name__)
                 await tick()
             except sqlite3.Error as exc:
                 # A failed final write must not block all subsequent jobs.

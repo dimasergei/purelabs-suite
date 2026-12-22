@@ -43,7 +43,7 @@ class Evidence(unittest.IsolatedAsyncioTestCase):
         bad = await self.client.post(self.base+"/command", json={"action":"Canary"})
         self.assertEqual(bad.status_code, 422)
         data = (await self.check("GET", self.base)).json()["modules"]
-        self.assertEqual(len(data), 45)
+        self.assertEqual(len(data), 50)
         self.assertEqual(data["paired_google"]["metrics"]["clicks"], 10)
         journal = data["journal"]
         self.assertEqual(journal["metrics"],dict(requests=4, accepted=2, rejected=2,errors=0))

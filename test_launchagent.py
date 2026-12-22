@@ -153,6 +153,8 @@ nohup() { echo manual >> calls; touch listening; }
         self.assertFalse((self.base / "listening").exists())
 
     def prepare_boost(self):
+        (self.base / "seo_engine").mkdir()
+        (self.base / "seo_engine/market_answers.py").write_text("def enable_default(): return True")
         (self.base / "autopilot").mkdir()
         (self.base / "autopilot/distribution.py").write_text(
             "def enable_links(): open('enabled','w').close()")
@@ -199,6 +201,24 @@ def wait_until_idle():""")
         for table in ("runs", "campaign_clock", "audits"):
             self.assertIn("Waiting for " + table, self.last.stdout)
         self.assertIn("Five-minute link checks enabled", self.last.stdout)
+
+    def test_boost_refuses_to_interrupt_new_background_operations(self):
+        self.run_script()
+        self.prepare_boost()
+        with (self.base / "data/graph-scan.lock").open("w") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            self.run_script("--boost",success=False)
+            self.assertIn("Active work in Common Crawl graph",self.last.stderr)
+        with sqlite3.connect(self.base / "data/audit.sqlite") as db:
+            db.executescript("CREATE TABLE private_runs(state); INSERT INTO private_runs VALUES('Running');")
+            self.run_script("--boost",success=False)
+            self.assertIn("Active work in private_runs",self.last.stderr)
+            db.executescript("UPDATE private_runs SET state='Paused';")
+        with sqlite3.connect(self.base / "data/market_answers.sqlite") as db:
+            db.executescript("CREATE TABLE jobs(started,finished); INSERT INTO jobs VALUES(CURRENT_TIMESTAMP,NULL);")
+            self.run_script("--boost",success=False)
+            self.assertIn("Active work in jobs",self.last.stderr)
+        self.assertFalse((self.base / "enabled").exists())
 
     def test_boost_wait_times_out_without_changes_or_interruptions(self):
         self.run_script()

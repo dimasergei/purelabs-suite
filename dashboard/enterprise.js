@@ -109,11 +109,35 @@ window.PureEnterprise=({container,focus,request,refresh,format,label,activate,up
   const choices=m.crawls.map(r=>[r.id,'#'+r.id+' · '+r.host+' · '+r.created+(r.render_js?' · JS':' · HTML')+(r.limited?' · limited':'')])
   if(choices.length<2){add(el('h2','Choose two completed crawls'),caption('Save two HTTPS crawls with the same rendering mode. Compare production with staging, or two production releases.'));return}
   const a=select(choices,m.baseline_id??choices[1][0]),b=select(choices,m.candidate_id),ap=input(m.baseline_prefix||'/'),bp=input(m.candidate_prefix||'/')
+  const query=()=>({baseline_id:+a.value,candidate_id:+b.value,baseline_prefix:ap.value,candidate_prefix:bp.value})
   controls('Compare saved releases','Compare pages',async()=>{
-   const report=await request('/release/compare',{baseline_id:+a.value,candidate_id:+b.value,baseline_prefix:ap.value,candidate_prefix:bp.value})
-   update('release',report)
+   update('release',await request('/release/compare',query()))
   },caption('Map equivalent directories by relative path. Refresh restores the default comparison.'),
    row(field('Baseline crawl',a),field('Candidate crawl',b)),row(field('Baseline directory',ap),field('Candidate directory',bp)))
+  const paging=m.pagination
+  if(paging?.pages>1){
+   const bar=el('div','','actions'),issue=el('p')
+   issue.setAttribute('role','alert')
+   const pair={baseline_id:m.baseline_id,candidate_id:m.candidate_id,baseline_prefix:m.baseline_prefix,candidate_prefix:m.candidate_prefix}
+   const buttons=[]
+   function reset(){
+    for(const [b,page] of buttons)b.disabled=page<1||page>paging.pages
+   }
+   for(const [title,offset] of [['Previous release page',-1],['Next release page',1]]){
+    const page=paging.page+offset
+    const b=button(title,async()=>{
+     if(Object.keys(pair).some(k=>query()[k]!==pair[k])){
+      issue.textContent='Compare pages again to apply your new selection.';return
+     }
+     for(const [other] of buttons)other.disabled=true
+     try{update('release',await request('/release/compare',{...pair,page}))}
+     catch(e){issue.textContent=e.message}finally{reset()}
+    })
+    buttons.push([b,page]);bar.append(b)
+   }
+   reset()
+   add(caption('Release detail '+paging.page+' of '+paging.pages+' · '+format(paging.totals.pages)+' public pages · Summary covers all pages.'),bar,issue)
+  }
  }
  function audit(m){
   const lookup=m.publisher_page,query=input(lookup?.query||'','search')

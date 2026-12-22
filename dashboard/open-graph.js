@@ -1,0 +1,76 @@
+'use strict'
+window.PureOpenGraph=function(m,{editor,node,entry,row,bar,note,button,input,select,request,notice,update}){
+ const key='open_graph',call=(path,body={})=>request('/'+key+'/'+path,body)
+ const {fields,run,submit}=editor(key,'Compare referring domains','Common Crawl observations cover a historical crawl window. Each comparison uses a single pair of local domain graph files.')
+ const q=m.search||{},runs=m.runs||[],active=m.domains||[],release='cc-main-2026-sep-oct-nov'
+ const status=note(''),scan=node('details'),timer=node('progress')
+ status.setAttribute('role','status');timer.max=100
+ const link=node('a','Common Crawl release and domain graph downloads')
+ link.href='https://www.commoncrawl.org/blog/host--and-domain-level-web-graphs-september-october-and-november-2026'
+ link.target='_blank';link.rel='noopener noreferrer'
+ const available=m.releases||[],releases=select('release',available.length?available.map(r=>[r.release,r.release+' · '+(r.bytes/1073741824).toFixed(2)+' GiB']):[['','No local file pair detected']])
+ const target=input('domain',active[0]?.domain||'getpurelabs.com','text',{maxLength:253})
+ const peers=input('peers',active.slice(1).map(r=>r.domain).join(', '),'text',{maxLength:1300,placeholder:'example.org, example.net'})
+ const auth=input('confirmed','','checkbox'),keyed=(job)=>{
+  status.textContent=[job.stage,job.active?(job.received!=null?(job.received/1048576).toFixed(0)+' MiB':Number(job.rows||0).toLocaleString()+' rows processed in this pass'):'',job.error||''].filter(Boolean).join(' · ')
+  timer.hidden=!job.active;timer.value=job.percent||0
+  stop.hidden=!job.active;start.disabled=job.active||!available.length
+  download.disabled=job.active||available.some(r=>r.release===release)
+ }
+ const poll=async job=>{
+  if(!status.isConnected)return
+  keyed(job)
+  if(job.active)setTimeout(async()=>{
+   if(!status.isConnected)return
+   try{await poll(await call('status'))}catch(e){status.textContent=e.message+' · Refresh to check progress.'}
+  },3000)
+  else if(job.run_id){
+   const data=await call('search',{run_id:job.run_id})
+   if(status.isConnected)update(key,data)
+  }
+ }
+ const start=button('Scan local graph',()=>run(async()=>{
+  if(!auth.checked)throw Error('Confirm the authorized files before scanning.')
+  const job=await call('start',{domain:target.value.trim(),release:releases.value,confirmed:true,
+   peers:peers.value.split(',').map(v=>v.trim()).filter(Boolean)})
+  auth.checked=false;await poll(job)
+ }),'primary')
+ const consent=input('authorize_8gb','','checkbox')
+ const download=button('Download and scan once',()=>run(async()=>{
+  if(!consent.checked)throw Error('Confirm the large download first.')
+  if(!window.protonConfirmed?.())throw Error('Confirm Proton VPN in the dashboard.')
+  const job=await call('download',{domain:target.value.trim(),release,confirmed:true,authorize_8gb:true,vpn:true,
+   peers:peers.value.split(',').map(v=>v.trim()).filter(Boolean)})
+  consent.checked=false;await poll(job)
+ }))
+ const stop=button('Cancel job',()=>run(async()=>{await call('cancel',{confirmed:true});stop.disabled=true}))
+ const refresh=button('Check local files',()=>run(async()=>update(key,await call('search',m.run_id?{run_id:m.run_id}:{}))))
+ scan.open=!runs.length
+ scan.append(node('summary','Add a domain graph'),link,
+  row(entry('Exact domain',target),entry('Up to 5 peers, comma separated',peers)),
+  note('The Sep–Nov 2026 download needs at least 10 GiB free space. Keep the Mac awake and Proton VPN active. The scan may take hours. A cancelled download restarts from the beginning next time.'),
+  entry('I authorize a one-time Common Crawl download of about 8 GB (7.6 GiB) and a local scan.',consent),bar(download),
+  node('h3','Use existing files'),note('Keep the two original compressed files in data/common-crawl/ inside purelabs-suite.'),
+  node('code',release+'-domain-vertices.txt.gz'),node('br'),node('code',release+'-domain-edges.txt.gz'),
+  note('Click Check local files after copying. Scanning can take hours. Keep the Mac awake and allow extra disk space. Cancel discards pending results and leaves earlier runs intact.'),
+  row(entry('Local release',releases),refresh),
+  entry('I have the complete, authorized files for this release.',auth),bar(start))
+ fields.append(status,timer,bar(stop),scan)
+ if(runs.length){
+  const history=select('run',runs.map(r=>[r.run_id,r.domain+' · '+r.release+' · '+r.scanned_at.slice(0,19)+' UTC']),m.run_id)
+  const query=input('query',q.query||'','search',{maxLength:253,placeholder:'Referring domain fragment'})
+  const kind=select('kind',[['all','All and peer gaps'],['shared','Shared'],['exclusive','Focus only']],q.kind)
+  const show=async page=>{
+   const next=await call('search',{run_id:history.value,query:query.value.trim(),kind:kind.value,page})
+   if(status.isConnected)update(key,next)
+  }
+  const page=q.page||1,prev=button('Previous 200',()=>run(()=>show(page-1))),next=button('Next 200',()=>run(()=>show(page+1)))
+  prev.disabled=page===1;next.disabled=page>=(m.pages||1)
+  for(const control of [history,query,kind])control.oninput=()=>{prev.disabled=true;next.disabled=true}
+  fields.append(row(entry('Saved scan',history),entry('Show',kind),entry('Find a domain',query)),
+   bar(button('View comparison',null,'primary'),prev,next,note('Page '+page+' of '+(m.pages||1))))
+  submit(()=>show(1))
+ }else submit(async()=>{})
+ keyed(m.job||{})
+ if(m.job?.active)poll(m.job)
+}

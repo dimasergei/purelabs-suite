@@ -48,9 +48,11 @@ def _allowed():
                     redirects,duplicate,meta_robots,issues FROM pages WHERE audit=(
                     SELECT id FROM audits WHERE state='Complete' AND url=? AND
                     created BETWEEN datetime('now','-7 days') AND datetime('now')
-                    ORDER BY id DESC LIMIT 1) AND in_sitemap=1 AND length(url)<=180 LIMIT 5000""", (_ROOT,)):
+                    ORDER BY id DESC LIMIT 1) AND in_sitemap=1 AND length(url)<=180 LIMIT ?""",
+                    (_ROOT, site_graph.MAX_AUDIT_URLS)):
                 url = page["url"]
                 if (site_graph._safe(url, _ROOT) and page_changes._eligible(page, _ROOT)
+                        and not site_graph._EXCLUDE.search(page["issues"] or "")
                         and re.fullmatch(r"(?:/[a-z][a-z0-9-]{0,60}){1,4}/?", url[len(_ROOT)-1:])
                         and not re.search(r"[0-9]{5}|[0-9a-f]{12}|/(?:user|email|contact|callback|verify|payment|"
                                           r"signup|address|receipt|customer|uuid|invite|oauth|download|tracking|"

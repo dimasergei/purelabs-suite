@@ -8,13 +8,16 @@ Never visit URLs here or return page text, raw issue messages or audit settings.
 import json
 import re
 import sqlite3
-from collections import defaultdict, deque
+from array import array
+from collections import deque
 from contextlib import closing
 
 from . import indexnow, store
 
-_PAGE_LIMIT = 5000
-_LINK_LIMIT = 50000
+# Shared by the read-only analysis modules, including the standalone CI checker.
+MAX_AUDIT_URLS = 50_000
+_PAGE_LIMIT = MAX_AUDIT_URLS
+_LINK_LIMIT = 5_000_000
 # Accept only plain HTTPS paths. Omit even same-site links to private surfaces,
 # encoded paths, queries, fragments, dot segments and opaque identifiers.
 _PATH = re.compile(r"(?:/[A-Za-z0-9_~-][A-Za-z0-9_~.-]{0,99})*/?")
@@ -25,7 +28,7 @@ _PRIVATE = re.compile(
     r"members?|profile[s]?|billing|unsubscribe|callback|verify-email|invite|"
     r"[a-z0-9_]{26,}|[0-9a-f-]{32,})(?:[./_-]|$)", re.I
 )
-_EXCLUDE = re.compile(r"\b(?:private|blocked|noindex|none)\b|rendering failed", re.I)
+_EXCLUDE = re.compile(r"\b(?:private|blocked|noindex|none)\b|rendering failed|incomplete JS replay", re.I)
 
 
 def _safe(url, root):
@@ -51,16 +54,21 @@ def _read(db, audit, root):
     """Build a bounded navigation graph and keep diagnostics for failed targets."""
     # Sitemap placeholders can outnumber visited URLs by tens of thousands.
     rows = db.execute("""
-        SELECT url, final_url, status, in_sitemap, duplicate, canonical,
-               length(content_hash)>0 AS html, substr(issues,1,2048) AS issues,
-               substr(meta_robots,1,512) AS robots, redirects!='[]' AS redirected
+        SELECT url, final_url, status, in_sitemap, duplicate,
+               (canonical IS NULL OR canonical='' OR canonical=url) AS preferred,
+               length(content_hash)>0 AS html, issues, meta_robots AS robots,
+               redirects!='[]' AS redirected
         FROM pages WHERE audit=? AND status IS NOT NULL AND length(url)<=400
+        AND length(final_url)<=400 AND length(issues)<=4096 AND length(meta_robots)<=1024
         ORDER BY url LIMIT ?
-    """, (audit["id"], _PAGE_LIMIT + 1)).fetchall()
-    overflow = len(rows) > _PAGE_LIMIT
-    blocked = set()
-    good, broken, aliases, listed = {}, {}, {}, set()
-    for row in rows[:_PAGE_LIMIT]:
+    """, (audit["id"], _PAGE_LIMIT + 1))
+    overflow = False
+    blocked, good, primary = set(), set(), set()
+    broken, aliases = {}, {}
+    for i, row in enumerate(rows):
+        if i == _PAGE_LIMIT:
+            overflow = True
+            break
         url, dest = row["url"], row["final_url"]
         if not (_safe(url, root) and _safe(dest, root)):
             continue
@@ -70,19 +78,20 @@ def _read(db, audit, root):
         if row["status"] in (404, 410):
             broken[url] = row["status"]
         elif row["status"] == 200 and row["html"]:
+            good.add(dest)
             if dest != url:
                 aliases[url] = dest
-            # If both alias and final were fetched, use the direct page's metadata.
-            if dest == url or dest not in good:
-                good[dest] = row
-            if row["in_sitemap"] and dest == url and not row["redirected"]:
-                listed.add(url)
-    nodes = set(good) - blocked - set(broken)
-    aliases = {u: d for u, d in aliases.items() if d in nodes and u not in blocked}
-    incoming = {url: set() for url in nodes}
-    outgoing = {url: set() for url in nodes}
-    repairs = defaultdict(list)
+            elif row["in_sitemap"] and not row["redirected"] and not row["duplicate"] and row["preferred"]:
+                primary.add(url)
+    # Store destinations as 32-bit positions, never one Python URL per edge.
+    # Both snapshots can coexist while comparing two multi-million-edge runs.
+    nodes = sorted(good - blocked - broken.keys())
+    ids = {u: i for i, u in enumerate(nodes)}
+    aliases = {u: d for u, d in aliases.items() if d in ids and u not in blocked}
+    outgoing = [array("I") for _ in nodes]
+    repairs = {}
     unknown = 0
+    last = None
     for n, (source, target) in enumerate(db.execute("""
         SELECT source,target FROM links WHERE audit=? AND length(source)<=400
         AND length(target)<=400 ORDER BY target,source LIMIT ?
@@ -90,28 +99,41 @@ def _read(db, audit, root):
         if n == _LINK_LIMIT:
             overflow = True
             break
-        if source not in nodes or target in blocked or not _safe(target, root):
+        # The primary index groups all sources for the same requested target.
+        if n == 0 or target != last:
+            last = target
+            eligible = target not in blocked and _safe(target, root)
+            dest = ids.get(aliases.get(target, target))
+            repair = target in broken or target in aliases
+        src = ids.get(source)
+        if src is None or not eligible:
             continue
-        dest = aliases.get(target, target)
-        if target in broken or target in aliases:
-            repairs[target].append(source)
-        if dest not in nodes:
-            if target not in broken:
+        if repair:
+            entry = repairs.setdefault(target, [0, []])
+            entry[0] += 1
+            if len(entry[1]) < 5:
+                entry[1].append(nodes[src])
+        if dest is None:
+            if not repair:
                 unknown += 1
             continue
-        if source != dest:
-            outgoing[source].add(dest)
-            incoming[dest].add(source)
-    primary = {url for url in listed & nodes if not good[url]["duplicate"]
-               and (not good[url]["canonical"] or good[url]["canonical"] == url)}
-    return dict(nodes=nodes, incoming=incoming, outgoing=outgoing, primary=primary,
+        if src != dest:
+            outgoing[src].append(dest)
+    incoming = [0] * len(nodes)
+    for i, links in enumerate(outgoing):
+        # Direct edges are unique in SQLite. Redirect aliases can converge.
+        if aliases and len(links) > 1:
+            links = outgoing[i] = array("I", sorted(set(links)))
+        for dest in links:
+            incoming[dest] += 1
+    return dict(nodes=nodes, ids=ids, incoming=incoming, outgoing=outgoing, primary=primary & ids.keys(),
                 repairs=repairs, aliases=aliases, broken=broken, overflow=overflow,
                 unknown=unknown, start=aliases.get(root, root))
 
 
 def _depths(graph):
-    start, paths = graph["start"], graph["outgoing"]
-    if start not in paths:
+    start, paths = graph["ids"].get(graph["start"]), graph["outgoing"]
+    if start is None:
         return {}
     depth, queue = {start: 0}, deque([start])
     while queue:
@@ -120,43 +142,49 @@ def _depths(graph):
             if dest not in depth:
                 depth[dest] = depth[source] + 1
                 queue.append(dest)
-    return depth
+    return {graph["nodes"][i]: level for i, level in depth.items()}
 
 
 def _weights(paths):
     """Damped random walk over unique internal destinations. Best observed page = 100."""
     if not paths:
-        return {}
-    nodes = sorted(paths)
-    score = dict.fromkeys(nodes, 1 / len(nodes))
+        return []
+    count = len(paths)
+    score = [1 / count] * count
     for _ in range(20):
-        sinks = sum(score[u] for u in nodes if not paths[u])
-        revised = dict.fromkeys(nodes, (0.15 + 0.85 * sinks) / len(nodes))
-        for src in nodes:
-            if paths[src]:
-                share = 0.85 * score[src] / len(paths[src])
-                for dest in paths[src]:
+        sinks = sum(v for v, links in zip(score, paths) if not links)
+        revised = [(0.15 + 0.85 * sinks) / count] * count
+        for value, targets in zip(score, paths):
+            if targets:
+                share = 0.85 * value / len(targets)
+                for dest in targets:
                     revised[dest] += share
-        if sum(abs(score[u] - revised[u]) for u in nodes) < 1e-7:
-            score = revised
-            break
+        delta = sum(abs(a - b) for a, b in zip(score, revised))
         score = revised
-    peak = max(score.values())
-    return {u: round(100 * score[u] / peak, 2) for u in nodes}
+        if delta < 1e-7:
+            break
+    peak = max(score)
+    return [round(100 * value / peak, 2) for value in score]
 
 
 def _compare(current, previous):
     # An unvisited source or destination can never establish a removed edge.
-    common = current["nodes"] & previous["nodes"]
+    common = current["ids"].keys() & previous["ids"].keys()
     changes = {"common_pages": len(common), "added": 0, "removed": 0, "examples": []}
-    for action in ("removed", "added"):
-        left, right = (previous, current) if action == "removed" else (current, previous)
-        for src in sorted(common):
-            diff = (left["outgoing"][src] - right["outgoing"][src]) & common
+    examples = {"added": [], "removed": []}
+
+    def shared(g, src):
+        return {g["nodes"][i] for i in g["outgoing"][g["ids"][src]] if g["nodes"][i] in common}
+
+    for src in sorted(common):
+        old, new = shared(previous, src), shared(current, src)
+        for action, diff in (("removed", old - new), ("added", new - old)):
             changes[action] += len(diff)
-            if len(changes["examples"]) < 40:
-                for url in sorted(diff)[:40 - len(changes["examples"])]:
-                    changes["examples"].append(dict(source=src, target=url, change=action))
+            bucket = examples[action]
+            if len(bucket) < 40:
+                for url in sorted(diff)[:40 - len(bucket)]:
+                    bucket.append(dict(source=src, target=url, change=action))
+    changes["examples"] = (examples["removed"] + examples["added"])[:40]
     return changes if common else None
 
 
@@ -177,6 +205,7 @@ def snapshot(domain="getpurelabs.com"):
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
             db.execute("BEGIN")
             audits = db.execute("""
                 SELECT id, created, options, message, sitemap_urls FROM audits
@@ -192,12 +221,15 @@ def snapshot(domain="getpurelabs.com"):
                 previous = _read(db, audits[1], root)
                 if not previous["overflow"]:
                     changes = _compare(graph, previous)
+                del previous
     except (OSError, sqlite3.Error, ValueError, TypeError):
         return _empty("Local crawl history unavailable. Retry after the audit finishes.")
 
     nodes, incoming, outgoing = graph["nodes"], graph["incoming"], graph["outgoing"]
     notes = ["The score measures relative internal link weight from this crawl only. "
              "It cannot establish search ranking, external authority or AI citations."]
+    notes.append(f"Up to {_PAGE_LIMIT:,} pages and {_LINK_LIMIT:,} links per audit. "
+                 "Tables show up to 200 pages, 100 repairs and five sources per repair.")
     if graph["overflow"]:
         notes.append("Graph size limit reached. Counts are partial. Depth, weight and comparisons withheld.")
     if audit["message"] or graph["unknown"]:
@@ -209,13 +241,13 @@ def snapshot(domain="getpurelabs.com"):
     if not nodes:
         notes.append("No eligible public HTML pages found.")
     depths = {} if graph["overflow"] else _depths(graph)
-    weights = {} if graph["overflow"] else _weights(outgoing)
+    weights = {} if graph["overflow"] else dict(zip(nodes, _weights(outgoing)))
     if not depths:
         notes.append("Homepage paths unavailable. No orphan or depth findings inferred.")
     candidates = graph["primary"] - {graph["start"]}
-    orphans = {u for u in candidates if not incoming[u]} if depths else set()
+    orphans = {u for u in candidates if not incoming[graph["ids"][u]]} if depths else set()
     islands = candidates - depths.keys() - orphans if depths else set()
-    weak = {u for u in candidates if u in depths and len(incoming[u]) == 1}
+    weak = {u for u in candidates if u in depths and incoming[graph["ids"][u]] == 1}
     deep = {u for u in candidates if depths.get(u, 0) >= 4}
     repairs, opportunities = [], []
 
@@ -224,16 +256,16 @@ def snapshot(domain="getpurelabs.com"):
             opportunities.append(dict(title=title, detail=detail, url=url, priority=priority))
 
     for url in sorted(graph["repairs"], key=lambda u: (
-            u not in graph["broken"], -len(graph["repairs"][u]), u)):
-        sources = graph["repairs"][url]
+            u not in graph["broken"], -graph["repairs"][u][0], u)):
+        total, sources = graph["repairs"][url]
         code, dest = graph["broken"].get(url), graph["aliases"].get(url)
         if len(repairs) < 100:
             repairs.append(dict(target=url, final_url=dest, error=code,
-                                source_count=len(sources), sources=sources[:5]))
+                                source_count=total, sources=sources))
         if code:
             add(f"Repair internal HTTP {code} link",
                 f"Check the link on {sources[0]} and restore or replace its destination. "
-                f"Referring pages observed: {len(sources)}.", url, "high")
+                f"Referring pages observed: {total}.", url, "high")
     for url in sorted(orphans):
         add("Review possible orphan", "No incoming links observed for this sitemap page. "
             "Check coverage and add a contextual path from a related guide if appropriate.", url, "high")
@@ -250,16 +282,16 @@ def snapshot(domain="getpurelabs.com"):
     for url in sorted(weak - deep):
         add("Review single incoming path", "Only one observed referring page. "
             "Consider a second relevant contextual link.", url, "low")
-    broken = sum(len(src) for u, src in graph["repairs"].items() if u in graph["broken"])
-    redirected = sum(len(src) for u, src in graph["repairs"].items() if u in graph["aliases"])
-    metrics = dict(pages=len(nodes), internal_links=sum(map(len, outgoing.values())),
+    broken = sum(count for u, (count, _) in graph["repairs"].items() if u in graph["broken"])
+    redirected = sum(count for u, (count, _) in graph["repairs"].items() if u in graph["aliases"])
+    metrics = dict(pages=len(nodes), internal_links=sum(map(len, outgoing)),
                    broken_links=broken, redirect_links=redirected, unchecked_links=graph["unknown"])
     if depths:
         metrics.update(reachable=len(depths), max_depth=max(depths.values()), orphan_candidates=len(orphans),
                        disconnected=len(islands), weak_pages=len(weak), deep_pages=len(deep))
     if changes:
         metrics.update(added_links=changes["added"], removed_links=changes["removed"])
-    pages = [dict(url=u, inlinks=len(incoming[u]), outlinks=len(outgoing[u]), depth=depths.get(u),
+    pages = [dict(url=u, inlinks=incoming[graph["ids"][u]], outlinks=len(outgoing[graph["ids"][u]]), depth=depths.get(u),
                   internal_score=weights.get(u), sitemap_candidate=u in candidates)
              for u in sorted(nodes, key=lambda u: (-weights.get(u, 0), u))[:200]]
     summary = f"{len(nodes)} public pages · {metrics['internal_links']} internal links · {broken} broken links"

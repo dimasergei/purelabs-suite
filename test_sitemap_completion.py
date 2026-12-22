@@ -165,8 +165,8 @@ class SitemapCompletion(unittest.IsolatedAsyncioTestCase):
         offsite = self.capped()
         report.query("UPDATE pages SET url=? WHERE audit=? AND url=?",
                      "https://other.test/page", offsite, ROOT + "last")
-        # The map itself fits, but the homepage outside it would make 5,001 checks.
-        oversized = self.capped(f"page-{i}" for i in range(4999))
+        # The map itself fits, but the homepage outside it would make 50,001 checks.
+        oversized = self.capped(f"page-{i}" for i in range(49_999))
         for key in (empty, stopped, uncapped, offsite, oversized):
             with self.subTest(key=key):
                 report.query("UPDATE audits SET state='Stopped' WHERE id<>?", key)

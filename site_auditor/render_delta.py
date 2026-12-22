@@ -14,9 +14,10 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 from seo_engine import indexnow, site_graph, store
+from . import report
 
 _MAX_ELEMENTS = 30_000
-_MAX_PAGES = 5_000
+_MAX_PAGES = report.MAX_URLS
 _PREVIEW = 500
 _EXAMPLES = 8
 _MAX_BYTES = 16_384
@@ -79,6 +80,18 @@ def _root(domain):
             or domain.lower().endswith((".internal", ".lan", ".home", ".onion", ".localdomain"))):
         return ""
     return "https://" + domain.lower() + "/"
+
+
+def sample_path(url):
+    """A stand-alone sample may never replace the homepage crawl baseline."""
+    if not isinstance(url, str) or len(url) > 400:
+        return False
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return False
+    root = _root(host) if host else ""
+    return bool(root and root != url and site_graph._safe(url, root))
 
 
 def eligible(page):
@@ -227,13 +240,36 @@ def _page(out, totals, url, data):
                                              detail="Compare the public response and rendered page before editing."))
 
 
-def _read(db, root, out):
-    audits = db.execute("""SELECT id,created,CASE WHEN length(options)<=65536 THEN options END AS options
-                         FROM audits WHERE url=? AND state='Complete' AND checked>0
-                         ORDER BY id DESC LIMIT 30""", (root,))
-    audit = next((a for a in audits if (scope := site_graph._scope(a)) and scope[0] is True), None)
+def _read(db, root, out, audit_id):
+    # Single-URL checks stay separate from the homepage baseline. Also accept
+    # the same scope saved by versions prior to the dedicated sample button.
+    def candidates(sample):
+        where = "url=?"
+        parameters = [root]
+        if sample:
+            where = "checked=1 AND length(url)<=400 AND url<>? AND url LIKE ?"
+            parameters.append(root+"%")
+        if audit_id is not None:
+            where += " AND id=?"
+            parameters.append(audit_id)
+        for row in db.execute(f"""SELECT id,url,created,
+                    CASE WHEN length(options)<=65536 THEN options END AS options
+                    FROM audits WHERE {where} AND state='Complete' AND checked>0
+                    ORDER BY id DESC LIMIT 30""", parameters):
+            scope = site_graph._scope(row)
+            if not scope or scope[0] is not True:
+                continue
+            if sample and (not site_graph._safe(row["url"], root) or not sample_path(row["url"])
+                           or scope[2:] != (0, 1) or any(type(n) is not int for n in scope[2:])):
+                continue
+            return row
+        return None
+
+    home, single = candidates(False), candidates(True)
+    audit = max((a for a in (home, single) if a), key=lambda a: a["id"], default=None)
     if not audit or "render_delta" not in {r["name"] for r in db.execute("PRAGMA table_info(pages)")}:
         return
+    sample = audit is single
     checked = datetime.fromisoformat(audit["created"]).isoformat()
     counts = Counter()
     rows = db.execute("""SELECT url,issues,meta_robots,
@@ -242,8 +278,10 @@ def _read(db, root, out):
                          AND length(url)<=400 AND length(issues)<=4096 AND length(meta_robots)<=1024
                          ORDER BY url LIMIT ?""", (_MAX_BYTES, audit["id"], _MAX_PAGES+1))
     for i, row in enumerate(rows):
+        if sample and row["url"] != audit["url"]:
+            continue
         if i >= _MAX_PAGES:
-            out["notes"].append("Partial report. The 5,000-page processing limit was reached.")
+            out["notes"].append("Partial report. The 50,000-page processing limit was reached.")
             break
         url = row["url"]
         if (not site_graph._safe(url, root) or not isinstance(row["issues"], str)
@@ -256,11 +294,16 @@ def _read(db, root, out):
         if not isinstance(issues, list) or not all(isinstance(item, str) for item in issues):
             continue
         failed = "JS rendering failed" in issues
-        flags = " ".join(i for i in issues if i != "JS rendering failed") + " " + row["meta_robots"]
+        flags = " ".join(i for i in issues if i not in ("JS rendering failed", "Incomplete JS replay"))
+        flags += " " + row["meta_robots"]
         if site_graph._EXCLUDE.search(flags):
             continue
         if failed:
             counts["failed_pages"] += 1
+            continue
+        if "Incomplete JS replay" in issues:
+            counts["incomplete_pages"] += 1
+            counts["unmeasured_pages"] += 1
             continue
         data = _decode(row["sample"], root)
         if data is None:
@@ -268,7 +311,9 @@ def _read(db, root, out):
             continue
         _page(out, counts, url, data)
 
-    out["coverage"].append(dict(audit_id=audit["id"], started=checked, measured=counts["measured_pages"],
+    out["coverage"].append(dict(audit_id=audit["id"], started=checked,
+                                scope="Single URL" if sample else "Homepage crawl",
+                                incomplete=counts["incomplete_pages"], measured=counts["measured_pages"],
                                 unmeasured=counts["unmeasured_pages"], failures=counts["failed_pages"],
                                 shadow_checked=counts["shadow_checked"], lab_pages=counts["lab_pages"]))
     if counts["measured_pages"]:
@@ -277,9 +322,16 @@ def _read(db, root, out):
         out["metrics"]["shadow_pages"] = counts["shadow_pages"] if counts["shadow_checked"] else None
         out["summary"] = (f"{counts['changed_pages']} of {counts['measured_pages']} pages changed from "
                           f"response HTML to rendered DOM · {counts['lab_pages']} with replay timings.")
+    if sample:
+        out["summary"] = "Single URL · " + out["summary"]
+    if counts["incomplete_pages"]:
+        out["notes"].append(f"{counts['incomplete_pages']} pages had incomplete same-host script requests. "
+                            "Those pages are excluded from change measurements.")
     out["notes"].extend([
-        "Latest completed JavaScript homepage audit among 30 recent completed runs. Only direct public "
-        "HTTPS 200 pages qualify. Missing, failed and older captures cannot establish an unchanged page.",
+        ("Selected JavaScript audit. " if audit_id is not None else
+         "Latest JavaScript homepage crawl or single-page check among 30 recent completed runs per scope. ")
+        + "Only direct public HTTPS 200 pages qualify. Missing, failed and older captures cannot establish "
+          "an unchanged page.",
         "Field and text comparisons use parsed light DOM. HTML parser differences can also change the result. "
         "Link counts use distinct safe same-host HTTPS destinations per page. Each direction shows up to "
         "eight examples per page. Tables preview up to 500 rows.",
@@ -290,10 +342,10 @@ def _read(db, root, out):
     ])
 
 
-def snapshot(domain="getpurelabs.com"):
+def snapshot(domain="getpurelabs.com", *, audit_id=None):
     """No network, migrations, audit creation or inference from old crawl rows."""
     root = _root(domain)
-    out = _empty("Rendering unmeasured. Complete a new JavaScript-enabled HTTPS homepage audit.")
+    out = _empty("Rendering unmeasured. Run a JavaScript crawl or a single public HTTPS page check.")
     path = store.ROOT / "audit.sqlite"
     if not root or not path.is_file() or path.is_symlink():
         return out
@@ -303,7 +355,7 @@ def snapshot(domain="getpurelabs.com"):
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("BEGIN")
-            _read(db, root, out)
+            _read(db, root, out, audit_id)
     except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError, RecursionError):
         return _empty("Rendering report unavailable. Check the local audit database.")
     return out
