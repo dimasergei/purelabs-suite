@@ -51,7 +51,7 @@ window.PureOperations=function({container,request,refresh,titles,activate,showEv
   function submit(fn){form.onsubmit=e=>{e.preventDefault();run(fn)}}
   const save=async(body,message)=>{
    await request('/'+key,body)
-   notice.set(key,message);await refresh()
+   notice.set(key,message);await refresh({sourceView:key})
   }
   return {fields,submit,run,save,fail}
  }
@@ -409,7 +409,7 @@ window.PureOperations=function({container,request,refresh,titles,activate,showEv
    const data=file.files[0]
    if((!!data===!!paste.value.trim())||data?.size>2097152)return fail('Use one CSV up to 2 MiB or paste the rows with headers.')
    const r=await request('/ai/bing',{start:start.value,end:end.value,text:data?await data.text():paste.value.trim()})
-   notice.set('ai',r.summary);await refresh()
+   notice.set('ai',r.summary);await refresh({sourceView:'ai'})
   })
  }
  const renderers={ai:bing,references,local_answers,web_index:index,prompts,tasks,experiments,delivery}

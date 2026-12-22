@@ -167,6 +167,7 @@ def overview():
         "SELECT count(DISTINCT lower(keyword)) n FROM trackers WHERE active=1"
     )[0]["n"]
     if campaign:
+        campaign["editorial"] = campaigns.publisher_research.overview()
         direct = campaign["tiers"][0]
         links = direct["regular"]
     else:

@@ -88,6 +88,8 @@ class Workbenches(unittest.IsolatedAsyncioTestCase):
         data = await summary()
         self.assertEqual((data["keywords"], data["links"], data["videos"]), (1, 0, 2))
         self.assertEqual(data["campaign"]["tiers"][0]["regular"], 0)
+        self.assertEqual(data["campaign"]["editorial"]["matches"], [])
+        self.assertIn("0/12", data["campaign"]["editorial"]["summary"])
         self.assertEqual(data["trend"][-1]["runs"], 1)
         self.assertEqual([r["score"] for r in data["audits"]], [50])
 

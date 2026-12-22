@@ -111,7 +111,8 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             conn.execute("CREATE TABLE publisher_review(domain TEXT PRIMARY KEY,url,topic,found)")
             conn.execute("INSERT INTO publisher_review VALUES(?,?,?,?)",
                          ("a.example", "https://a.example/", "Examples", self.start))
-        self.assertEqual(engine.overview()["campaign"]["review"][0]["domain"], "a.example")
+        # Pre-score rows stay hidden even before the clock migrates their schema.
+        self.assertEqual(engine.overview()["campaign"]["review"], [])
         self.page(self.article, self.home)
         self.assertTrue(earned.register(self.article, self.home))
         self.now.return_value += self.interval
@@ -375,8 +376,9 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             for site in ("montana.edu", "tum.de", "opensciencestudies.eu", "rwu.edu", "fresh.example",
                          "stanford.edu", "casp-uk.net", "pharmacologyeducation.org", "leeds.ac.uk",
                          "stanford.libguides.com", "school.example"):
-                review.leads[site] = "https://" + site + "/resources"
+                review.leads[site] = "https://" + site + "/sampling/exercises"
                 review.topics[site] = "Sampling exercises"
+                review.priority[site] = referral_search._priority("", review.leads[site])
             self.assertEqual(campaigns._save_leads(conn, review, self.start), 1)
             self.assertEqual(campaigns._leads(conn)[0]["topic"], "Sampling exercises")
 
@@ -477,6 +479,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
     async def test_disabling_mid_search_discards_candidates(self):
         def pause(pages, *, still_enabled, review):
             review.leads["library.example"] = self.guide
+            review.priority["library.example"] = referral_search._priority("Sampling exercises", self.guide)
             self.schedule(placements=False)
             return [(self.article, pages[0])]
 
@@ -506,6 +509,37 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         await campaigns.run_due()
         self.assertEqual(self.search.await_count, 2)
 
+    async def test_weak_results_hidden_before_scan_and_replaceable_without_erasing_history(self):
+        self.schedule()
+        with engine.database() as conn:
+            campaigns._clock(conn)
+            for domain, score in (("library.example", 1), ("elevenforum.com", 0)):
+                conn.execute("INSERT INTO publisher_review VALUES(?,?,?,?,?)",
+                             (domain, "https://" + domain + "/old", "Statistics", self.start, score))
+        db.query("CREATE TABLE publisher_checks(publisher TEXT,checked INTEGER)")
+        db.query("INSERT INTO publisher_checks VALUES('elevenforum.com',?)", self.start)
+        self.assertIn("paused", engine.overview()["campaign"]["editorial"]["summary"])
+        self.assertEqual(engine.overview()["campaign"]["review"], [])
+        with patch.object(campaigns.publisher_research, "_SEEDS", ()):
+            self.assertEqual(campaigns.publisher_research._inputs()[0], {})
+        new = "https://library.example/data-quality/worksheet"
+
+        def populate(pages, *, review, **_):
+            self.assertNotIn("library.example", review.exclude)
+            review.leads.update({"library.example": new, "weak.example": "https://weak.example/dataset",
+                                 "unknown.example": "https://unknown.example/"})
+            review.priority.update({"library.example": 2, "weak.example": 1})
+            return []
+
+        self.search.side_effect = populate
+        await campaigns.run_due()
+        leads = engine.overview()["campaign"]["review"]
+        self.assertEqual([r["url"] for r in leads], [new])
+        self.assertEqual(campaigns.activity()["metrics"]["new_publishers"], 1)
+        self.assertEqual(db.query("SELECT publisher FROM publisher_checks"), [{"publisher":"elevenforum.com"}])
+        with patch.object(campaigns.publisher_research, "_SEEDS", ()):
+            self.assertEqual(campaigns.publisher_research._inputs()[0]["library.example"]["url"], new)
+
     async def test_review_queue_is_separate_from_contacts_links_and_approached_sites(self):
         self.schedule()
 
@@ -515,6 +549,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             self.assertIn("vassar.edu", review.exclude)
             self.assertIn("peptour.com", review.exclude)
             review.leads["library.example"] = self.guide
+            review.priority["library.example"] = referral_search._priority("Statistics worksheets", self.guide)
             review.queries = 1
             review.empty = 1
             return []
@@ -524,7 +559,7 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
         summary = engine.overview()["campaign"]
         self.assertEqual(summary["review"], [{
             "url": self.guide, "domain": "library.example",
-            "found": self.start, "topic": referral_search.TOPICS[0][1], "priority": 0,
+            "found": self.start, "topic": referral_search.TOPICS[0][1], "priority": 2,
         }])
         self.assertIn("14 destinations", summary["note"])
         self.assertIn("1 search ·", summary["note"])
@@ -551,7 +586,9 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             campaigns._clock(conn)
             for i in range(125):
                 review = referral_search.Review(i, set(), 14)
-                review.leads[f"school{i}.example"] = f"https://school{i}.example/guide"
+                site = f"school{i}.example"
+                review.leads[site] = f"https://{site}/statistics/worksheet"
+                review.priority[site] = referral_search._priority("", review.leads[site])
                 campaigns._save_leads(conn, review, self.start + i)
             leads = campaigns._leads(conn)
             self.assertEqual(len(leads), 120)

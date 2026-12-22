@@ -79,6 +79,32 @@ class PublisherResearch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(research.snapshot()["review"], [])
         self.assertEqual(research.snapshot()["checks"][0]["state"], "expired")
 
+    async def test_summary_uses_only_recent_live_invitation_evidence(self):
+        self.schedule()
+        body = (b"<main>Office of Sponsored Programs. Rigor and reproducibility training. "
+                b"Suggest a Resource. Please email the editor.</main>")
+        with patch.object(research, "_SEEDS", (research._AUBURN,)):
+            self.assertEqual(research.overview()["matches"], [])
+            self.fetch.return_value = (200, self.html, body)
+            self.assertEqual((await research.scan())["invitations"], 1)
+            (self.root / link_intersect._FILE).touch()
+            with patch.object(link_intersect, "snapshot", side_effect=AssertionError("No large exports")):
+                data = research.overview()
+                self.assertEqual(len(data["matches"]), 1)
+                self.assertIn("1/12", data["summary"])
+                item = data["matches"][0]
+                self.assertEqual(set(item), {"url","checked","topic","invitation"})
+                self.assertEqual(item["url"], research._AUBURN)
+                self.assertEqual(item["topic"], "Source tracing")
+                self.assertEqual(item["invitation"], "Suggest a Resource")
+                self.now.return_value += 7 * 86400
+                self.assertFalse(research.overview()["matches"])
+            self.fetch.assert_awaited_once()
+            with patch.object(research, "_local", side_effect=OSError):
+                self.assertIn("paused", research.overview()["summary"])
+        self.assertEqual(research._inspect(self.html, body.replace(b"Please", b"Sponsored links. Please"))[0],
+                         "skipped")
+
     async def test_seed_invitations_are_checked_live_and_never_assumed(self):
         self.schedule()
         pages = {

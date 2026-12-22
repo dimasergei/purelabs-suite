@@ -9,8 +9,8 @@ import httpx
 from autopilot import referral_search as search
 
 
-def organic(*urls):
-    return "".join(f'<a class="result__a" href="{url}">source</a>' for url in urls).encode()
+def organic(*urls, title="source"):
+    return "".join(f'<a class="result__a" href="{url}">{title}</a>' for url in urls).encode()
 
 
 class ReferralSearch(unittest.IsolatedAsyncioTestCase):
@@ -87,7 +87,7 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
             "https://getpurelabs.com/", "https://example.org/signout",
             "https://edu.example/private/entry", "https://uni.test/p?token=123",
             article, "https://one.library.example/more", "https://b.example/",
-            "https://c.example/",
+            "https://c.example/", title="Suggest a dataset for teaching statistics",
         ), organic(self.article), organic("https://third.example/lessons")]
         pairs = await search.discover([self.home, self.guide, self.article], review=review)
         self.assertEqual(pairs, [(self.article, self.home), ("https://third.example/lessons", self.guide)])
@@ -105,7 +105,8 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
             review = search.Review(0, excluded, 14)
             self.fetch.side_effect = [
                 organic(stanford, "https://stanford.libguides.com/data",
-                        "https://pharmacologyeducation.org/", "https://chemistryworld.com/", *fresh),
+                        "https://pharmacologyeducation.org/", "https://chemistryworld.com/", *fresh,
+                        title="Submit a research methods worksheet"),
                 organic(stanford), organic(stanford)]
             pairs = await search.discover([self.home, self.guide, self.article], review=review)
             self.assertIn((stanford, self.home), pairs)
@@ -120,6 +121,33 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
             with self.subTest(title=title):
                 self.assertEqual(search._priority(title, source), expected)
         self.assertEqual(search._priority("Data quality", source + "/suggest_a_worksheet"), 3)
+
+    def test_teaching_topics_and_materials_count_distinct_signals(self):
+        for topic in ("Research data management", "Traceability", "Research record-keeping",
+                      "Recordkeeping", "Detection limits", "Limit of detection", "Sample identifiers",
+                      "Measurement literacy", "Data lineage"):
+            with self.subTest(topic=topic):
+                self.assertEqual(search._priority(topic + " teaching resources", self.article), 2)
+                self.assertEqual(search._priority("Suggest a resource for " + topic, self.article), 2)
+        self.assertEqual(search._priority("Recordkeeping and sample identifiers", self.article), 1)
+        self.assertEqual(search._priority("Worksheets and teaching resources", self.article), 1)
+
+    async def test_windows_perfmon_results_do_not_enter_review_or_block_valid_sites(self):
+        windows = [
+            "https://www.elevenforum.com/t/open-performance-monitor-in-windows-11.48664/",
+            "https://www.makeuseof.com/open-windows-11-performance-monitor/",
+            "https://www.thewindowsclub.com/how-to-use-perfmon-performance-monitor-windows",
+        ]
+        noisy = organic(*windows, title="How to open Windows Performance Monitor")
+        weak = organic("https://library.example/data-quality", title="Research data management")
+        useful = "https://library.example/teaching-resources/sample-identifiers"
+        review = search.Review(0, set(), 14)
+        self.fetch.side_effect = [noisy + weak + organic(useful), noisy, noisy + weak]
+        self.assertEqual(await search.discover([self.home], review=review),
+                         [(source, self.home) for source in windows])
+        self.assertEqual(review.leads, {"library.example": useful})
+        self.assertEqual(review.priority, {"library.example": 2})
+        self.assertEqual(review.queries, 3)
 
     async def test_rank_before_deduplication_and_limit_only_for_unverified_leads(self):
         best = "https://stats.school.example/suggest-a-dataset"
@@ -169,8 +197,9 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
         library = "https://library.example/resources"
         other = "https://school.example/teaching"
         review = search.Review(0, set(), 14)
-        self.fetch.side_effect = [organic(library), organic(self.article),
-                                  organic("https://news.library.example/again", other)]
+        self.fetch.side_effect = [organic(library, title="Statistics teaching resources"), organic(self.article),
+                                  organic("https://news.library.example/again", other,
+                                          title="Reproducible research worksheets")]
         self.assertEqual(await search.discover([self.home], review=review),
                          [(self.article, self.home)])
         queries = [c.kwargs["q"] for c in self.fetch.await_args_list]
@@ -193,7 +222,7 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
 
     async def test_review_retains_pure_destination_in_all_three_rotations(self):
         parents = [self.article, "https://teaching.example/guide"]
-        self.fetch.return_value = organic("https://journal.example/story")
+        self.fetch.return_value = organic("https://journal.example/story", title="Sampling case studies")
         for pos in range(3):
             targets = parents.copy()
             targets.insert(pos, self.home)
@@ -212,7 +241,7 @@ class ReferralSearch(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(review.leads)
         self.fetch.assert_awaited_once()
         self.fetch.reset_mock()
-        self.fetch.side_effect = [organic(self.article), organic(self.article)]
+        self.fetch.side_effect = [organic(self.article, title="Sampling exercises"), organic(self.article)]
         review = search.Review(0, set(), 14)
         self.assertFalse(await search.discover([self.home], review=review,
                                                still_enabled=lambda: self.fetch.await_count < 2))

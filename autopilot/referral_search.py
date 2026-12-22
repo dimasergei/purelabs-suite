@@ -20,6 +20,7 @@ from . import link_watch
 _OWNED = {"getpurelabs.com", "purelabsresearch.wordpress.com"}
 _SEARCH = {"duckduckgo.com", "bing.com", "google.com"}
 _BINARY = (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".csv", ".png", ".jpg", ".mp4")
+MIN_LEAD_PRIORITY = 2  # Distinct invitation, teaching material and subject signals.
 
 # Deliberately separate resource calls from citation evidence. These queries
 # contain neither seller names nor contact details.
@@ -140,7 +141,8 @@ def _page(raw):
 def _priority(title: str, source: str) -> int:
     """Order unverified reading only. No score establishes permission or a link."""
     text = re.sub(r"[-_\s/]+", " ", f"{title} | {urlsplit(source).path}".lower())
-    materials = (r"data ?sets?|data sources?|worksheets?|worked examples?|teaching activit(?:y|ies)|"
+    materials = (r"data ?sets?|data sources?|worksheets?|worked examples?|"
+                 r"(?:teaching|classroom|educational) (?:resources?|materials?|activit(?:y|ies))|"
                  r"lesson plans?|case stud(?:y|ies)|templates?|exercises?")
     invitation = re.search(
         r"\b(?:(?<!not )(?:suggest|submit|recommend) (?:an? |your |new |other )?"
@@ -149,8 +151,10 @@ def _priority(title: str, source: str) -> int:
         r"call for (?:submissions|proposals)|suggestions for (?:further )?resources)\b", text)
     material = re.search(rf"\b(?:{materials})\b", text)
     topic = re.search(
-        r"\b(?:data (?:quality|literacy|provenance|cleaning|management|integrity)|"
-        r"research (?:records?|methods|integrity|documentation)|measurement|statistics|"
+        r"\b(?:data (?:quality|literacy|provenance|cleaning|management|integrity|documentation|"
+        r"curation|stewardship|lineage)|research (?:records?|methods|integrity|documentation|handoffs?)|"
+        r"record ?keeping|record handoffs?|sample (?:identifiers?|ids?)|limits? of detection|"
+        r"detection limits?|measurements?|information literacy|laboratory quality|statistics|"
         r"statistical|sampling|reproducib\w*|traceability|transparent reporting)\b", text)
     return sum(bool(match) for match in (invitation, material, topic))
 
@@ -244,6 +248,10 @@ async def discover(
                 source = _page(row.get("url"))
                 if source:
                     score = _priority(row.get("title", ""), source) if target is None else 0
+                    # An off-topic result can still contain a real referral.
+                    # Only apply this screen to the separate review queue.
+                    if target is None and score < MIN_LEAD_PRIORITY:
+                        continue
                     candidates.append((score, source))
             if target is None:
                 # Stable sorting keeps the provider's order on ties. Deduplicate

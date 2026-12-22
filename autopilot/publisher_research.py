@@ -34,8 +34,11 @@ DAILY_LIMIT = 12
 # establish eligibility, recipient, licensing or a verified Pure citation.
 _CS_DCC = "https://climatesmartagrifood.ca/training-and-resources/cs-dcc-training-resources/"
 _REAL_DATA = "https://thomas-pfaff.github.io/TeachingRealData.html"
-_SEEDS = (_CS_DCC, _REAL_DATA)
+_AUBURN = "https://research.auburn.edu/resource-hub.php"
+_SEEDS = (_CS_DCC, _REAL_DATA, _AUBURN)
 _ACTIVITIES = {
+    _AUBURN: "Give two teams the same report table. Compare a caption counting reports with one "
+             "counting distinct identifiers. Record the grouping rule and which rows could not be grouped.",
     _CS_DCC: "Two farms both use plot 17. Ask which fields a shared catalogue needs to distinguish "
              "two rows with the same plot number and yield.",
     _REAL_DATA: "Compare report counts before and after grouping by identifier. Ask students what to do "
@@ -159,7 +162,7 @@ def exclusions():
         return None
 
 
-def _inputs():
+def _inputs(*, comparisons=True):
     from seo_engine import link_intersect
     from . import campaigns
     excluded, history = _local()
@@ -168,7 +171,7 @@ def _inputs():
     # Reuse Link Intersect's own ownership, lost-link and relationship filters.
     # Never enqueue a URL from an uploaded file.
     imported = {}
-    if (store.ROOT / link_intersect._FILE).is_file():
+    if comparisons and (store.ROOT / link_intersect._FILE).is_file():
         for gap in link_intersect.snapshot()["gaps"]:
             key = _source(gap["source"])
             if key and not suppressed(key, excluded) and gap["review"] and gap["unflagged"]:
@@ -205,7 +208,10 @@ def _inspect(headers, body):
             node.decompose()
     region = soup.select_one("main") or soup.body or soup
     text = " ".join(region.get_text(" ", strip=True).split())
-    if not text or _REJECT.search(text):
+    # A named research administration office can appear in a guide's
+    # navigation. Keep checking every other word for paid placements.
+    policy_text = re.sub(r"\b(?:Office of Sponsored Programs|Find Your Sponsored Programs Team)\b", " ", text)
+    if not text or _REJECT.search(policy_text):
         return "skipped", "", ""
     for match in _INVITE.finditer(text):
         before = text[max(0, match.start() - 60):match.start()]
@@ -299,16 +305,23 @@ async def scan(*, still_enabled: Callable[[], bool] = lambda: True):
         return {"checked": attempted, "unavailable": 1}
 
 
-def snapshot(domain="getpurelabs.com"):
+def snapshot(domain="getpurelabs.com", *, comparisons=True):
     """Local records only. No requests, contacts, scheduling or migrations on dashboard load."""
     notes = ["A matching phrase needs human review. No email sent or backlink earned.",
              "Before any proposal verify eligibility, licensing, destination and files, AI policy, recipient, "
              "Gmail history and opt-outs across the parent institution.",
              "Imported pages are local comparisons only. The scheduler never visits them on the basis of an import."]
     items, history, imported = {}, [], {}
+    available = False
     try:
         if earned._matches(domain):
-            items, history, imported = _inputs()
+            items, history, imported = _inputs(comparisons=comparisons)
+            required = {"day", "publisher", "url", "checked", "state", "topic", "invitation"}
+            if any(not required.issubset(row) or type(row["checked"]) is not int
+                   or not 0 <= row["checked"] < 253402300799 for row in history):
+                history, items, imported = [], {}, {}
+                raise ValueError("Incomplete publisher receipt")
+            available = True
         else:
             notes.insert(0, "This review is scoped to the active Pure project.")
     except (sqlite3.Error, OSError, ValueError):
@@ -344,6 +357,15 @@ def snapshot(domain="getpurelabs.com"):
     metrics = dict(invitations=len(review), checked_today=checked, candidates=len(items),
                    unavailable=sum(r["state"] == "unavailable" for r in checks), import_matches=len(imported))
     noun = "invitation" if len(review) == 1 else "invitations"
-    return dict(summary=f"{len(review)} {noun} for human review · {checked}/{DAILY_LIMIT} "
-                        "publisher checks today in Toronto.", metrics=metrics, notes=notes,
+    summary = (f"{len(review)} {noun} for human review · {checked}/{DAILY_LIMIT} "
+               "publisher checks today in Toronto.") if available else notes[0]
+    return dict(summary=summary, metrics=metrics, notes=notes,
                 opportunities=opportunities, review=review, checks=checks, comparisons=list(imported.values()))
+
+
+def overview():
+    """Autopilot has a frequent refresh. Never scan imported competitor files here."""
+    report = snapshot(comparisons=False)
+    return dict(summary=report["summary"], matches=[
+        {k: item[k] for k in ("url", "topic", "checked", "invitation")} for item in report["review"]
+    ])

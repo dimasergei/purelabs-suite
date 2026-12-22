@@ -1,5 +1,6 @@
 """Offline, end-to-end checks of the private evidence views and data boundaries."""
 from datetime import UTC, datetime
+import asyncio
 import json
 import os
 import shutil
@@ -94,9 +95,14 @@ class Evidence(unittest.IsolatedAsyncioTestCase):
             page=await browser.new_page(viewport=dict(width=390,height=860))
             errors=[]
             page.set_default_timeout(6000)
+            delayed=False
+            release,started=asyncio.Event(),asyncio.Event()
             async def handler(route):
                 req=route.request
                 url=urlsplit(req.url)
+                if delayed and url.path==self.base and req.method=='GET':
+                    started.set()
+                    await asyncio.wait_for(release.wait(),8)
                 if url.hostname!="localhost":
                     errors.append("Unexpected origin")
                     return await route.abort()
@@ -122,13 +128,20 @@ class Evidence(unittest.IsolatedAsyncioTestCase):
             await page.fill("#operations [name=start]","2025-11-03")
             await page.fill("#operations [name=end]","2025-11-04")
             await page.fill("#operations [name=bingCsv]","Date,Citations\n2025-11-03,0\n2025-11-04,2")
+            delayed=True
             async with page.expect_response("**/ai/bing") as b:
                 await page.get_by_role("button",name="Save Bing report").click()
             self.assertEqual((await (await b.value).json())["metrics"]["citations"],2)
-            await page.wait_for_selector("#operations [role=status]:not(:empty)")
+            # Deliberately hold the post-save refresh until the next form has input.
+            await asyncio.wait_for(started.wait(),5)
             await go("references")
             op=page.locator('#operations')
             await op.locator('textarea[name=paste]').fill(self.sample.decode())
+            async with page.expect_response("**/api/intelligence") as refreshed:
+                release.set()
+            await (await refreshed.value).finished()
+            await page.wait_for_selector('#refresh:enabled')
+            self.assertEqual(await op.locator('textarea[name=paste]').input_value(),self.sample.decode())
             await op.get_by_role('button',name='Import into index').click()
             await op.locator('summary',has_text='Verify selected').wait_for()
             await op.locator('summary',has_text='Verify selected').click()

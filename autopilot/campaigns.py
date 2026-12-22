@@ -122,15 +122,21 @@ def _leads(db, excluded=None):
         return []
     if excluded is None:
         excluded = publisher_research.exclusions()
-    order = "priority DESC," if any(r["name"] == "priority" for r in db.execute(
-        "PRAGMA table_info(publisher_review)")) else ""
-    return [dict(r) for r in db.execute(f"""SELECT * FROM publisher_review
-        WHERE found>=? ORDER BY {order}found DESC,domain LIMIT 120""", (int(time.time()) - 30 * 86400,))
+    # Older queues have no title/path scores. Hide these from the UI, the
+    # publisher scanner and the same-domain exclusion list even before upgrade.
+    if not any(r["name"] == "priority" for r in db.execute("PRAGMA table_info(publisher_review)")):
+        return []
+    return [dict(r) for r in db.execute("""SELECT * FROM publisher_review
+        WHERE found>=? AND priority BETWEEN ? AND 3 ORDER BY priority DESC,found DESC,domain LIMIT 120""",
+        (int(time.time()) - 30 * 86400, referral_search.MIN_LEAD_PRIORITY))
         if not referral_search.suppressed(r["domain"], excluded)]
 
 
 def _save_leads(db, review, now):
-    db.execute("DELETE FROM publisher_review WHERE found<?", (now - 30 * 86400,))
+    # Remove only queue entries. This frees a previously weak publisher key
+    # for a qualified result without erasing prior checks or contact history.
+    db.execute("""DELETE FROM publisher_review WHERE found<? OR priority IS NULL
+                  OR priority NOT BETWEEN ? AND 3""", (now - 30 * 86400, referral_search.MIN_LEAD_PRIORITY))
     excluded = publisher_research.exclusions()
     if excluded is None:
         return 0
@@ -141,11 +147,13 @@ def _save_leads(db, review, now):
     db.executemany("DELETE FROM publisher_review WHERE domain=?", remove)
     added = set()
     for domain, url in review.leads.items():
-        if referral_search.suppressed(domain, excluded):
+        score = review.priority.get(domain, 0)
+        if (type(score) is not int or not referral_search.MIN_LEAD_PRIORITY <= score <= 3
+                or referral_search.suppressed(domain, excluded)):
             continue
         if db.execute("""INSERT OR IGNORE INTO publisher_review(domain,url,topic,found,priority)
                          VALUES(?,?,?,?,?)""", (domain, url, review.topics.get(domain, review.topic[1]),
-                                                now, review.priority.get(domain, 0))).rowcount:
+                                                now, score)).rowcount:
             added.add(domain)
     db.execute("""DELETE FROM publisher_review WHERE domain IN (
         SELECT domain FROM publisher_review ORDER BY priority DESC,found DESC,domain LIMIT -1 OFFSET 120)""")

@@ -59,7 +59,7 @@
 #spark{flex:1;min-width:30px}
 #metricsError{margin:0 0 10px}
 #citations{margin:0 0 16px;padding:16px 20px}
-#citationTitle,#citationLine{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px}
+#citationTitle,#citationLine,#invitationBar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px}
 #citationTitle h2{font-size:16px}
 #publisherGoal{margin-top:13px}
 #publisherGoal label{margin:0 0 6px;display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
@@ -68,6 +68,7 @@
 #goalBar::-webkit-progress-bar{background:var(--line)}
 #goalBar::-webkit-progress-value{background:var(--blue)}
 #goalBar::-moz-progress-bar{background:var(--blue)}
+#invitationBar{padding:10px 0 2px}#invitationBar a{font-size:13px}#matchedInvitations{overflow-wrap:anywhere}
 #citationLine{padding-top:12px;border-top:1px solid var(--line)}
 #tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0}
 #tiers strong,#tiers small{display:block}
@@ -120,8 +121,10 @@
 <div id="tiers"></div>
 <small id="referralTargets" hidden></small>
 <div id="citationLine"><small id="checkNote"></small><a href="/growth#outreach">Open outreach</a></div>
+<div id="invitationBar"><small id="invitationStatus"></small><a href="/intelligence#publishers">Review invitations →</a></div>
+<ul id="matchedInvitations" hidden></ul>
 <details id="publisherReview" hidden><summary id="reviewCount">Publishers to review</summary>
-<small>Ranked by matches in the title or URL for an invitation, a teaching material and a relevant topic. Check permission, eligibility and prior contacts before outreach. This queue sends no email.</small>
+<small>Search leads must match at least two of three signals in the title or URL. These are invitation wording, teaching material and topic. Check permission, eligibility and prior contacts before outreach. This queue sends no email.</small>
 <ul id="publisherList"></ul></details>
 <details><summary>View verified links</summary>
 <small>Each site counts once at its closest tier. Restrictions include nofollow, sponsored and UGC. A broken or stale parent removes the path. HTML checks alone cannot establish editorial endorsement.</small>
@@ -310,9 +313,18 @@ function renderCampaign(data){
   if(u.protocol==='https:'){a.href=u.href;a.target='_blank';a.rel='noopener noreferrer'}
   return a
  }
- const review=c.review||[]
+ const editorial=c.editorial
+ const matches=editorial?.matches||[]
+ el('invitationStatus').textContent=editorial?.summary||'View invitation checks in SEO Intelligence.'
+ el('matchedInvitations').hidden=!matches.length
+ el('matchedInvitations').replaceChildren(...matches.map(r=>{
+  const li=document.createElement('li')
+  li.append(r.topic,' · ',anchor(r.url),' · “',r.invitation,'” · ',campaignTime(Date.parse(r.checked)/1000))
+  return li
+ }))
+ const review=(c.review||[]).filter(r=>Number.isInteger(r.priority)&&r.priority>=2&&r.priority<=3)
  el('publisherReview').hidden=!review.length
- el('reviewCount').textContent='Publishers to review · '+review.length
+ el('reviewCount').textContent='Unverified search leads · '+review.length
  el('publisherList').replaceChildren(...review.map(r=>{
   const li=document.createElement('li')
   if(r.priority!=null)li.append(r.priority+'/3 matches · ')

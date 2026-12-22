@@ -707,22 +707,22 @@ function activate(name,write=true){
  if(write)window.scrollTo(0,0)
  paint()
 }
-async function refresh(){
+async function refresh({sourceView=view}={}){
  const requestId=++revision
  $('refresh').disabled=true
  try{
   const data=await request()
   if(requestId!==revision)return
   if(!data.modules||typeof data.modules!=='object')throw Error('Unable to read SEO modules. Check your local PureStudio version.')
-  delete panels.perception
-  delete panels.references
-  delete panels.local_answers
-  delete panels.web_index
-  delete panels.experiments
-  delete panels.tasks
-  delete panels.release
-  delete panels.backlink_audit
-  snapshot=data;paint()
+  // A late import receipt must not rebuild a different report's open editor.
+  // Keep its current filter or selection until the next explicit refresh.
+  const repaint=!snapshot||sourceView===view
+  for(const key of ['perception','references','local_answers','web_index','experiments','tasks','release','backlink_audit']){
+   if(repaint||key!==view)delete panels[key]
+  }
+  snapshot=data
+  if(!repaint)return
+  paint()
   $('stamp').textContent='Updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
   $('fault').textContent=''
  }catch(e){
