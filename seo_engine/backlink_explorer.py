@@ -32,7 +32,7 @@ def _row(pair, row, owned, now, safe):
     if (not direct and urlsplit(dst).hostname.removeprefix("www.") != earned._BLOG
             or host == earned._domain(dst)):
         return None
-    kind = "owned" if host in owned else "directory" if host in earned._DIRECTORIES else "external"
+    kind = earned.source_kind(src, host, owned)
     checked = row["checked"]
     result = row.get("placement_result", row["result"])
     # A raw anchor can differ from the specific one required by the CRM. A

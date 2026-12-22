@@ -74,6 +74,7 @@ def _public(url):
 
 def _records(domain):
     """Only saved placement fields. Never harvest the prospect contact URL."""
+    from .referral_search import owned_dataset
     _init()
     wp = (urlsplit(store.setting("WP_URL")).hostname or "").removeprefix("www.")
     sources = defaultdict(list)
@@ -83,7 +84,7 @@ def _records(domain):
         FROM prospects p LEFT JOIN link_checks c ON c.prospect=p.id AND c.report=p.report
         WHERE p.placement<>'' AND p.target<>'' ORDER BY p.id"""):
         source, target = _public(row["placement"]), _public(row["target"])
-        if not source or not target or urlsplit(target).hostname.removeprefix("www.") != domain:
+        if not source or not target or owned_dataset(source) or urlsplit(target).hostname.removeprefix("www.") != domain:
             continue
         host = urlsplit(source).hostname
         if host.removeprefix("www.") in {wp, "purelabsresearch.wordpress.com"}:

@@ -124,7 +124,7 @@ def _evidence(domain, notes):
     external, excluded = [], []
     for (source, target), item in rows.items():
         host = earned._domain(source)
-        kind = ("owned" if host in owned else "directory" if host in earned._DIRECTORIES else "external")
+        kind = earned.source_kind(source, host, owned)
         item.update(publisher=host, source=source, target=target)
         if kind != "external":
             excluded.append(dict(publisher=host, kind=kind, source=source, target=target,

@@ -151,12 +151,12 @@ def _local(*, include_history=True):
                 for row in conn.execute("SELECT url,placement FROM prospects"):
                     for url in row:
                         host = urlsplit(url or "").hostname
-                        if host:
+                        if host and not earned.owned_dataset(url):
                             excluded.add(parent(host))
             if "earned_edges" in tables:
                 for source, target in conn.execute(
                         "SELECT source,target FROM earned_edges WHERE result IN ('regular','restricted')"):
-                    if _source(target) in referral_search._OWNED:
+                    if _source(target) in referral_search._OWNED and not earned.owned_dataset(source):
                         excluded.add(_source(source))
             if include_history and "publisher_checks" in tables:
                 history = [dict(r) for r in conn.execute("SELECT * FROM publisher_checks ORDER BY checked DESC")]

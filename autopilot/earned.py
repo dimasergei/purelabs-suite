@@ -15,7 +15,7 @@ from seo_engine.api import queue
 from site_auditor import crawler
 
 from . import link_watch
-from .referral_search import publisher
+from .referral_search import owned_dataset, publisher
 
 _SITE = "getpurelabs.com"
 _BLOG = "purelabsresearch.wordpress.com"
@@ -25,6 +25,8 @@ _DIRECTORIES = frozenset({
     "peptiderpro.com", "pit.world", "nichedb.dev", "peptideslookup.com",
     "peptour.com", "thepeptideindex.org", "realrank.lol", "rssamp.com", "develif.com",
     "viralgo.lol", "thepeptideradar.com",
+    "thefreetoolsdirectory.com", "rss-guru.org", "forrss.com", "nosignuptools.com",
+    "htrd.org", "nologin.tools", "thetooldirectory.com", "kis.tools", "freenosignup.com", "feedle.world",
 })
 _SEEDS = (
     (f"https://{_BLOG}/2026/12/21/trace-a-research-record/",
@@ -64,6 +66,12 @@ def _domain(url):
     return publisher(urlsplit(url).hostname)
 
 
+def source_kind(source, host, owned):
+    if host in owned or owned_dataset(source):
+        return "owned"
+    return "directory" if host in _DIRECTORIES else "external"
+
+
 def _direct(url):
     return urlsplit(url).hostname in {_SITE, "www." + _SITE}
 
@@ -77,7 +85,10 @@ def _observations():
     """A CRM stage or a manually edited report cannot serve as evidence."""
     _init()
     crm, _ = link_watch._records(_SITE)
-    rows = {(r["source"], r["target"]): r for r in db.query("SELECT * FROM earned_edges")}
+    # Keep older receipts in storage, but never use our dataset as a source
+    # or a bridge to other publishers, including in the initial baseline.
+    rows = {(r["source"], r["target"]): r for r in db.query("SELECT * FROM earned_edges")
+            if not owned_dataset(r["source"]) and not owned_dataset(r["target"])}
     for source, checks in crm.items():
         for check in checks:
             # _records joins check evidence only while the underlying report matches.
@@ -151,6 +162,8 @@ def _paths(rows):
     counts = Counter()
     active, blog_links = [], []
     for row in rows.values():
+        if owned_dataset(row["source"]) or owned_dataset(row["target"]):
+            continue
         state = row["result"]
         if not row["checked"] and state in ("regular", "restricted"):
             state = "pending"
@@ -226,7 +239,8 @@ def summary() -> dict:
 def register(source: str, target: str) -> bool:
     """Queue a public candidate. Secondary targets must already have evidence."""
     source, target = _page(source), _page(target)
-    if not _matches(_SITE) or not source or not target or _domain(source) in {_SITE, _domain(target)}:
+    if (not _matches(_SITE) or not source or not target or owned_dataset(source)
+            or owned_dataset(target) or _domain(source) in {_SITE, _domain(target)}):
         return False
     rows, crm = _observations()
     if source in crm or (source, target) in rows:

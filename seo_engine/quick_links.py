@@ -6,6 +6,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime
 from time import monotonic
 
+from autopilot.referral_search import owned_dataset
 from . import link_intersect, open_graph as graph, reference_index, store, web_index
 
 _SECONDS = 2.0
@@ -43,6 +44,7 @@ def _date(stamp):
 def _imports(db, rows, examples, end, reference):
     # The reference index can hold millions of rows. Use its (domain,id) index
     # to cap work per target. Backlink Gap already caps the database at 100k.
+    db.create_function("owned_dataset", 1, owned_dataset, deterministic=True)
     for domain, row in rows.items():
         _check(end)
         if reference:
@@ -51,7 +53,9 @@ def _imports(db, rows, examples, end, reference):
                        sum(lost=0 AND r.provider='gsc'), sum(lost=0 AND target=''),
                        max(CASE WHEN lost=0 THEN observed END), max(imported_at)
                 FROM (SELECT publisher, lost, provider, target, observed, import_id
-                      FROM refs WHERE domain=? AND kind!='owned' ORDER BY id DESC LIMIT ?) AS r
+                      FROM refs WHERE domain=? AND kind!='owned'
+                      AND (publisher!='huggingface.co' OR NOT owned_dataset(source))
+                      ORDER BY id DESC LIMIT ?) AS r
                 JOIN imports USING(import_id)
                 GROUP BY publisher""", (domain, _REFERENCE_LIMIT + 1))
             label = "Reference index"
@@ -59,6 +63,7 @@ def _imports(db, rows, examples, end, reference):
             records = db.execute("""
                 SELECT publisher, count(*), sum(lost=0), 0, 0, 0, NULL, max(last_seen)
                 FROM imported_links WHERE destination=? AND publisher NOT IN (?,?)
+                AND (publisher!='huggingface.co' OR NOT owned_dataset(source))
                 GROUP BY publisher""", (domain, *sorted(web_index._OWN)))
             label = "Backlink Gap"
         total = pairs = publishers = gsc = unknown = gsc_rows = 0

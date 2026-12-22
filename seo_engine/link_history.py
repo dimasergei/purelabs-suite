@@ -269,7 +269,7 @@ def snapshot(domain="getpurelabs.com"):
     def display(row):
         src, dst = row["source"], row["target"]
         host = earned._domain(src)
-        kind = "owned" if host in owned else "directory" if host in earned._DIRECTORIES else "external"
+        kind = earned.source_kind(src, host, owned)
         destination = "direct" if earned._direct(dst) else (
             "wordpress" if earned._domain(dst) == earned._BLOG else "indirect")
         return dict(event=row["event"], result=row["result"], publisher=host, source=src, target=dst,

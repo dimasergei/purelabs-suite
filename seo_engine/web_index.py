@@ -237,16 +237,12 @@ def _read(db, run, focus, term, match, budget, stats):
 def _observe(out, run, current, prior, previous):
     metrics = out["metrics"]
     owner = run["publisher"]
-    external = run["kind"] == "external"
     compared = len(current.keys() & previous.keys())
     crawl = dict(host=run["host"], kind=run["kind"], audit_id=run["audit_id"],
                  started=run["started"], age_days=run["age_days"], render_js=run["render_js"],
                  limited=run["limited"], eligible_pages=len(current), matched_pages=compared,
                  previous_id=prior["audit_id"] if prior else None, pairs=0)
     _append(out["crawls"], crawl)
-    if external:
-        metrics["source_pages"] += len(current)
-        metrics["matched_pages"] += compared
     for page, (links, mention, restriction) in current.items():
         matched = page in previous
         old_links, old_mention, _ = previous.get(page, (frozenset(), "", None))
@@ -254,12 +250,15 @@ def _observe(out, run, current, prior, previous):
                     age_days=run["age_days"])
         both = dict(previous_id=prior["audit_id"], previous_date=prior["started"]) if matched else {}
         crawl["pairs"] += len(links)
-        if not external:
+        kind = "owned" if earned.owned_dataset(page) else run["kind"]
+        if kind != "external":
             metrics["excluded_pairs"] += len(links)
             if links or mention:
                 for url in sorted(links) or [None]:
-                    _append(out["excluded"], dict(**base, target=url, kind=run["kind"], fields=mention))
+                    _append(out["excluded"], dict(**base, target=url, kind=kind, fields=mention))
             continue
+        metrics["source_pages"] += 1
+        metrics["matched_pages"] += matched
         if mention:
             metrics["mentions"] += 1
             _append(out["mentions"], dict(**base, fields=mention, matching_links=len(links),

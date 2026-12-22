@@ -18,6 +18,8 @@ from site_auditor import crawler
 from . import link_watch
 
 _OWNED = {"getpurelabs.com", "purelabsresearch.wordpress.com"}
+_DATASET = re.compile(r"(?i:https?://(?:www\.)?huggingface\.co)"
+                      r"/datasets/dimasrgh/supplier-coa-lot-code-audit(?:[/?#]|\Z)")
 _SEARCH = {"duckduckgo.com", "bing.com", "google.com"}
 _BINARY = (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".csv", ".png", ".jpg", ".mp4")
 MIN_LEAD_PRIORITY = 2  # Distinct invitation, teaching material and subject signals.
@@ -94,6 +96,11 @@ def _retry_seconds(value):
         return 0
 
 
+def owned_dataset(url: str) -> bool:
+    """Match only our dataset and its descendants on the shared host."""
+    return isinstance(url, str) and _DATASET.match(url) is not None
+
+
 def publisher(host: str) -> str:
     """Conservatively group sibling sites without an external suffix lookup."""
     labels = host.lower().removeprefix("www.").split(".")
@@ -118,6 +125,7 @@ _PARENTS = {
     "ubc.edu": "ubc.ca",
     "pharmacologyeducation.org": "iuphar.org",
     "montana.tech": "mtech.edu",
+    "dfe-analytical-services.github.io": "education.gov.uk",
 }
 
 
@@ -259,7 +267,7 @@ async def discover(
             candidates = []
             for row in rows:
                 source = _page(row.get("url"))
-                if source:
+                if source and not owned_dataset(source):
                     score = _priority(row.get("title", ""), source) if target is None else 0
                     # An off-topic result can still contain a real referral.
                     # Only apply this screen to the separate review queue.

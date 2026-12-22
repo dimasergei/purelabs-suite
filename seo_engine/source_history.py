@@ -125,7 +125,7 @@ def capture(automatic=False):
             if not web_index._host(host):
                 return
             publisher = idx.publisher(host)
-            if publisher in web_index._OWN or publisher in earned._DIRECTORIES:
+            if idx._source_kind(source, publisher) != "external":
                 return
             key = channel,publisher,source,target or ""
             prior = db.execute("""SELECT state,observed FROM evidence
@@ -177,19 +177,21 @@ def search(body):
     with _db() as db:
         config = ds.read(db,_DEFAULT)
         if db:
-            clause = " WHERE (?='All' OR kind=?) AND (?='' OR instr(lower(publisher||' '||source||' '||target),?)>0)"
+            db.create_function("source_kind", 2, idx._source_kind, deterministic=True)
+            eligible = " WHERE source_kind(source,publisher)='external'"
+            clause = eligible + " AND (?='All' OR kind=?) AND (?='' OR instr(lower(publisher||' '||source||' '||target),?)>0)"
             args = (kind,kind,q.lower(),q.lower())
             total = db.execute("SELECT count(*) FROM evidence"+clause,args).fetchone()[0]
             rows = [dict(r) for r in db.execute("SELECT * FROM evidence"+clause+
                 " ORDER BY last_saved DESC,rowid DESC LIMIT 200 OFFSET ?",(*args,(page-1)*200))]
             channels = [dict(r) for r in db.execute("""SELECT channel,kind,count(*) AS records,
-                count(DISTINCT publisher) AS domains FROM evidence GROUP BY channel,kind""")]
+                count(DISTINCT publisher) AS domains FROM evidence""" + eligible + " GROUP BY channel,kind")]
             metrics = dict(db.execute("""SELECT count(DISTINCT publisher) AS domains,
                 count(DISTINCT nullif(source,'')) AS pages,
                 count(DISTINCT CASE WHEN kind='Direct' THEN source||char(0)||target END) AS direct_pairs,
                 count(DISTINCT CASE WHEN kind='WordPress' THEN source||char(0)||target END) AS wordpress_pairs
-                FROM evidence""").fetchone())
-            changes = [dict(r) for r in db.execute("SELECT * FROM changes ORDER BY id DESC LIMIT 200")]
+                FROM evidence""" + eligible).fetchone())
+            changes = [dict(r) for r in db.execute("SELECT * FROM changes" + eligible + " ORDER BY id DESC LIMIT 200")]
             runs = [dict(r) for r in db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 50")]
     return dict(metrics=metrics, config=config, search=dict(query=q,kind=kind,page=page), sources=rows,
                 total=total, channels=channels,changes=changes,runs=runs,opportunities=[],

@@ -86,18 +86,17 @@ def snapshot(domain="getpurelabs.com"):
             continue
         latest = row["checked"]
         state = row.get("placement_result", row["result"])
+        source_kind = earned.source_kind(src, host, sites)
         stamp = latest if earned._fresh(latest, now) else None
         if not stamp:
             kind = "unverified"
         elif (state == "missing" and row["confirmed"] and row["result"] == "missing"
-              and host not in sites and host not in earned._DIRECTORIES):
+              and source_kind == "external"):
             kind = "lost"
         elif state not in {"regular", "restricted"}:
             kind = "unverified"
-        elif host in sites:
-            kind = "owned"
-        elif host in earned._DIRECTORIES:
-            kind = "directory"
+        elif source_kind != "external":
+            kind = source_kind
         else:
             kind = "independent" if state == "regular" else "restricted"
         item = dict(publisher=host, source=src, target=dst, kind=kind, checked=stamp,

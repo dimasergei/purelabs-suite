@@ -189,7 +189,7 @@ def _record(cells, cols, provider, domain, today, valid):
     dest = urlsplit(target).hostname if target else ""
     if owner == publisher(domain) or dest and not _below(dest, domain):
         return None
-    kind = "owned" if owner in web_index._OWN else "directory" if owner in earned._DIRECTORIES else "external"
+    kind = earned.source_kind(source, owner, web_index._OWN)
     try:
         metadata = _metadata(row, today)
     except (ValueError, OverflowError):
@@ -338,6 +338,11 @@ def import_file(stream, domain="getpurelabs.com", provider="auto"):
         raise ValueError("Check CSV quoting and encoding. Use UTF-8 or UTF-16 with a byte order mark.") from None
 
 
+def _source_kind(source, publisher):
+    """Apply current exclusions to past imports without rewriting the evidence."""
+    return earned.source_kind(source, publisher, web_index._OWN)
+
+
 @contextmanager
 def _reader():
     path = store.ROOT / _FILE
@@ -347,6 +352,7 @@ def _reader():
         return
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.row_factory = sqlite3.Row
+        db.create_function("source_kind", 2, _source_kind, deterministic=True)
         db.execute("PRAGMA temp_store=FILE")
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
@@ -365,7 +371,7 @@ def candidates(domain="getpurelabs.com", after=0, limit=100):
             return []
         return [dict(r) for r in db.execute("""SELECT id,source,nullif(target,'') AS target,publisher,
                   nullif(observed,'') AS observed,provider FROM refs
-                  WHERE domain=? AND id>? AND kind='external' AND lost=0
+                  WHERE domain=? AND id>? AND lost=0 AND source_kind(source,publisher)='external'
                   ORDER BY id LIMIT ?""", (domain, after, limit))]
 
 
@@ -455,19 +461,19 @@ def _search(db, p):
         count(CASE WHEN lost=1 THEN 1 END) AS reported_lost"""
     metrics = dict(db.execute("SELECT " + counters + """,count(DISTINCT publisher) AS publishers,
           count(DISTINCT source) AS source_pages,count(DISTINCT nullif(target,'')) AS destinations,
-          count(DISTINCT CASE WHEN kind='external' AND target<>'' AND lost=0 THEN publisher END)
+          count(DISTINCT CASE WHEN target<>'' AND lost=0 AND source_kind(source,publisher)='external' THEN publisher END)
           AS external_pair_domains""" + tail, args).fetchone())
     metrics["full_text"] = fts
     metrics["imports"] = db.execute("SELECT count(*) FROM imports WHERE domain=?", (p["domain"],)).fetchone()[0]
     imports = [dict(row) for row in db.execute("SELECT * FROM imports WHERE domain=? ORDER BY import_id DESC LIMIT 100",
                                                 (p["domain"],))]
-    pub = [dict(row) for row in db.execute("SELECT publisher,kind," + counters +
-           ",nullif(max(observed),'') AS latest" + tail + " GROUP BY publisher ORDER BY records DESC,publisher LIMIT 500", args)]
+    pub = [dict(row) for row in db.execute("SELECT publisher,source_kind(source,publisher) AS kind," + counters +
+           ",nullif(max(observed),'') AS latest" + tail + " GROUP BY 1,2 ORDER BY records DESC,publisher,2 LIMIT 500", args)]
     dst = [dict(row) for row in db.execute("""SELECT target,count(*) AS pairs,
            count(DISTINCT publisher) AS publishers,nullif(max(observed),'') AS latest""" + tail +
            " AND target<>'' GROUP BY target ORDER BY pairs DESC,target LIMIT 500", args)]
     references, opportunities, seen = [], [], set()
-    rows = db.execute("""SELECT id,source,nullif(target,'') AS target,publisher,kind,
+    rows = db.execute("""SELECT id,source,nullif(target,'') AS target,publisher,source_kind(source,publisher) AS kind,
         nullif(observed,'') AS observed,basis,anchor,restrictions,lost,provider,import_id,first_import""" +
         tail + " ORDER BY id DESC LIMIT ? OFFSET ?", (*args, p["limit"], p["offset"]))
     for row in rows:

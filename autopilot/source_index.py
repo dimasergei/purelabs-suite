@@ -51,7 +51,7 @@ def capture(source, links, checked):
         return
     publisher = earned._domain(source)
     owned = _owned()
-    if publisher in owned:
+    if publisher in owned or earned.owned_dataset(source):
         return
     stamp = datetime.fromisoformat(checked)
     if stamp.tzinfo is None:
@@ -67,7 +67,7 @@ def capture(source, links, checked):
             continue
         kind = "Pure" if target in allowed else "WordPress" if target in _BLOG else ""
         if not kind:
-            if (earned._domain(target) in owned or
+            if (earned._domain(target) in owned or earned.owned_dataset(target) or
                     publisher in earned._DIRECTORIES or len(others) >= _MAX_PAGE or
                     not _TOPIC.search(best.text[:400])):
                 continue
@@ -113,7 +113,8 @@ def _read(*, related_targets=None):
             JOIN index_pages USING(source) WHERE checked>? AND checked<=? {condition}
             ORDER BY kind='Related',checked DESC,source,target""", bounds)
         owned = _owned()
-        return [dict(row) for row in rows if row["publisher"] not in owned], total
+        return [dict(row) for row in rows if row["publisher"] not in owned
+                and not earned.owned_dataset(row["source"]) and not earned.owned_dataset(row["target"])], total
 
 
 def candidates():

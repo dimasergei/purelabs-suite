@@ -30,12 +30,15 @@ _APPROACHED = frozenset({
     "exeter.ac.uk", "montana.edu", "mus.edu", "umt.edu", "msubillings.edu",
     "msun.edu", "gfcmsu.edu", "helenacollege.edu", "mtech.edu", "umwestern.edu",
     "dawson.edu", "fvcc.edu", "milescc.edu", "staceyhancock.github.io",
+    "ku.edu", "jmu.edu", "uchicago.edu", "boku.ac.at", "education.gov.uk", "psdi.ac.uk",
+    "forrt.org", "wisc.edu",
 })
 # Monitor prior directory listings and invited resources without submitting
 # anything. register() requires an exact verified parent for indirect links.
 _PIT = "https://built.indie.pit.world/p/pure-labs"
 _WORKSHEET = "https://purelabsresearch.wordpress.com/denominator-worksheet/"
 _HANDOFF = "https://purelabsresearch.wordpress.com/2026/12/21/trace-a-research-record/"
+_HANDOFF_CSV = "https://getpurelabs.com/downloads/research/record-handoff-worksheet.csv"
 _WATCH = (
     # Monitor public reading lists independently of the outreach queue. Link
     # checks normalize same-page sections to their canonical document path.
@@ -88,6 +91,12 @@ _WATCH = (
      "https://purelabsresearch.wordpress.com/the-87-report-audit-lab/"),
     ("https://opensciencestudies.eu/resources/", _RESOURCES[0]),
     ("https://math.montana.edu/shancock/data.html", _RESOURCES[0]),
+    ("https://research.ku.edu/responsible-conduct-research-resources", _HANDOFF_CSV),
+    ("https://www.jmu.edu/cfi/scholarship/resources/developing-your-skills.shtml", _HANDOFF_CSV),
+    ("https://ssrc.ssd.uchicago.edu/resources-and-initiatives/research-resources/guides", _HANDOFF_CSV),
+    ("https://boku.ac.at/en/besondere-organe-und-einrichtungen/ethics-committee/links", _HANDOFF_CSV),
+    ("https://dfe-analytical-services.github.io/analysts-guide/learning-development/learning-support.html", _HANDOFF_CSV),
+    ("https://guidance.psdi.ac.uk/docusaurus-pages/docs/intro/", _HANDOFF_CSV),
 )
 logger = logging.getLogger(__name__)
 
@@ -206,7 +215,8 @@ def _goal(db, stats, evidence):
         return dict(target=GOAL, current=0, tracking=False)
     prior = {row[0] for row in db.execute("SELECT domain FROM campaign_baseline")}
     links = [r for r in stats["links"] if r["tier"] == 1 and r["kind"] == "regular"
-             and not r["restricted"] and not r["directory"] and link_history.safe(r["source"])
+             and not r["restricted"] and not r["directory"] and not earned.owned_dataset(r["source"])
+             and link_history.safe(r["source"])
              and link_history.safe(r["target"])]
     active = set()
     if links:

@@ -28,11 +28,13 @@ def _imports(excluded, owned):
         return active, blocked
     with closing(link_audit._read_only(path)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
-        rows = db.execute("""SELECT publisher,destination,rel,lost FROM imported_links LIMIT ?""",
+        rows = db.execute("""SELECT publisher,destination,rel,lost,source FROM imported_links LIMIT ?""",
                           (link_intersect._MAX_PAIRS + 1,))
-        for i, (site, peer, rel, lost) in enumerate(rows):
+        for i, (site, peer, rel, lost, source) in enumerate(rows):
             if i >= link_intersect._MAX_PAIRS:
                 raise ValueError("Import too large.")
+            if earned.owned_dataset(source):
+                continue
             site, peer = _group(site), _group(peer)
             if peer in owned:
                 # Already reported or previously lost. Review via Link changes.

@@ -234,7 +234,7 @@ def _campaign():
                 or not _url(target) or not earned._direct(target) or not _url(src)):
             continue
         site = earned._domain(src)
-        if site not in earned._DIRECTORIES and site not in {earned._BLOG, earned._SITE}:
+        if earned.source_kind(src, site, {earned._BLOG, earned._SITE}) == "external":
             if active.get(site) != "regular":
                 active[site] = kind
     return active
@@ -267,7 +267,7 @@ def snapshot(domain="getpurelabs.com") -> dict:
                 if row["lost"]:
                     flags["lost"] += 1
                     continue
-                if site in owned:
+                if site in owned or earned.owned_dataset(row["source"]):
                     flags["owned"] += 1
                     continue
                 if site in earned._DIRECTORIES:
