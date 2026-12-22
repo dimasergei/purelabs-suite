@@ -8,6 +8,12 @@ PureStudio runs on one Mac. One FastAPI process serves six workspaces, seven det
 
 ## Current local release
 
+### Publisher distribution · December 22, 2026
+
+- The existing [Pure Research Guides feed on RSSAmp](https://rssamp.com/pure-research-guides) was overdue. A manual refresh changed its total from 50 to 55. [Five newly listed reader pages](observations/feed-refresh-2026-12-22.csv) linked to the five calculator URLs. A browser check of each source found a direct link with `rel="noopener"` and page-level `noindex, follow`. All five older readers displaced from page one still linked to Pure. Treat the new links as syndication on one existing domain. No new referring domains or independent editorial placements were verified in this refresh.
+- Across the two dated checks there were 72 distinct source–destination pairs on 63 source pages across seven domains. This is a sample, not a claim that search engines indexed these links. The original 67-row check remains unchanged. Directory and syndication findings stay outside the editorial total.
+- Follow-up tests passed all 38 focused checks and 18 subtests. The offline dashboard rendered all 56 views at 390 and 1,400 pixels, including the saved-link comparison. The public converter returned 125 mg for 0.125 g without sign-in. Keep Common Crawl off for quick checks. Previous partial bytes are retained unless deliberately discarded.
+
 ### Quick backlink checks · December 22, 2026
 
 Open [Web graph](http://localhost:8000/intelligence#open_graph) for online links or a local comparison. Neither needs the Common Crawl download.
