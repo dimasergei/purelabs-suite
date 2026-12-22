@@ -1,5 +1,7 @@
 ;(() => {
   'use strict'
+  // Discard incoming fragments and queries. Navigation is a user choice below.
+  history.replaceState(null,'','/governance')
   const root=document.querySelector('main')
   const css=document.createElement('style')
   css.textContent=`
@@ -12,6 +14,7 @@
     nav button[aria-pressed=true]{border-color:#2768c9;color:#095aba}header{margin-bottom:22px}
     section,article{margin-top:16px;background:#fff;border:1px solid #dbe3ed;border-radius:13px;padding:22px}
     a{text-decoration:none;color:#0059b9}button,select,input{font:inherit;color:inherit;background:white;border:1px solid #bccadd;border-radius:7px;padding:7px 12px;max-width:100%}
+    .destinations{gap:8px;margin:16px 0}.destinations a{background:#fff;border:1px solid #ccdaef;border-radius:7px;padding:8px 13px;font-weight:550}.destinations a:hover{background:#edf5ff;border-color:#94bbe9}
     button{cursor:pointer;font-weight:550;white-space:nowrap}button:hover{background:#eff5fe}button:disabled{opacity:.6;cursor:default}
     input{padding:9px 12px;min-width:0}button.primary{background:#1160c5;border-color:#1160c5;color:white}button.primary:hover{background:#084a9b}
     .stack{display:grid;gap:14px;min-width:0}.signin{max-width:425px;margin:7vh auto 0;padding:26px}
@@ -39,6 +42,15 @@
   const wrap=(tag,cls,...children)=>{const node=el(tag,undefined,cls);node.append(...children);return node}
   const btn=(label,action,cls)=>{const b=el('button',label,cls);b.type='button';b.onclick=action;return b}
   const link=(label,path)=>{const a=el('a',label);a.href=path;return a}
+  function dashboards(){
+    const shortcuts=wrap('div','row destinations',
+      link('SEO Intelligence','/intelligence'),link('Site audit','/audit'),
+      link('Web graph','/intelligence#open_graph'),link('Site structure','/intelligence#graph'),
+      link('AI markets','/intelligence#market_answers'),link('JavaScript rendering','/intelligence#render_delta'))
+    shortcuts.setAttribute('role','navigation')
+    shortcuts.setAttribute('aria-label','Open a dashboard')
+    return shortcuts
+  }
   const stamp=v=>v?new Date(v*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'—'
   const notice=el('div');notice.setAttribute('role','status')
   const note=(s,error=false)=>{notice.className=error?'error':'';notice.textContent=s}
@@ -95,7 +107,7 @@
       e.preventDefault()
       const attempt={name:name.value.trim(),password:pass.value}
       pass.value='';submit.disabled=true
-      await update('/login',attempt,'Signed in on this Mac.')
+      await update('/login',attempt,'Signed in. Choose a dashboard or manage access below.')
       submit.disabled=false
     }
     page.append(wrap('section','signin stack',el('h1','Sign in to PureStudio'),el('p','Use a local account for this Mac.','hint'),form))
@@ -160,8 +172,8 @@
     }
     const who=result.identity
     if(!who)return signin()
-    title.append(wrap('div','row',link('SEO Intelligence →','/intelligence'),btn('Refresh',load),btn('Sign out',()=>update('/logout',{},'Signed out.'))))
-    page.append(wrap('div','row between',el('h1','Team access'),el('span',who.name+' · '+who.role,'badge on')))
+    title.append(wrap('div','row',btn('Refresh',load),btn('Sign out',()=>update('/logout',{},'Signed out.'))))
+    page.append(wrap('div','row between',el('h1','Team access'),el('span',who.name+' · '+who.role,'badge on')),dashboards())
     const tiles=wrap('div','metrics')
     const metric=(label,v)=>tiles.append(wrap('article','',el('small',label),el('strong',v)))
     if(result.members)metric('Enabled members',result.members.filter(r=>r.enabled).length+' / '+result.members.length)

@@ -38,11 +38,12 @@ def _safe(url, root):
     return bool(_PATH.fullmatch(path) and not _PRIVATE.search(path))
 
 
-def _scope(audit):
+def _scope(audit, *, include_supplements=False):
     try:
         cfg = json.loads(audit["options"] or "{}")
-        # A sitemap supplement reuses prior observations. It cannot prove a new trend.
-        if isinstance(cfg, dict) and "sitemap_completion_of" not in cfg:
+        # A sitemap or rendering supplement reuses prior observations. It cannot prove a new trend.
+        if isinstance(cfg, dict) and (include_supplements or
+                not {"sitemap_completion_of", "retry_rendering_of"}.intersection(cfg)):
             return tuple(cfg.get(key, default) for key, default in
                          (("render_js", False), ("sitemap", ""), ("max_depth", 3), ("max_urls", 100)))
     except (ValueError, TypeError, RecursionError):

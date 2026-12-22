@@ -129,3 +129,43 @@ class GoogleInspectionTests(TestCase):
         self.db.chmod(0o644)
         with self.assertRaises(ValueError):
             gi.snapshot()
+
+
+class LocalFileTests(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(store,"ROOT",self.root))
+        self.enterContext(mock.patch.object(gi,"_now",return_value=datetime(2026,12,22,2,tzinfo=UTC)))
+        self.enterContext(mock.patch("socket.getaddrinfo",side_effect=AssertionError("No DNS")))
+        self.path = self.root / "pure-url-inspection.json"
+        self.path.write_text(json.dumps([fixture()]))
+        self.path.chmod(0o600)
+
+    def test_local_export_is_deduplicated_and_cli_prints_counts_only(self):
+        import io
+        with mock.patch("sys.argv",["google_inspections","--import-file",str(self.path),"--expect-pages","1"]), \
+                mock.patch("sys.stdout",new_callable=io.StringIO) as output:
+            gi.main()
+        self.assertIn("Saved 1 page check.",output.getvalue())
+        self.assertNotIn(GUIDE,output.getvalue())
+        self.assertEqual(gi.import_file(self.path)["added"],0)
+        self.assertEqual(gi.snapshot()["metrics"]["inspection_pages"],1)
+
+    def test_no_wrong_file_partial_import_or_link(self):
+        with self.assertRaises(ValueError):
+            gi.import_file(self.path,expected_pages=29)
+        alias = self.root / "linked.json"
+        alias.symlink_to(self.path)
+        with self.assertRaises(OSError):
+            gi.import_file(alias)
+        self.path.chmod(0o666)
+        with self.assertRaises(ValueError):
+            gi.import_file(self.path)
+        self.path.chmod(0o600)
+        self.path.write_text(json.dumps([fixture(),fixture(url=HOME+"admin")]))
+        with self.assertRaises(ValueError):
+            gi.import_file(self.path)
+        self.path.write_bytes(b" "* (gi._BYTES + 1))
+        with self.assertRaises(ValueError):
+            gi.import_file(self.path)
+        self.assertFalse((self.root/gi._FILE).exists())

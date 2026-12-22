@@ -139,7 +139,7 @@ class Evidence(unittest.IsolatedAsyncioTestCase):
             await op.locator('textarea[name=paste]').fill(self.sample.decode())
             async with page.expect_response("**/api/intelligence") as refreshed:
                 release.set()
-            await (await refreshed.value).finished()
+            self.assertIn("modules", await (await refreshed.value).json())
             await page.wait_for_selector('#refresh:enabled')
             self.assertEqual(await op.locator('textarea[name=paste]').input_value(),self.sample.decode())
             await op.get_by_role('button',name='Import into index').click()

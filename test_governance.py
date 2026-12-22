@@ -1,6 +1,8 @@
 """Exercise team policy against isolated local routes and temporary storage."""
+import io
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -31,6 +33,8 @@ class TeamAccess(unittest.IsolatedAsyncioTestCase):
         @app.get("/api/private-audit")
         @app.get("/api/autopilot")
         @app.get("/api/audit/{key}/page")
+        @app.get("/api/audit/{key}/rendering")
+        @app.post("/api/audit/{key}/retry-rendering")
         @app.get("/jobs")
         @app.get("/videos/{key}")
         @app.get("/api/intelligence/delivery/{key}")
@@ -106,7 +110,7 @@ class TeamAccess(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/intelligence")).status_code,200)
         check = await self.client.get("/intelligence",headers={"sec-fetch-dest":"document"})
         self.assertEqual(check.status_code,303)
-        self.assertEqual(check.headers["location"],"/governance")
+        self.assertEqual(check.headers["location"],"/governance#access")
         with patch("autopilot.engine.status",return_value={"plan":dict(
                 supervised=True,target="getpurelabs.com",enabled=True,placements=True,keywords=["private"]),
                 "runs":["private"]}):
@@ -114,6 +118,76 @@ class TeamAccess(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.json(),{"plan":dict(supervised=True,target="getpurelabs.com",
                                                        enabled=True,placements=True)})
             self.assertEqual((await self.client.get("/api/autopilot",headers={"sec-fetch-mode":"cors"})).status_code,401)
+
+    async def test_external_dashboard_visits_only_reach_the_fixed_gate(self):
+        self.setup()
+        headers = {"sec-fetch-site":"cross-site", "sec-fetch-mode":"navigate",
+                   "sec-fetch-dest":"document", "origin":"https://elsewhere.example"}
+        for who in ("anonymous","owner"):
+            if who == "owner":
+                await self.login()
+            for path in ("/", "/audit", "/intelligence#market_answers",
+                         "/intelligence#//elsewhere.example", "/autopilot", "/seo"):
+                result = await self.client.get(path,headers=headers)
+                self.assertEqual(result.status_code,303)
+                self.assertEqual(result.headers["location"],"/governance#access")
+                self.assertEqual(result.headers["referrer-policy"],"no-referrer")
+                self.assertEqual(result.headers["cache-control"],"no-store")
+                self.assertNotIn("set-cookie",result.headers)
+                self.assertEqual(result.content,b"")
+            landing = await self.client.get("/intelligence#bad",headers=headers,follow_redirects=True)
+            self.assertEqual(landing.status_code,200)
+            self.assertEqual(str(landing.url),ORIGIN+"/governance#access")
+            self.assertNotIn("dimitri",landing.text)
+            script=(await self.client.get("/governance.js")).text
+            for path in ("/audit","/intelligence#graph","/intelligence#open_graph","/intelligence#market_answers"):
+                self.assertIn("'"+path+"'",script)
+            self.assertNotIn("location.",script)
+            self.assertNotIn("document.referrer",script)
+            self.assertLess(script.index("if(!who)return signin()"),script.index(",dashboards()"))
+        self.assertEqual((await self.client.get("/api/intelligence")).json()["name"],"dimitri")
+
+    async def test_external_exclusions_and_no_redirects_for_queries_or_embeds(self):
+        self.setup()
+        headers={"sec-fetch-site":"cross-site","sec-fetch-mode":"navigate","sec-fetch-dest":"document"}
+        for path in (AUTH, "/api/autopilot", "/api/intelligence", "/api/private-audit", "/unknown",
+                     "/settings", "/intelligence/portable", "/audit?panel=1", "/%61udit",
+                     "/intelligence?next=https://elsewhere.example"):
+            result=await self.client.get(path,headers=headers)
+            self.assertEqual(result.status_code,403,path)
+            self.assertNotIn("location",result.headers)
+        for method in ("POST","HEAD","PUT","PATCH","DELETE","OPTIONS"):
+            result=await self.client.request(method,"/audit",headers=headers)
+            self.assertEqual(result.status_code,403,method)
+            self.assertNotIn("location",result.headers)
+        for diff in ({"sec-fetch-mode":"cors"},{"sec-fetch-dest":"iframe"},
+                     {"sec-fetch-site":"same-site"},{"sec-fetch-mode":""},{"sec-fetch-dest":"embed"}):
+            self.assertEqual((await self.client.get("/audit",headers=headers|diff)).status_code,403)
+        self.assertEqual((await self.client.get("/intelligence?next=bad",headers={
+            "sec-fetch-dest":"document"})).status_code,401)
+        self.assertEqual((await self.client.get("/intelligence",headers={"sec-fetch-dest":"iframe"})).status_code,401)
+
+    def test_private_setup_retry(self):
+        out,err=io.StringIO(),io.StringIO()
+        with patch("sys.argv",["dashboard.governance","setup","dimitri"]), \
+                patch("sys.stdin.isatty", return_value=True), patch("sys.stdout",out), patch("sys.stderr",err), \
+                patch.object(team.getpass,"getpass",side_effect=["short",SECRET,SECRET+"x",SECRET,SECRET]) as ask:
+            team.main()
+        self.assertEqual(ask.call_count,5)
+        self.assertIn("did not match",err.getvalue())
+        self.assertNotIn(SECRET,err.getvalue()+out.getvalue())
+        self.assertEqual(team._sign_in("dimitri",SECRET,None)[0],200)
+
+    def test_setup_aborts_without_echo_or_changes(self):
+        def unavailable(*args):
+            warnings.warn("No private terminal",team.getpass.GetPassWarning)
+            self.fail("No echo fallback allowed")
+        for reason in (EOFError, KeyboardInterrupt, unavailable):
+            with patch("sys.argv",["dashboard.governance","setup","dimitri"]), \
+                    patch("sys.stdin.isatty",return_value=True), patch("sys.stderr",io.StringIO()), \
+                    patch.object(team.getpass,"getpass",side_effect=reason), self.assertRaises(SystemExit):
+                team.main()
+            self.assertFalse(team._folder().exists())
 
     async def test_session_expiration_logout_and_rotation(self):
         self.setup()
@@ -170,6 +244,8 @@ class TeamAccess(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(check.status_code,200)
             self.assertEqual((await c.get("/api/intelligence")).json()["name"],role)
             self.assertEqual((await c.get("/api/audit/99/page")).status_code,200)
+            self.assertEqual((await c.get("/api/audit/99/rendering")).status_code,200)
+            self.assertEqual((await c.post("/api/audit/99/retry-rendering")).status_code,403)
             self.assertEqual((await c.get("/api/intelligence/delivery/"+"a"*32)).status_code,200)
             for action in ("magic","provider_index/search","tasks/history"):
                 self.assertEqual((await c.post("/api/intelligence/"+action)).status_code,200)

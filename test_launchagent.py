@@ -202,6 +202,32 @@ def wait_until_idle():""")
             self.assertIn("Waiting for " + table, self.last.stdout)
         self.assertIn("Five-minute link checks enabled", self.last.stdout)
 
+    def test_wait_long_handles_overnight_rendering(self):
+        self.run_script()
+        self.prepare_boost()
+        with sqlite3.connect(self.base / "data/audit.sqlite") as db:
+            db.executescript("CREATE TABLE audits(state); INSERT INTO audits VALUES('Running');")
+        self.simulate_wait("""elapsed += 10*3600
+    with sqlite3.connect("data/audit.sqlite") as db:
+        if elapsed >= 20*3600:
+            db.execute("UPDATE audits SET state='Complete'")""")
+        calls = self.run_script("--boost", "--wait-long")
+        self.assertLess(calls.index("poll 36010"), calls.index("bootout"))
+        self.assertEqual(calls.count("bootstrap"), 2)
+        self.assertIn("Waiting for audits", self.last.stdout)
+        self.assertIn("Five-minute link checks enabled", self.last.stdout)
+
+    def test_wait_long_exit_leaves_worker_running(self):
+        self.run_script()
+        self.prepare_boost()
+        with sqlite3.connect(self.base / "data/audit.sqlite") as db:
+            db.executescript("CREATE TABLE audits(state); INSERT INTO audits VALUES('Running');")
+        self.simulate_wait("elapsed += 48*3600")
+        calls = self.run_script("--boost", "--wait-long", success=False)
+        self.assertIn("48 hours", self.last.stderr)
+        self.assertNotIn("bootout", calls)
+        self.assertFalse((self.base/"enabled").exists())
+
     def test_boost_refuses_to_interrupt_new_background_operations(self):
         self.run_script()
         self.prepare_boost()

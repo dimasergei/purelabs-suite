@@ -240,6 +240,29 @@ def _page(out, totals, url, data):
                                              detail="Compare the public response and rendered page before editing."))
 
 
+def classify(row, root):
+    """Apply one privacy and measurement policy to direct HTTP 200 rows."""
+    if (not root or not site_graph._safe(row["url"], root)
+            or not isinstance(row["issues"], str) or len(row["issues"]) > 4096
+            or not isinstance(row["meta_robots"], str) or len(row["meta_robots"]) > 1024):
+        return None, None
+    try:
+        issues = json.loads(row["issues"])
+    except (ValueError, RecursionError):
+        return None, None
+    if not isinstance(issues, list) or not all(isinstance(item, str) for item in issues):
+        return None, None
+    flags = " ".join(i for i in issues if i not in ("JS rendering failed", "Incomplete JS replay"))
+    if site_graph._EXCLUDE.search(flags + " " + row["meta_robots"]):
+        return None, None
+    if "JS rendering failed" in issues:
+        return "failed", None
+    if "Incomplete JS replay" in issues:
+        return "incomplete", None
+    data = _decode(row["sample"], root)
+    return ("measured", data) if data is not None else ("unmeasured", None)
+
+
 def _read(db, root, out, audit_id):
     # Single-URL checks stay separate from the homepage baseline. Also accept
     # the same scope saved by versions prior to the dedicated sample button.
@@ -256,7 +279,7 @@ def _read(db, root, out, audit_id):
                     CASE WHEN length(options)<=65536 THEN options END AS options
                     FROM audits WHERE {where} AND state='Complete' AND checked>0
                     ORDER BY id DESC LIMIT 30""", parameters):
-            scope = site_graph._scope(row)
+            scope = site_graph._scope(row, include_supplements=True)
             if not scope or scope[0] is not True:
                 continue
             if sample and (not site_graph._safe(row["url"], root) or not sample_path(row["url"])
@@ -284,30 +307,13 @@ def _read(db, root, out, audit_id):
             out["notes"].append("Partial report. The 50,000-page processing limit was reached.")
             break
         url = row["url"]
-        if (not site_graph._safe(url, root) or not isinstance(row["issues"], str)
-                or not isinstance(row["meta_robots"], str)):
+        outcome, data = classify(row, root)
+        if not outcome:
             continue
-        try:
-            issues = json.loads(row["issues"])
-        except (ValueError, RecursionError):
-            continue
-        if not isinstance(issues, list) or not all(isinstance(item, str) for item in issues):
-            continue
-        failed = "JS rendering failed" in issues
-        flags = " ".join(i for i in issues if i not in ("JS rendering failed", "Incomplete JS replay"))
-        flags += " " + row["meta_robots"]
-        if site_graph._EXCLUDE.search(flags):
-            continue
-        if failed:
-            counts["failed_pages"] += 1
-            continue
-        if "Incomplete JS replay" in issues:
-            counts["incomplete_pages"] += 1
-            counts["unmeasured_pages"] += 1
-            continue
-        data = _decode(row["sample"], root)
-        if data is None:
-            counts["unmeasured_pages"] += 1
+        if outcome != "measured":
+            counts[outcome + "_pages"] += 1
+            if outcome == "incomplete":
+                counts["unmeasured_pages"] += 1
             continue
         _page(out, counts, url, data)
 
@@ -322,6 +328,9 @@ def _read(db, root, out, audit_id):
         out["metrics"]["shadow_pages"] = counts["shadow_pages"] if counts["shadow_checked"] else None
         out["summary"] = (f"{counts['changed_pages']} of {counts['measured_pages']} pages changed from "
                           f"response HTML to rendered DOM · {counts['lab_pages']} with replay timings.")
+    if site_graph._scope(audit) is None:
+        out["notes"].append("Combined audit. Saved observations retain the original crawl date. "
+                            "Use a fresh full audit for a time comparison.")
     if sample:
         out["summary"] = "Single URL · " + out["summary"]
     if counts["incomplete_pages"]:

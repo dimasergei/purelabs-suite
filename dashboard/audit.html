@@ -30,6 +30,17 @@
 #jsView small{display:block;overflow-wrap:anywhere}
 #jsView a{text-decoration:underline;font-size:13px}
 #jsView p{margin:8px 0}
+#jsView .audit-metrics{margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr))}
+#jsView .audit-metrics div{padding:10px 12px}
+#jsView .audit-metrics b{font-variant-numeric:tabular-nums}
+#jsView .row{align-items:center}
+#jsView button{padding:8px 12px}
+#jsView button[aria-pressed=true]{background:var(--accent);color:white}
+#jsRetryHelp{flex:1 1 220px}
+#jsRetryStatus{color:#933c03}
+#jsTrouble{padding:10px 12px;border-left:3px solid #c67621;background:var(--paper);font-size:13px}
+#jsTrouble strong{color:var(--ink)}
+#jsIssues:empty{display:none}
 #export{text-decoration:underline;font-size:13px;font-weight:550}
 </style>
 <body>
@@ -92,8 +103,28 @@ Choose up to 50,000 URLs. After following links to your depth limit, the crawler
 <div id="jsView" hidden>
 <strong>JavaScript rendering</strong>
 <p id="jsSummary" role="status"></p>
+<div class="audit-metrics" aria-label="Rendering coverage">
+<div><span class="micro">Complete replays</span><b id="jsMeasured"></b></div>
+<div><span class="micro">Incomplete</span><b id="jsIncomplete"></b></div>
+<div><span class="micro">Failed</span><b id="jsFailed"></b></div>
+<div id="jsSitemap"><span class="micro" id="jsPendingLabel">Sitemap pending</span><b id="jsPending"></b></div>
+</div>
+<small id="jsRetryProgress" role="status" hidden></small>
+<small id="jsScope"></small>
 <small id="jsMetrics"></small>
-<a href="/intelligence#render_delta">Open latest rendering report ↗</a>
+<div id="jsTrouble" hidden>
+<strong>Review replay warnings</strong>
+<p id="jsIncompleteHelp">A same-host script was blocked, unavailable or returned an unexpected response during replay. DOM changes remain unmeasured for that URL. Compare the script response in a regular browser with the recorded issues before changing the site.</p>
+<p id="jsFailedHelp">A failed replay produced no usable comparison. Check Chromium availability and the page response. A replay failure alone does not establish a site error.</p>
+<small>Filters count all affected URLs, including pages outside the comparison set. One URL may have several warnings. Select a URL to inspect its saved details.</small>
+</div>
+<div class="row" id="jsIssues" aria-label="Filter all audit URLs by replay issue"></div>
+<div class="row" id="jsRetry" hidden>
+<button id="retryRendering" aria-describedby="jsRetryHelp">Retry unfinished renders</button>
+<small id="jsRetryHelp"></small>
+</div>
+<small role="status" id="jsRetryStatus"></small>
+<a id="jsLatest" href="/intelligence#render_delta">Open latest rendering report ↗</a>
 </div>
 <div class="audit-metrics">
 <div><span class="micro">Checked</span><b id="checked"></b></div>
@@ -205,7 +236,7 @@ async function loadDiff(nextCursors=['']){
  cursors=nextCursors
  comparison=data
  const prev=data.previous
- el('baseline').textContent=data.supplement?'This sitemap pass reused earlier checks. Run a fresh audit to measure changes.':prev?'Compared with audit #'+prev.id+' · '+new Date(prev.created.replace(' ','T')+'Z').toLocaleString()+'. Titles and canonicals compare pages returning HTTP 200 in both runs.':'No earlier completed crawl for this start URL.'
+ el('baseline').textContent=data.supplement?'This pass reused earlier checks. Run a fresh audit to measure changes.':prev?'Compared with audit #'+prev.id+' · '+new Date(prev.created.replace(' ','T')+'Z').toLocaleString()+'. Titles and canonicals compare pages returning HTTP 200 in both runs.':'No earlier completed crawl for this start URL.'
  showDiff()
 }
 function switchTab(diff){
@@ -259,24 +290,118 @@ function pageRow(page){
  row.insertCell().textContent=page.response_ms==null?'—':page.response_ms+' ms'
  row.insertCell().textContent=page.issues.join(' · ')||'—'
 }
-async function rendering(epoch) {
- const data=await request(path()+'/rendering')
- if(epoch!==generation)return
- const scope=data.coverage?.[0], page=data.pages?.[0]
- el('jsSummary').textContent=data.summary
+// The results response includes a whole-audit summary even when the URL table is filtered.
+// Never infer a successful replay from the absence of a warning.
+function jsCoverage(progress, running){
+ for(const [field,id] of [['measured','jsMeasured'],['incomplete','jsIncomplete'],['failed','jsFailed']]){
+  el(id).textContent=progress?.[field]??'—'
+ }
+ el('jsPendingLabel').textContent=running?'Sitemap pending':'Sitemap unchecked'
+ el('jsPending').textContent=progress?.pending==null?'Unknown':
+  progress.pending+(progress.sitemap_total!=null?' / '+progress.sitemap_total:'')
+}
+function drillDown(issue){
+ switchTab(false)
+ el('query').value=''
+ el('issue').value=issue
+ el('issue').focus()
+ refresh(true).catch(showError)
+}
+function jsProgress(audit,progress,issues,settings){
+ const live=audit.state==='Running', done=audit.state==='Complete'
+ const count=label=>issues.find(i=>i.value===label)?.n??0
+ const incomplete=count('Incomplete JS replay'), failed=count('JS rendering failed')
+ const jsView=el('jsView')
+ if(jsView.dataset.audit!==String(audit.id)){
+  jsView.dataset.audit=audit.id
+  el('jsRetryStatus').textContent=''
+ }
+ jsView.hidden=false
+ jsCoverage(progress,live)
+ el('jsSitemap').hidden=!!settings.sample_only
+ const changes=progress?.changed==null||!progress.measured?'':(' · '+progress.changed+' changed after rendering')
+ el('jsSummary').textContent=(live?'Live':'Saved')+' · '+audit.checked+(audit.checked===1?' URL':' URLs')+' checked'+changes
+ const mapNote=settings.sample_only?'':progress?.pending==null?' Sitemap coverage is unknown.':
+  ' Sitemap coverage includes all known entries. Linked pages may extend beyond the sitemap.'
+ const previous=settings.retry_rendering_of||settings.sitemap_completion_of
+ const retry=el('jsRetryProgress')
+ retry.hidden=!(settings.retry_rendering_of&&progress?.retry_total>0)
+ retry.textContent=retry.hidden?'':'Retry of audit #'+settings.retry_rendering_of+' · '+
+  progress.retry_attempted+' of '+progress.retry_total+' attempted · '+progress.retry_recovered+' now measured · '+
+  progress.retry_unavailable+' checked without a usable comparison'+
+  (progress.retry_unavailable?' (incomplete, failed, inaccessible or ineligible).':'.')
+ el('jsScope').textContent='Replay counts cover eligible public HTTPS pages returning 200 without redirects.'+mapNote+
+  (previous?' This pass includes saved checks from audit #'+previous+'.':'')
+ el('jsMetrics').textContent=''
+ el('jsLatest').hidden=!done
+ el('jsTrouble').hidden=!incomplete&&!failed
+ el('jsIncompleteHelp').hidden=!incomplete
+ el('jsFailedHelp').hidden=!failed
+ const actions=el('jsIssues')
+ // Keep focused buttons in place while the live table refreshes.
+ const filters=[['Incomplete JS replay','View incomplete'],['JS rendering failed','View failed'],['Uncrawled','View uncrawled']]
+ for(const {value} of issues){
+  if(value.startsWith('JS script '))filters.push([value,value])
+ }
+ for(const button of Array.from(actions.children)){
+  if(!count(button.dataset.issue))button.remove()
+ }
+ for(const [issue,title] of filters){
+  const n=count(issue)
+  if(!n)continue
+  let button=Array.from(actions.children).find(b=>b.dataset.issue===issue)
+  if(!button){
+   button=document.createElement('button')
+   button.className='alt'
+   button.dataset.issue=issue
+   button.onclick=()=>drillDown(issue)
+   actions.append(button)
+  }
+  button.textContent=title+' · '+n
+  button.setAttribute('aria-pressed',String(el('issue').value===issue&&!el('query').value))
+ }
+ el('jsRetry').hidden=!done||!(progress?.retryable>0)
+ if(!el('jsRetry').hidden){
+  const limit=audit.url==='https://getpurelabs.com/'?'Pure retries allow up to 48 paced same-host requests per page. ':''
+  const order=el('finishMap').hidden?'':'For full coverage, check the remaining sitemap URLs first and retry from the resulting audit. '
+  el('jsRetryHelp').textContent=order+limit+'Recheck '+progress.retryable+' eligible '+(progress.retryable===1?'URL':'URLs')+
+   ' in a separate audit. Existing successful checks retain their original date. Confirm Proton VPN first.'
+ }else if(done&&(incomplete||failed)){
+  const options=Array.from(el('runs').options)
+  const child=options.find(o=>o.dataset.retry===String(audit.id)&&o.dataset.state!=='Failed')
+  const newer=options.find(o=>Number(o.value)>audit.id&&o.dataset.completed===audit.url)
+  el('jsRetryStatus').textContent=child?'Open retry #'+child.value+' in Saved audits · '+child.dataset.state:
+   newer?'Open newer audit #'+newer.value+' to review retry options.':''
+ }else if(audit.state==='Failed'&&settings.retry_rendering_of){
+  el('jsRetryStatus').textContent='To retry again, select the original audit #'+settings.retry_rendering_of+'.'
+ }
+}
+let renderReport
+async function rendering(epoch,progress) {
+ const current=path()
+ // Fetch the completed comparison once per selection, never once per URL or table filter.
+ if(renderReport?.path!==current){
+  const pending=request(current+'/rendering').then(data=>({
+   summary:data.summary,scope:data.coverage?.[0],page:data.pages?.[0],change:data.changes?.[0]
+  }))
+  renderReport={path:current,pending}
+  pending.catch(()=>{if(renderReport?.pending===pending)renderReport=null})
+ }
+ const {scope,page,summary,change}=await renderReport.pending
+ if(epoch!==generation||path()!==current)return
+ if(scope&&!progress)jsCoverage({...scope,failed:scope.failures},false)
+ if(summary&&(scope?.measured||!progress))el('jsSummary').textContent=summary
  const details=[]
- if(scope)details.push(scope.measured+' measured',scope.unmeasured+' unmeasured',scope.failures+' failures')
+ if(scope)details.push(scope.unmeasured+' unmeasured (includes incomplete replays)',scope.lab_pages+' with replay timings')
  if(scope?.scope==='Single URL'&&page){
   details.push(page.html_words+' → '+page.dom_words+' words',page.html_links+' → '+page.dom_links+' links')
-  if(data.changes?.[0])details.push('Changed fields · '+data.changes[0].fields)
+  if(change)details.push('Changed fields · '+change.fields)
  }
- if(scope?.incomplete)details.push(scope.incomplete+' incomplete script loads')
  el('jsMetrics').textContent=details.join(' · ')
- el('jsView').hidden=false
 }
 async function refresh(reset=false){
  clearTimeout(timer)
- el('jsView').hidden=true
+ if(el('jsView').dataset.audit!==el('runs').value)el('jsView').hidden=true
  const epoch=++generation
  el('resume').hidden=el('resumeHelp').hidden=true
  el('finishMap').hidden=el('finishHelp').hidden=true
@@ -284,12 +409,14 @@ async function refresh(reset=false){
  if(reset)offset=0
  const issue=el('issue').value
  const params=new URLSearchParams({issue,q:el('query').value.trim()})
- const {audit,issues,pages,total}=await request(path()+'?'+params+'&offset='+offset)
+ const {audit,issues,pages,total,render_progress}=await request(path()+'?'+params+'&offset='+offset)
  await window.reconcileCrawl?.(audit)
  if(epoch!==generation)return
  const settings=JSON.parse(audit.options||'{}')
  savedRules=settings.extractors||[]
- if(audit.state==='Complete'&&settings.render_js===true)rendering(epoch).catch(err=>{if(epoch===generation)showError(err)})
+ const selected=el('runs').selectedOptions[0]
+ selected.dataset.state=audit.state
+ if(audit.state==='Complete')selected.dataset.completed=audit.url
  el('reuseRules').disabled=!savedRules.length
  el('report').hidden=false
  if(!el('diffPanel').hidden)loadDiff().catch(showError)
@@ -309,6 +436,10 @@ async function refresh(reset=false){
    tooLarge?'Over 50,000 combined URLs. Use a new depth-zero crawl to prioritize the sitemap.':
    'Checks only missed URLs on the saved sitemap. A separate report keeps the original date and all '+audit.checked+' earlier checks. Confirm Proton VPN first.'
  }
+ if(settings.render_js===true){
+  jsProgress(audit,render_progress,issues,settings)
+  if(audit.state==='Complete')rendering(epoch,render_progress).catch(err=>{if(epoch===generation)showError(err)})
+ }else el('jsView').hidden=true
  el('sampleStart').disabled=el('start').disabled=audit.state==='Running'
  el('checked').textContent=audit.checked
  el('mapped').textContent=audit.state==='Running'?'…':audit.sitemap_urls
@@ -324,23 +455,27 @@ async function refresh(reset=false){
  el('next').disabled=offset+pages.length>=total
  if(audit.state==='Running')timer=setTimeout(()=>refresh().catch(showError),3000)
 }
-async function historyList(){
+async function historyList(preferred){
  const runs=await request(root)
  el('runs').replaceChildren(...runs.map(r=>{
-  let parent, sample
+  let parent, sample, retry
   try{
    const settings=JSON.parse(r.options||'{}')
    parent=settings.sitemap_completion_of
+   retry=settings.retry_rendering_of
    sample=settings.sample_only
   }catch{}
-  const option=new Option('#'+r.id+(parent?' · Sitemap from #'+parent:sample?' · JavaScript sample':'')+' · '+r.url+' · '+new Date(r.created.replace(' ','T')+'Z').toLocaleString(),r.id)
-  if(parent)option.dataset.parent=String(parent)
+  const option=new Option('#'+r.id+(retry?' · Replay retry from #'+retry:parent?' · Sitemap from #'+parent:sample?' · JavaScript sample':'')+' · '+r.url+' · '+new Date(r.created.replace(' ','T')+'Z').toLocaleString(),r.id)
+  option.dataset.state=r.state
+  if(retry)option.dataset.retry=String(retry)
+  else if(parent)option.dataset.parent=String(parent)
   if(r.state==='Complete')option.dataset.completed=r.url
   return option
  }))
  if(!runs.length){el('status').textContent='Start a crawl to see your first report.';return}
  const running=runs.find(r=>r.state==='Running')
- if(running)el('runs').value=running.id
+ if(preferred&&runs.some(r=>r.id===preferred))el('runs').value=preferred
+ else if(running)el('runs').value=running.id
  el('issue').value=''
  el('query').value=''
  await refresh(true)
@@ -367,6 +502,21 @@ el('crawl').onsubmit=async e=>{
  }catch(err){showError(err);el('start').disabled=false}
 }
 el('stop').onclick=()=>request(path()+'/stop',{}).then(()=>refresh()).catch(showError)
+el('retryRendering').onclick=async()=>{
+ const current=path(), button=el('retryRendering')
+ if(button.disabled||el('jsRetry').hidden||el('jsView').dataset.audit!==el('runs').value)return
+ el('notice').textContent=el('jsRetryStatus').textContent=''
+ if(!protonConfirmed()){el('jsRetryStatus').textContent='Confirm Proton VPN before retrying.';return}
+ button.disabled=true
+ try{
+  const {id}=await request(current+'/retry-rendering',{vpn:true})
+  if(current!==path())return
+  switchTab(false)
+  await historyList(id)
+ }catch(err){
+  if(current===path())el('jsRetryStatus').textContent=err.message
+ }finally{button.disabled=false}
+}
 el('finishMap').onclick=async()=>{
  const current=path()
  el('notice').textContent=''

@@ -232,3 +232,44 @@ def _report(rows):
                     "Changes compare consecutive Toronto dates on the same property. Missing dates and canonical values stay unknown.",
                     "Only the last check per page and date is retained. History displays the latest 1,000 of up to 5,000 saved checks."
                 ])
+
+
+def import_file(path, *, expected_pages=None):
+    """Import one explicitly chosen local export, preserving the web validation rules."""
+    if store.ROOT.is_symlink() or store.ROOT.stat().st_uid != os.getuid():
+        raise ValueError("Run this command from your local PureStudio project.")
+    if not os.fspath(path).lower().endswith(".json"):
+        raise ValueError("Choose an inspection JSON file.")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        meta = os.fstat(source.fileno())
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1 or meta.st_uid != os.getuid()
+                or meta.st_mode & 0o022 or not 0 < meta.st_size <= _BYTES):
+            raise ValueError("Choose a local export you own, up to 1 MiB.")
+        data = source.read(_BYTES + 1)
+        if len(data) != meta.st_size:
+            raise ValueError("The export changed. Choose a completed download.")
+    raw = data.decode("utf-8")
+    if expected_pages is not None and len(_parse(raw, _now())) != expected_pages:
+        raise ValueError("This file has a different page count. Choose the intended export.")
+    return ingest(raw)
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="Save a Google inspection export on this Mac.")
+    parser.add_argument("--import-file", required=True, metavar="JSON")
+    parser.add_argument("--expect-pages", type=int, metavar="COUNT")
+    args = parser.parse_args()
+    try:
+        report = import_file(args.import_file, expected_pages=args.expect_pages)
+    except (OSError, sqlite3.Error, UnicodeError):
+        parser.exit(1, "Could not read the selected export or local history. "
+                       "Choose the JSON file in Google history.\n")
+    except ValueError as exc:
+        parser.exit(1, f"{exc}\n")
+    print(report["reason"], report["summary"])
+
+
+if __name__ == "__main__":
+    main()

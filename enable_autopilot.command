@@ -26,8 +26,9 @@ log = str(base / "data/dashboard-server.log")
 domain = f"gui/{os.getuid()}"
 service = f"{domain}/{label}"
 temporary = f"{domain}/com.purelabs.suite.dashboard"
-wait_for_work = sys.argv[1:] == ["--boost", "--wait"]
-WAIT_LIMIT = 90 * 60
+long_wait = sys.argv[1:] == ["--boost", "--wait-long"]
+wait_for_work = long_wait or sys.argv[1:] == ["--boost", "--wait"]
+WAIT_LIMIT = 48 * 3600 if long_wait else 90 * 60
 job = dict(Label=label, ProgramArguments=script + ["--agent"],
            WorkingDirectory=str(base), RunAtLoad=True, KeepAlive=True,
            ThrottleInterval=30, ExitTimeOut=90, Umask=0o077,
@@ -190,7 +191,8 @@ def wait_until_idle():
         table = active_work()
         now = time.monotonic()
         if now >= deadline:
-            sys.exit("Waited 90 minutes for active work. No restart attempted. Retry when idle.")
+            duration = "48 hours" if long_wait else "90 minutes"
+            sys.exit(f"Waited {duration} for active work. No restart attempted. Retry when idle.")
         if not table:
             if previous:
                 print("Active work finished. Checking the service before restart.", flush=True)
@@ -198,13 +200,13 @@ def wait_until_idle():
         if table != previous or now >= next_update:
             print(f"Waiting for {table} to finish. Up to {int(deadline-now)} seconds left. "
                   "Ctrl-C cancels the wait.", flush=True)
-            previous, next_update = table, now + 60
+            previous, next_update = table, now + (900 if long_wait else 60)
         time.sleep(min(5, deadline - now))
 
 
 def main():
     if not wait_for_work and sys.argv[1:] not in ([], ["--disable"], ["--growth"], ["--boost"]):
-        sys.exit("Usage: /bin/bash ./enable_autopilot.command [--disable|--growth|--boost [--wait]]")
+        sys.exit("Usage: /bin/bash ./enable_autopilot.command [--disable|--growth|--boost [--wait|--wait-long]]")
     if plist.is_symlink() or (plist.exists() and plistlib.loads(plist.read_bytes()) != job):
         sys.exit(f"Different LaunchAgent already present. Left {plist} untouched.")
     loaded = subprocess.run(["/bin/launchctl", "print", service],

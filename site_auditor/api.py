@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
 
-from . import crawler, render_delta, report, resume
+from . import crawler, render_delta, render_retry, report, resume
 from .extractors import Extractor
 
 active = {}
@@ -146,14 +146,50 @@ async def complete_sitemap(key: int, body: ResumeRequest):
     return await launch(worker)
 
 
+@router.post("/{key}/retry-rendering")
+async def retry_rendering(key: int, body: ResumeRequest):
+    audit = lookup(key)
+    if audit["state"] != "Complete":
+        raise HTTPException(409, "Choose a completed JavaScript crawl.")
+    options = await saved_options(audit, body)
+    worker = render_retry.RenderRetry(key, options)
+    return await prepare_pass(worker, audit)
+
+
+async def prepare_pass(worker, audit, *, resume_existing=False):
+    """Keep the audit slot while a large SQLite copy or resume runs off-loop."""
+    if active:
+        raise HTTPException(409, "Wait for the current audit to finish.")
+    slot = "preparing-crawl"
+    prepare = worker.claim if resume_existing else worker.fork
+    task = asyncio.create_task(asyncio.to_thread(prepare, audit))
+    active[slot] = task
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A disconnected client must not orphan a newly committed Running row.
+        await asyncio.shield(task)
+        report.query("UPDATE audits SET state='Interrupted' WHERE id=? AND state='Running'", worker.key)
+        raise
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        active.pop(slot, None)
+    return await launch(worker)
+
+
 @router.post("/{key}/resume")
 async def resume_audit(key: int, body: ResumeRequest):
     audit = lookup(key)
     if audit["state"] not in ("Stopped", "Interrupted"):
         raise HTTPException(409, "Only stopped or interrupted audits can resume")
     options = await saved_options(audit, body)
-    is_pass = "sitemap_completion_of" in json.loads(audit["options"])
-    worker = (resume.SitemapCompletion if is_pass else resume.CheckpointCrawler)(key, options)
+    saved = json.loads(audit["options"])
+    kind = (render_retry.RenderRetry if "retry_rendering_of" in saved else
+            resume.SitemapCompletion if "sitemap_completion_of" in saved else resume.CheckpointCrawler)
+    worker = kind(key, options)
+    if kind is render_retry.RenderRetry:
+        return await prepare_pass(worker, audit, resume_existing=True)
     try:
         worker.claim(audit)
     except ValueError as exc:
@@ -163,7 +199,9 @@ async def resume_audit(key: int, body: ResumeRequest):
 
 @router.get("/{key}")
 def results(key: int, issue: str = "", q: str = "", offset: int = Query(0, ge=0)):
-    return dict(audit=lookup(key), **report.results(key, issue, q, offset))
+    audit = lookup(key)
+    return dict(audit=audit, render_progress=render_retry.progress(audit),
+                **report.results(key, issue, q, offset))
 
 
 @router.get("/{key}/page")

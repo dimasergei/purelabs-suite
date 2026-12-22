@@ -19,6 +19,7 @@ import sqlite3
 import stat
 import sys
 import time
+import warnings
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -42,6 +43,9 @@ _HEAD = {"GET", "HEAD"}
 _ACCESS = "/api/governance"
 _REPORT = "/api/intelligence"
 _LOGIN = _ACCESS + "/login"
+# These entry points can reach the sign-in page, never their data or an
+# externally specified destination. Other origins on localhost remain blocked.
+_LANDINGS = frozenset({"/", "/audit", "/intelligence", "/autopilot", "/seo"})
 _STATIC = frozenset("""
 / /autopilot /studio /ads /seo /growth /video /fleet /antidetect /outreach
 /mobile /audit /intelligence /intelligence/portable /settings /governance
@@ -131,11 +135,15 @@ def _password(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 600000)
 
 
+def _valid_passphrase(value):
+    return isinstance(value, str) and 15 <= len(value) <= 256 and bool(value.strip())
+
+
 def provision(command, name, password, role=None):
     """CLI only. No HTTP endpoint sets a password or creates an account."""
     if not _NAME.fullmatch(name) or name in ("terminal", "anonymous"):
         raise ValueError("Use 2–40 lowercase letters, digits, dots, underscores or dashes. Start with a letter.")
-    if not isinstance(password, str) or not 15 <= len(password) <= 256 or not password.strip():
+    if not _valid_passphrase(password):
         raise ValueError("Use a passphrase of 15–256 characters.")
     salt = secrets.token_bytes(16)
     secret = _password(password, salt)
@@ -233,7 +241,7 @@ def _permitted(role, method, path):
     if method in _HEAD:
         if path in _STATIC or path == _REPORT or re.fullmatch(_REPORT + r"/delivery/[a-f0-9]{32}", path):
             return True
-        return bool(re.fullmatch(r"/api/audit(?:/[0-9]+(?:/(?:page|diff|export\.csv))?)?", path))
+        return bool(re.fullmatch(r"/api/audit(?:/[0-9]+(?:/(?:page|diff|rendering|export\.csv))?)?", path))
     if method != "POST":
         return False
     if path in {_ACCESS+"/logout", _ACCESS+"/revoke"}:
@@ -283,6 +291,19 @@ def _error(message, status):
     return JSONResponse({"detail": message}, status_code=status, headers={"Cache-Control": "no-store"})
 
 
+def _document(request):
+    return (request.method == "GET" and not request.scope.get("query_string")
+            and request.scope.get("raw_path") == request.url.path.encode("utf-8")
+            and request.headers.getlist("sec-fetch-dest") == ["document"])
+
+
+def _gate():
+    # Without a fixed fragment, a browser can inherit the external URL's hash.
+    return RedirectResponse("/governance#access", status_code=303, headers={
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'"})
+
+
 class AccessGuard(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         method, path = request.method, request.url.path
@@ -295,8 +316,12 @@ class AccessGuard(BaseHTTPMiddleware):
             return _error("Team access storage unavailable.", 503)
         if not enabled:
             return await call_next(request)
+        sites = request.headers.getlist("sec-fetch-site")
+        if (sites == ["cross-site"] and path in _LANDINGS and _document(request)
+                and request.headers.getlist("sec-fetch-mode") == ["navigate"]):
+            return _gate()
         # Required even if the browser sends a SameSite cookie from a different port.
-        if (request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}
+        if (sites not in ([], ["none"], ["same-origin"])
                 or (not readonly and request.headers.getlist("origin") != [str(request.base_url).rstrip("/")])):
             return _error("Use the local dashboard.", 403)
         if (path == _ACCESS and readonly) or (path == _LOGIN and method == "POST"):
@@ -309,8 +334,8 @@ class AccessGuard(BaseHTTPMiddleware):
             if who is False:
                 return _error("Your role cannot perform this action.", 403)
             if who is None:
-                if path in _STATIC and readonly:
-                    return RedirectResponse("/governance", status_code=303, headers={"Cache-Control":"no-store"})
+                if path in _STATIC and _document(request):
+                    return _gate()
                 if path == "/api/autopilot" and method == "GET" and not request.headers.get("sec-fetch-mode"):
                     return JSONResponse(await asyncio.to_thread(_health), headers={"Cache-Control":"no-store"})
                 return _error("Sign in at /governance.", 401)
@@ -498,9 +523,22 @@ def main():
     args = parser.parse_args()
     if not sys.stdin.isatty():
         parser.error("Enter the password in an interactive terminal.")
-    first = getpass.getpass("New passphrase (15–256 characters): ")
-    if first != getpass.getpass("Repeat passphrase: "):
-        parser.error("Passphrases do not match.")
+    try:
+        with warnings.catch_warnings():
+            # getpass otherwise falls back to reading with echo enabled.
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            while True:
+                first = getpass.getpass("New passphrase (15–256 characters, hidden): ")
+                if not _valid_passphrase(first):
+                    print("Use 15–256 characters. Try again or press Control-C to cancel.", file=sys.stderr)
+                    continue
+                if first == getpass.getpass("Repeat passphrase (hidden): "):
+                    break
+                print("Passphrases did not match. Enter both again or press Control-C to cancel.", file=sys.stderr)
+    except (KeyboardInterrupt, EOFError):
+        parser.exit(1, "\nCancelled. No changes made.\n")
+    except getpass.GetPassWarning:
+        parser.error("Cannot hide input here. Run this in an interactive Terminal.")
     try:
         provision(args.command, args.name, first, getattr(args,"role",None))
     except ValueError as exc:

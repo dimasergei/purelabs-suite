@@ -100,6 +100,9 @@ class CheckpointCrawler(crawler.Crawler):
             self.previous[url] = page
         self.remaining -= len(self.previous)
 
+    def _missing_seed(self):
+        return bool(self.previous and self.seed not in self.previous)
+
     def claim(self, audit):
         """Own this row and undo only report.finish's derived annotations atomically."""
         with report.database() as db:
@@ -155,7 +158,7 @@ class CheckpointCrawler(crawler.Crawler):
             self._prefix(db)
             if (
                 self.remaining < 0 or len(self.previous) != audit["checked"]
-                or (self.previous and self.seed not in self.previous)
+                or self._missing_seed()
             ):
                 raise ValueError("Inconsistent page count")
             _reset_derived(db, self.key)
