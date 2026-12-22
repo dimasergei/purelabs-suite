@@ -12,7 +12,7 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 
-from . import store
+from . import paired_google, store
 
 _SITE = "getpurelabs.com"
 _LIMIT = 2 * 1024 * 1024
@@ -243,7 +243,15 @@ def snapshot(domain="getpurelabs.com") -> dict:
         return _empty("Choose getpurelabs.com to review its private Search Console exports.")
     path = store.ROOT / "search-console.sqlite"
     if not path.is_file() or path.is_symlink():
-        return _empty("Import a Search Console Top pages or Top queries CSV to see performance.")
+        result = _empty("Import a Search Console Top pages or Top queries CSV to see performance.")
+        if not path.exists() and not path.is_symlink():
+            preview = paired_google.preview({"gsc": ""}, search_details=True)
+            if "summary" in preview:
+                result.update(preview)
+                result["notes"].append("Import a Search Console CSV for the separate export analysis.")
+            else:
+                result["notes"].extend(preview.get("notes", []))
+        return result
     result = _empty("")
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.25)) as db:

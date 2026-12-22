@@ -35,8 +35,20 @@ DAILY_LIMIT = 12
 _CS_DCC = "https://climatesmartagrifood.ca/training-and-resources/cs-dcc-training-resources/"
 _REAL_DATA = "https://thomas-pfaff.github.io/TeachingRealData.html"
 _AUBURN = "https://research.auburn.edu/resource-hub.php"
-_SEEDS = (_CS_DCC, _REAL_DATA, _AUBURN)
+_WATERLOO = "https://uwaterloo.ca/lib/news/new-research-data-management-guide-launched-support"
+_EDINBURGH = "https://openresearch.ed.ac.uk/open-research-resources/"
+_FORRT = "https://forrt.org/"
+_CAUSE = "https://www.causeweb.org/cause/resources"
+_SEEDS = (_CS_DCC, _REAL_DATA, _AUBURN, _WATERLOO, _EDINBURGH, _FORRT, _CAUSE)
 _ACTIVITIES = {
+    _WATERLOO: "Ask two readers to trace a single table row to the report version it came from. "
+                "Record which missing metadata prevented a match.",
+    _EDINBURGH: "Rebuild a count from a shared record log using a colleague's written inclusion rules. "
+                 "Compare excluded rows before comparing the totals.",
+    _FORRT: "Give two teams the same record set. Have each independently reproduce the denominator "
+            "and document the first step where their methods differ.",
+    _CAUSE: "Contrast reports and unique identifiers as units of analysis. Explain how duplicate "
+            "identifiers change the apparent sample size.",
     _AUBURN: "Give two teams the same report table. Compare a caption counting reports with one "
              "counting distinct identifiers. Record the grouping rule and which rows could not be grouped.",
     _CS_DCC: "Two farms both use plot 17. Ask which fields a shared catalogue needs to distinguish "
@@ -57,6 +69,7 @@ _INVITE = re.compile(
     r"if you have a (?:resource|dataset|worksheet) you(?:'|’)d like us to add to this "
     r"(?:section|list|collection),? email us|"
     r"(?:data|dataset|resource|teaching resource) suggestions (?:are )?welcome[d]?|"
+    r"welcome suggestions from the community for (?:information and )?resources|"
     r"(?:welcome|send us|email us|have|have feedback or) (?:your |any )?suggestions (?:for|on) "
     r"(?:additional |other )?"
     r"(?:teaching |educational )?(?:resources?|data ?sets?|data sources?|tools?))\b", re.I)
@@ -81,7 +94,7 @@ _LESSONS = (
      "Convert <0.02 mg/L to µg/L. Ask a partner which symbol must survive the conversion."),
     ("Record handoff", r"(?:sample|batch|lot) (?:identifiers?|numbers?|labels?)|sample tracking", 9,
      "Swap two similar lot labels and ask a second team to catch the mismatch using only the log."),
-    ("Source tracing", r"data (?:provenance|management|documentation|curation)|research (?:records?|"
+    ("Source tracing", r"open (?:research|science|scholarship)|data (?:provenance|management|documentation|curation)|research (?:records?|"
      r"documentation|data)|traceability|reproducib\w*|transparent reporting", 0,
      "Give a partner one table caption. Have them trace it to the original report and log any missing step."),
     ("Data quality", r"data (?:quality|literacy|cleaning|science|integrity)|statistic(?:s|al literacy)|"

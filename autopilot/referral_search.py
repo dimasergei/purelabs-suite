@@ -42,6 +42,12 @@ TOPICS = (
     ('"email" "suggestions for further resources" open research', 'Open research'),
     ('"submit a teaching activity" data quality records', 'Classroom activities'),
     ('"suggest additions" research guides documentation', 'Research guides'),
+    ('"submit a resource" "open research" teaching', 'Open research training'),
+    ('"suggest a resource" "research data" stewardship', 'Data stewardship'),
+    ('"submit a resource" "open science" reproducibility', 'Reproducible materials'),
+    ('"suggest a resource" "statistics" data sources', 'Statistics resources'),
+    ('"suggestions for additional resources" "data management"', 'Data management guides'),
+    ('"recommend a resource" "data literacy" statistics', 'Data literacy exercises'),
 )
 
 
@@ -61,6 +67,11 @@ class Review:
     retry_after: int = 0
     engine: str = "duckduckgo"
     country: str = "US"
+    # Local duplicates must not consume the three slots for new source pages.
+    # Exact target pairs only: a different citation on the same page still matters.
+    known_pairs: set[tuple[str, str]] = field(default_factory=set, repr=False)
+    placement_pages: set[str] = field(default_factory=set, repr=False)
+    directories: frozenset[str] = frozenset()
 
     def discard_leads(self):
         self.leads.clear()
@@ -152,7 +163,8 @@ def _priority(title: str, source: str) -> int:
     material = re.search(rf"\b(?:{materials})\b", text)
     topic = re.search(
         r"\b(?:data (?:quality|literacy|provenance|cleaning|management|integrity|documentation|"
-        r"curation|stewardship|lineage)|research (?:records?|methods|integrity|documentation|handoffs?)|"
+        r"curation|stewardship|lineage)|research (?:records?|methods|integrity|documentation|handoffs?|data)|"
+        r"open (?:research|scholarship|science)|"
         r"record ?keeping|record handoffs?|sample (?:identifiers?|ids?)|limits? of detection|"
         r"detection limits?|measurements?|information literacy|laboratory quality|statistics|"
         r"statistical|sampling|reproducib\w*|traceability|transparent reporting)\b", text)
@@ -201,6 +213,7 @@ async def discover(
         if len(pages) < 3:
             pages.append(None)
             topics.append(TOPICS[(review.rotation + 7) % len(TOPICS)])
+    lead_parents = {parent(host) for host in review.leads} if review else set()
     async with domain_research.public_search_client("desktop") as session:
         for target in pages[:3]:
             if target is None:
@@ -257,18 +270,25 @@ async def discover(
                 # Stable sorting keeps the provider's order on ties. Deduplicate
                 # after sorting so a more specific page on the same site wins.
                 candidates.sort(key=lambda item: -item[0])
+            elif review and review.directories:
+                # Directory observations remain useful, behind potential editorial sources.
+                candidates.sort(key=lambda item: publisher(urlsplit(item[1]).hostname) in review.directories)
             for score, source in candidates:
                 domain = publisher(urlsplit(source).hostname)
                 if domain == site or domain in _OWNED or domain in _SEARCH or domain in seen:
                     continue
                 if target is None:
-                    if (suppressed(domain, review.exclude) or domain in review.leads or crawler.SIGN_OUT.search(source)
+                    if (suppressed(domain, review.exclude) or parent(domain) in lead_parents or crawler.SIGN_OUT.search(source)
                             or any(c in source for c in ("<", ">", "'"))):
                         continue
+                    lead_parents.add(parent(domain))
                     review.leads[domain] = source
                     review.topics[domain] = topic
                     review.priority[domain] = score
                 else:
+                    if (crawler.SIGN_OUT.search(source) or (review and (
+                            (source, target) in review.known_pairs or source in review.placement_pages))):
+                        continue
                     pairs.append((source, target))
                 seen.add(domain)
                 if len(seen) == 3:

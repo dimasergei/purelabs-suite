@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from . import google_inspections, search_console, store
+from . import google_inspections, paired_google, search_console, store
 
 _SITE = "getpurelabs.com"
 _ROOT = "https://" + _SITE + "/"
@@ -380,7 +380,8 @@ def snapshot(domain=_SITE):
                     "SELECT source,property,updated,payload FROM reports")}
         except (sqlite3.Error, OSError, ValueError):
             notes.append("Could not read the saved analytics report.")
-    headlines = []
+    headlines, missing = [], {}
+    can_preview = not notes and not path.is_symlink() and (not path.exists() or path.is_file())
     for source, name in (("gsc", "Search Console"), ("ga4", "GA4")):
         try:
             prop = _identity(source, config)
@@ -405,6 +406,8 @@ def snapshot(domain=_SITE):
                         metrics[k] = v
                         prev = previous.get(k)
                         metrics["change_" + k] = round(v - prev, 3) if v is not None and prev is not None else None
+        elif can_preview and state != "Invalid property" and cache is None:
+            missing[source] = "properties/" + prop if source == "ga4" and prop else prop
         out["sources"].append(dict(source=name, status=state, updated=updated))
     for match in out["overlaps"][:12]:
         opportunities.append(dict(title="Compare pages for the same non-brand query",
@@ -414,5 +417,13 @@ def snapshot(domain=_SITE):
     if headlines:
         notes.insert(0, "Two adjacent 28-day windows ending four days before sync. Review each source's refresh date. "
                      "Tables show up to 500 pages, 500 queries, 200 overlaps and 500 referrals.")
+    paired = paired_google.preview(missing)
+    notes.extend(paired.pop("notes", []))
+    if paired:
+        headlines.append(paired.pop("summary"))
+        metrics.update(paired.pop("metrics"))
+        out.update(paired)
+        notes.append("The Sources table shows service-account sync status. Paired GA4 channel totals cannot establish "
+                     "landing page visits, referral domains or AI citations.")
     return dict(**out, summary=" · ".join(headlines) or "Google first-party performance unmeasured.",
                 metrics=metrics, opportunities=opportunities, notes=notes)

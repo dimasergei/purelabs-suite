@@ -80,7 +80,18 @@ def _empty_draft(_domain):
 
 def _ai_reports(domain):
     # Keep imported provider counts independent of reviewed, public answers.
+    from seo_engine import search_samples
     result = ai_visibility.snapshot(domain)
+    panels = _module("search_samples", search_samples.snapshot, domain)
+    if "error" not in panels:
+        result.update(panels)
+        if panels["search_panels"]:
+            result.setdefault("notes", []).append("Search panels count listed sources in manually reviewed signed-in searches. "
+                                   "A complete set has four unbranded questions and one branded question. "
+                                   "These samples are separate from public shares. Latest 3,000 readings.")
+            result["summary"] += f" {len(panels['search_questions'])} signed-in search observations."
+    else:
+        result.setdefault("notes", []).append("Check private search sample storage.")
     ms = _module("bing", bing_performance.snapshot, domain)
     result["bing_summary"] = ms["summary"]
     result["bing_metrics"] = ms.get("metrics", {})

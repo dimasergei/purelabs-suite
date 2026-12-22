@@ -28,6 +28,9 @@ _GSC = {"clicks": "clicks", "impressions": "impressions", "ctr": "ctr_pct", "pos
 _GA = {"sessions": "sessions", "activeUsers": "active_users", "engagedSessions": "engaged_sessions",
        "keyEvents": "key_events"}
 _TABLES = ("periods", "pages", "queries", "channels", "ctr_opportunities", "history")
+_CTR_NOTE = ("CTR review compares at least 50 impressions in both periods, current position up to 20 and a "
+             "change of at most one position. Click gap applies the prior CTR to current impressions with a "
+             "minimum one-click difference. Page and query estimates overlap. This scenario cannot predict gains.")
 _REASONS = {"ok": "One or both periods have no reported total.",
             "disconnected": "No eligible connected Google reporting grant.",
             "unavailable": "Google reporting is unavailable for this property."}
@@ -354,11 +357,74 @@ def snapshot(domain=_SITE):
         "Only the latest transfer supplies the comparison. Missing observations stay blank.",
         "Up to 100 results per period and dimension before privacy filtering. Totals come from separate reports. "
         "Channel shares use total sessions. Users can appear in several channels.",
-        "CTR review compares at least 50 impressions in both periods, current position up to 20 and a change of "
-        "at most one position. Click gap applies the prior CTR to current impressions with a minimum one-click "
-        "difference. Page and query estimates overlap. This scenario cannot predict gains.",
+        _CTR_NOTE,
         "The latest 90 distinct imports include same-day revisions and overlapping windows. Never sum the history.",
     ]
     if report["current"]["end"] != _dates(_now())["current"]["end"]:
         out["notes"].insert(0, "This is a historical snapshot. Refresh in Admin Studio for a current comparison.")
     return out
+
+
+def preview(properties, *, search_details=False):
+    """Project one owner transfer for missing local reports without changing their stores.
+
+    Paired measurements have different filters from native Google sync and CSVs.
+    Keep separate field names so forecasts, alerts, exports and page joins cannot
+    mistake a filtered sample for the native dataset.
+    """
+    if not properties:
+        return {}
+    try:
+        saved = snapshot()
+    except (OSError, sqlite3.Error, ValueError):
+        return {"notes": ["Google history is unreadable. Check the private snapshot on this Mac."]}
+    if not saved["periods"]:
+        return {}
+    current, previous = saved["periods"]
+    tables, metrics, labels = {}, {}, []
+    fields = ["period", "start", "end"]
+    for source, identity, names, total, label in (
+        ("gsc", "site", _GSC.values(), "clicks", "search clicks"),
+        ("ga4", "property", _GA.values(), "sessions", "sessions"),
+    ):
+        if source not in properties or current[source + "_status"] != "ok":
+            continue
+        if properties[source] and properties[source] != current[identity]:
+            continue
+        details = saved["channels"] if source == "ga4" else saved["pages"] or saved["queries"]
+        if not details and all(p[k] is None for p in (current, previous) for k in names):
+            continue
+        fields.extend(names)
+        value = current[total]
+        labels.append(f"{value:,} {label}" if value is not None else f"{label} unmeasured")
+        for key in names:
+            metrics["paired_" + key] = current[key]
+        if source == "ga4":
+            tables["paired_channels"] = saved["channels"]
+        elif search_details:
+            tables["paired_pages"] = saved["pages"]
+            tables["paired_queries"] = saved["queries"]
+            tables["paired_ctr_reviews"] = saved["ctr_opportunities"]
+            tables["paired_near_top_ten"] = sorted((
+                dict(dimension=field, item=r[field], clicks=r["clicks"],
+                     impressions=r["impressions"], ctr_pct=r["ctr_pct"], position=r["position"])
+                for field, table in (("page", "pages"), ("query", "queries")) for r in saved[table]
+                if r["position"] is not None and 10 < r["position"] <= 20 and r["impressions"]
+            ), key=lambda r: -r["impressions"])
+    if not labels:
+        return {}
+    tables["paired_periods"] = [{k: p[k] for k in fields} for p in saved["periods"]]
+    notes = ["Paired values come from the last owner transfer in Google history. "
+             "The service account and CSV data stay separate. A blank cell means unmeasured.",
+             "Search Console uses Pacific dates and GA4 uses property dates. Each preview covers up to "
+             "100 results per period and dimension before privacy filtering."]
+    if search_details:
+        notes.append("Page and query previews overlap. Totals are reported independently. "
+                     "Near top ten shows average positions above 10 through 20 with observed impressions.")
+        notes.append(_CTR_NOTE)
+    historical = current["end"] != _dates(_now())["current"]["end"]
+    if historical:
+        notes.append("Refresh Google performance in Admin Studio and save a new transfer to this Mac.")
+    prefix = "Historical paired report" if historical else "Paired report"
+    return dict(summary=" · ".join([f"{prefix} through {current['end']}", *labels]),
+                metrics=metrics, notes=notes, **tables)

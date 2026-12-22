@@ -57,6 +57,19 @@ class QualityTests(unittest.TestCase):
         self.assertTrue(all(o["url"] == ROOT for o in result["opportunities"]))
         self.assertEqual(result["opportunities"][0]["priority"], "high")
 
+    def test_template_controls_are_not_active_document_content(self):
+        page = self.page("", document(
+            '<template id="pure-us-notice"><button>Confirm and enter</button>'
+            '<template><button></button></template></template>'
+            '<template data-viewer-information><h1 id="top">Hidden</h1>'
+            + '<a href="/inactive">Read source</a>' * 550 + '</template>'
+            '<main><h1 id="top">Live</h1><a href="/live">Record</a>'
+            '<button></button><a href="/empty"></a></main>'))
+        self.assertEqual(page.h1, ["Live"])
+        self.assertEqual(page.internal, [ROOT + "live", ROOT + "empty"])
+        issues = self.done()["issues"]
+        self.assertEqual([(r["issue"], r["occurrences"]) for r in issues], [("Unnamed action", 2)])
+
     def test_structured_data(self):
         graph = {"@context": "https://schema.org", "@graph": [
             {"@type": "Product"}, {"@type": ["Article", "Thing"]},

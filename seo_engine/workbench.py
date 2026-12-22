@@ -5,7 +5,7 @@ import sqlite3
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
-from . import inbox, model_panel, source_history, local_answers
+from . import inbox, model_panel, source_history, local_answers, search_samples
 
 router = APIRouter()
 models_report = model_panel.snapshot
@@ -24,6 +24,7 @@ def _route(path, operation, hint):
     router.add_api_route(path,call,methods=["POST"],name=path.strip("/").replace("/","_"))
 
 
+_route("/ai/search-samples",search_samples.save,"Check the source counts, day and question. A conflicting observation cannot replace an existing entry.")
 _route("/model_panel/list",local_answers.models,"Start Ollama and check installed models.")
 _route("/model_panel/configure",model_panel.configure,"Select up to four distinct installed model versions, languages and a valid time.")
 _route("/model_panel/start",model_panel.start,"Save a model selection first and wait for active runs to finish.")

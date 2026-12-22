@@ -392,7 +392,49 @@ window.PureOperations=function({container,request,refresh,titles,activate,showEv
    update('local_answers',result)
   })
  }
+ function searchPanel(m){
+  if(!m.sample_providers?.length||!m.suggested_prompts?.length)return
+  const box=node('details')
+  const provider=select('sampleProvider',m.sample_providers)
+  const day=input('day',m.sample_day,'date',{min:'2020-01-01',max:m.sample_day,required:true})
+  const form=node('form','','opForm'),fields=node('fieldset')
+  const consent=input('confirmed','','checkbox',{required:true})
+  const status=note('');status.setAttribute('role','status')
+  box.open=!!m.search_panels?.length
+  box.append(node('summary','Signed-in AI search samples'))
+  fields.append(note('Count distinct URLs in each complete source list. Use only getpurelabs.com and www.getpurelabs.com for Pure. Leave unanswered questions blank. This table stays separate from public citations.'),
+    row(entry('Platform',provider),entry('Toronto date',day)))
+  const lines=m.suggested_prompts.map(question=>{
+   const count=n=>input(n,'','number',{min:0,max:200,step:1})
+   const total=count('sources'),pure=count('direct')
+   fields.append(node('strong',question),row(entry('Sources listed',total),entry('Pure sources',pure)))
+   return {question,total,pure}
+  })
+  fields.append(entry('I reviewed the source lists for these answers.',consent),
+   bar(button('Save search samples',null,'primary')),status)
+  form.onsubmit=async e=>{
+   e.preventDefault()
+   const rows=[]
+   for(const {question,total,pure} of lines){
+    if(!total.value&&!pure.value)continue
+    if(!total.value||!pure.value||+pure.value>+total.value){
+     status.textContent='Enter both counts for each answer. Pure sources cannot exceed all sources.';return
+    }
+    rows.push({question,day:day.value,provider:provider.value,sources:+total.value,direct:+pure.value})
+   }
+   if(!rows.length){status.textContent='Enter counts for at least one reviewed answer.';return}
+   fields.disabled=true
+   try{
+    const data=await request('/ai/search-samples',{confirmed:consent.checked,rows})
+    notice.set('ai',data.added+' signed-in observations saved · '+data.unchanged+' already recorded')
+    await refresh({sourceView:'ai'})
+   }catch(err){status.textContent=err.message}
+   finally{fields.disabled=false}
+  }
+  form.append(fields);box.append(form);container.append(box)
+ }
  function bing(m){
+  searchPanel(m)
   const {fields,submit,fail}=editor('ai','Bing AI Performance',m.bing_summary||'No Microsoft data imported.')
   const box=node('details'),start=input('start','','date',{required:true}),end=input('end','','date',{required:true})
   const file=input('bing','','file',{accept:'.csv,.txt'})

@@ -111,6 +111,11 @@ def extract(page, body, rules=(), custom=(), before=None, observed=None):
         after = render_delta.measure(page, doc, normalize)
         page.render_delta = render_delta.compare(before, after, observed)
     extractors.extract(rules, page, doc, body)
+    # A template is stored markup, not a document subtree. Keep the original
+    # input for privacy checks and explicit extractors. Count real controls,
+    # headings, metadata and links only when they exist outside a template.
+    for template in doc.find_all("template"):
+        template.extract()
     host = urlsplit(page.final_url).hostname
     base = doc.select_one("base[href]")
     base = normalize(page.final_url, base["href"]) if base else page.final_url

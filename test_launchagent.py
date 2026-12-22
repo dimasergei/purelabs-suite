@@ -217,6 +217,70 @@ def wait_until_idle():""")
         self.assertIn("Waiting for audits", self.last.stdout)
         self.assertIn("Five-minute link checks enabled", self.last.stdout)
 
+    def test_graph_download_and_scan_then_audit_finish_before_update(self):
+        self.run_script()
+        self.prepare_boost()
+        script = self.base / "enable_autopilot.command"
+        script.write_text(script.read_text().replace("def wait_until_idle():", """
+owner = Path("data/graph-scan.lock").open("w")
+fcntl.flock(owner, fcntl.LOCK_EX)
+def wait_until_idle():"""))
+        self.simulate_wait("""with Path("enable_autopilot.command").open("rb") as install_lock:
+        fcntl.flock(install_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if elapsed == 5:
+        elapsed += 7200  # file two has taken more than 90 minutes
+    elif elapsed == 7210:
+        with sqlite3.connect("data/audit.sqlite") as db:
+            db.executescript("CREATE TABLE audits(state); INSERT INTO audits VALUES('Running');")
+        owner.close()  # the scan and final storage have completed
+    elif elapsed == 7215:
+        with sqlite3.connect("data/audit.sqlite") as db:
+            db.execute("UPDATE audits SET state='Complete'")""")
+        calls = self.run_script("--boost", "--wait-long")
+        self.assertLess(calls.index("poll 7215"), calls.index("bootout"))
+        self.assertEqual(calls.count("bootout"), 1)
+        self.assertIn("Waiting for Common Crawl graph", self.last.stdout)
+        self.assertIn("Waiting for audits", self.last.stdout)
+
+    def test_late_graph_starts_before_reservation_then_new_claims_are_excluded(self):
+        self.run_script()
+        self.prepare_boost()
+        script = self.base / "enable_autopilot.command"
+        script.write_text(script.read_text().replace("            if install(previous):", """
+            global late
+            if not Path("late").exists():
+                Path("late").touch()
+                late = Path("data/graph-scan.lock").open("w")
+                fcntl.flock(late, fcntl.LOCK_EX)
+            if install(previous):""").replace("def engine(action):", """def engine(action):
+    with Path("data/graph-scan.lock").open("rb") as contender:
+        try:
+            fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            Path("protected").touch()
+        else:
+            raise AssertionError("graph could start during restart")"""))
+        self.simulate_wait("late.close()")
+        calls = self.run_script("--boost", "--wait")
+        self.assertLess(calls.index("poll 5"), calls.index("bootout"))
+        self.assertEqual(calls.count("bootout"), 1)
+        self.assertTrue((self.base / "protected").exists())
+        with (self.base / "data/graph-scan.lock").open("rb") as released:
+            fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_timeout_preserves_live_download_and_lock(self):
+        self.run_script()
+        self.prepare_boost()
+        self.simulate_wait("elapsed += 5400")
+        with (self.base / "data/graph-scan.lock").open("w") as owner:
+            fcntl.flock(owner, fcntl.LOCK_EX)
+            calls = self.run_script("--boost", "--wait", success=False)
+            self.assertIn("90 minutes", self.last.stderr)
+            self.assertNotIn("bootout", calls)
+            self.assertNotIn("term", calls)
+            self.assertFalse((self.base / "enabled").exists())
+            self.assertTrue((self.base / "listening").exists())
+
     def test_wait_long_exit_leaves_worker_running(self):
         self.run_script()
         self.prepare_boost()

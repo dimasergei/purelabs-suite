@@ -69,7 +69,7 @@ _ADMIN = frozenset("""
 /lab/import /inbox/configure /inbox/read /portfolio_watch/configure
 /competitive /traffic /perception /logs /extraction /links /console /rankings
 /answers /ai /social /maps /pulse/configure /pulse/capture /positions/export
-/prompts /delivery /delivery/generate /references/import /ai/bing /experiments /provider_index/import /public_rank/import /archive_index/import
+/prompts /delivery /delivery/generate /references/import /ai/bing /ai/search-samples /experiments /provider_index/import /public_rank/import /archive_index/import
 """.split())
 _PERMISSIONS = {
     "team": "Manage people and inspect team activity",

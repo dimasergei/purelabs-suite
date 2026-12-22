@@ -262,7 +262,11 @@ class Earned(unittest.IsolatedAsyncioTestCase):
 
     async def test_hundreds_of_domains_and_renewal_priority(self):
         self.assertGreaterEqual(earned.MAX_PAIRS, 550)
-        self.assertLessEqual(earned.MAX_PAIRS, 5 * min(earned.DAILY_LIMIT, 24 * earned.BATCH_SIZE))
+        from autopilot import campaigns
+        daily_slots = (86400 // campaigns.INTERVAL) * earned.BATCH_SIZE
+        self.assertGreater(earned.MAX_PAIRS, earned.MAX_SOURCES)
+        self.assertGreater(earned.MAX_SOURCES, 3000)
+        self.assertLess(earned.MAX_SOURCES, 6 * min(earned.DAILY_LIMIT, daily_slots))
         earned.summary()
         urls = [f"https://publisher{i}.example/teaching" for i in range(500)]
         now = datetime.now(UTC)
@@ -288,6 +292,54 @@ class Earned(unittest.IsolatedAsyncioTestCase):
         self.assertIn(self.one, reads)
         self.assertEqual(stats["tiers"][0]["regular"], 500)
         self.assertEqual(stats["missing"], 1)
+
+    async def test_three_thousand_plus_one_sources_with_nonqualifying_rows(self):
+        self.assertEqual(earned.DAILY_LIMIT, 600)
+        earned.summary()
+        when = datetime.now(UTC).isoformat()
+        target = self.site + "research-documentation"
+        with db.connection() as conn:
+            conn.executemany("""INSERT INTO earned_edges(source,target,checked,result,verified)
+                VALUES(?,?,?,?,1)""", ((f"https://site{i}.org/lesson", target, when,
+                "regular" if i < 3000 else "restricted") for i in range(3050)))
+        self.assertTrue(earned.register(self.one, target))
+        self.assertTrue(earned.register(self.one, self.site))
+        self.assertEqual(earned.summary()["candidates"], 3054)
+        self.fetch.assert_not_awaited()
+
+    async def test_full_source_queue_reclaims_only_wholly_failed_pages(self):
+        with patch.object(earned, "MAX_SOURCES", 4):
+            for url in (self.one, self.two):
+                self.assertTrue(earned.register(url, self.site))
+                self.assertTrue(earned.register(url, self.site+"research-documentation"))
+            db.query("UPDATE earned_edges SET checked='2000-01-01', result='missing'")
+            db.query("UPDATE earned_edges SET verified=1 WHERE source=? AND target=?", self.one, self.site)
+            db.query("UPDATE earned_edges SET checked='' WHERE source=? AND target=?", self.two, self.site)
+            self.assertFalse(earned.register(self.three, self.site))
+            self.assertTrue(earned.register(self.one, self.site+"research-glossary"))
+            db.query("UPDATE earned_edges SET checked='2000-01-01' WHERE source=?", self.two)
+            self.assertTrue(earned.register(self.three, self.site))
+            self.assertEqual(len(db.query("SELECT DISTINCT source FROM earned_edges")), 4)
+            self.assertEqual(len(db.query("SELECT * FROM earned_edges WHERE source=?", self.one)), 3)
+            self.assertFalse(db.query("SELECT * FROM earned_edges WHERE source=?", self.two))
+
+    async def test_split_batch_renews_evidence_and_saves_a_new_slot(self):
+        earned.summary()
+        now = datetime.now(UTC)
+        existing = [f"https://renew{i}.org/lesson" for i in range(10)]
+        with db.connection() as conn:
+            conn.executemany("""INSERT INTO earned_edges(source,target,result,checked,verified)
+                VALUES(?,?,'regular',?,1)""", ((u, self.site,
+                (now-timedelta(days=6 if i<5 else 5)).isoformat()) for i,u in enumerate(existing)))
+        self.assertTrue(earned.register(self.one, self.site))
+        self.pages.update({u:self.page(self.site) for u in [*existing,self.one]})
+        batch = set()
+        await earned.check(batch=batch, limit=4)
+        await earned.check(batch=batch, preferred={self.one})
+        urls = [c.args[0] for c in self.fetch.await_args_list]
+        self.assertEqual(urls[:5], existing[:5])
+        self.assertEqual(urls[7], self.one)
+        self.assertEqual(len(batch), 8)
 
     async def test_rotate_failed_leads_only(self):
         with patch.object(earned, "MAX_PAIRS", 4):

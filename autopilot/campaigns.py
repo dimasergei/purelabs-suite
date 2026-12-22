@@ -13,11 +13,15 @@ from . import earned, link_watch, publisher_research, reference_watch, referral_
 
 SITE = "getpurelabs.com"
 INTERVAL = 300
-GOAL = 300
+GOAL = 300  # First milestone counts new publishers.
+LINK_MILESTONES = (300, 1000, 3000)
 _RESOURCES = resource_rotation.BASE_RESOURCES
 # Suppress known campaign institutions only for new lead discovery. Their
 # public reading lists remain eligible for independent link verification.
 _APPROACHED = frozenset({
+    "bitss.org", "berkeley.edu", "scilifelab.se", "uoregon.edu", "auburn.edu",
+    "kcl.ac.uk", "uwaterloo.ca", "utah.edu", "rowan.edu", "datastewards.ie",
+    "efad.org", "researchdatasupport.ch", "ucr.nl", "ucrdatacenter.github.io",
     "stanford.edu", "leeds.ac.uk", "iuphar.org", "casp-uk.net",
     "rsc.org", "umich.edu", "ssreplicationcentre.com", "tdwi.org", "illinois.edu", "tudublin.ie", "bl.uk", "eifl.net", "nd.edu",
     "hanover.edu", "skiadas.github.io", "belmont.edu", "brandonholle.com", "terc.edu",
@@ -35,6 +39,19 @@ _HANDOFF = "https://purelabsresearch.wordpress.com/2026/12/21/trace-a-research-r
 _WATCH = (
     # Monitor public reading lists independently of the outreach queue. Link
     # checks normalize same-page sections to their canonical document path.
+    ("https://www.bitss.org/resource-library/", _RESOURCES[0]),
+    ("https://rdm-guidelines.scilifelab.se/resources/", _RESOURCES[0]),
+    ("https://research.uoregon.edu/manage/integrity-compliance/responsible-conduct-research/"
+     "responsible-conduct-research-training-resources", _RESOURCES[0]),
+    ("https://research.auburn.edu/resource-hub.php", _RESOURCES[0]),
+    ("https://libguides.kcl.ac.uk/NHS/CAS", _RESOURCES[8]),
+    ("https://subjectguides.uwaterloo.ca/rdm", _RESOURCES[0]),
+    ("https://campusguides.lib.utah.edu/researchdatamanagement/analysis", _RESOURCES[0]),
+    ("https://libguides.rowan.edu/researchdatamanagement/rdmwg", _RESOURCES[0]),
+    ("https://datastewards.ie/services/", _RESOURCES[0]),
+    ("https://www.efad.org/research-committee/research-tools/", _RESOURCES[8]),
+    ("https://www.researchdatasupport.ch/tools-and-guidance", _RESOURCES[0]),
+    ("https://ucrdatacenter.github.io/tutorials/links/", _RESOURCES[0]),
     ("https://med.stanford.edu/sporr/support/resources.html",
      "https://getpurelabs.com/research-library/study-design"),
     ("https://casp-uk.net/useful-links/", _RESOURCES[8]),
@@ -177,6 +194,10 @@ def _baseline(db):
     db.executemany("INSERT INTO campaign_baseline VALUES(?)", ((site,) for site in prior))
 
 
+_ATTRIBUTION = re.compile(
+    r"(?<![\w@.-])(?:pure\s+labs|(?:www\.)?getpurelabs\.com)(?![\w@-]|\.[\w-])", re.I)
+
+
 def _goal(db, stats, evidence):
     """Separate verified source links from qualifying educational destinations."""
     from seo_engine import citation_coverage, link_history
@@ -208,7 +229,7 @@ def _goal(db, stats, evidence):
                 state = "Restricted"
             elif check != "checked":
                 state = "Check final destination"
-            elif not re.search(r"(?<![a-z0-9])(?:pure\s+labs|getpurelabs\.com)(?![a-z0-9]|\.[a-z0-9])", anchor, re.I):
+            elif not _ATTRIBUTION.search(anchor):
                 state = "Check attribution"
             elif publisher in active:
                 state = "Additional link"
@@ -248,6 +269,16 @@ def _search_result(claim, review):
                       WHERE id=1 AND started=?""", (failures, until, claim["started"]))
 
 
+def _link_progress(evidence):
+    """One verified source–destination pair counts once, even on repeated checks."""
+    pairs = {(r["source"], r["target"]) for r in evidence
+             if r["state"] in ("Credited", "Additional link")}
+    count = len(pairs)
+    return dict(pairs=count, source_pages=len({s for s, _ in pairs}),
+                destinations=len({t for _, t in pairs}),
+                next_milestone=next((n for n in LINK_MILESTONES if n > count), None))
+
+
 def overview(db):
     # Read only locally recorded evidence. Loading the page never initiates a run.
     exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_clock'").fetchone()
@@ -255,8 +286,9 @@ def overview(db):
     state = dict(clock) if clock else {}
     stats = earned.summary()
     evidence = []
+    goal = _goal(db, stats, evidence)
     return dict(enabled=_eligible(db), interval=INTERVAL, review=_leads(db),
-                goal=_goal(db, stats, evidence), qualification=evidence, **state, **stats)
+                goal=goal, link_progress=_link_progress(evidence), qualification=evidence, **state, **stats)
 
 
 def targets(stats, index, resources=_RESOURCES):
@@ -398,9 +430,15 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         if excluded is not None:
             excluded.update(referral_search.parent(urlsplit(link["source"]).hostname)
                             for link in stats["links"] + stats.get("blog_links", []))
+            # These institutions already have a dedicated invitation check.
+            excluded.update(publisher_research._source(url) for url in publisher_research._SEEDS)
             with database() as db:
                 excluded.update(referral_search.parent(row["domain"]) for row in _leads(db, excluded))
         review = referral_search.Review(rotation, excluded, len(resources))
+        known, crm = await asyncio.to_thread(earned._observations)
+        review.known_pairs = set(known)
+        review.placement_pages = set(crm)
+        review.directories = earned._DIRECTORIES
         review.engine, review.country = _market(rotation, len(resources))
         results = await referral_search.discover(pages, still_enabled=enabled, review=review)
         searched = True

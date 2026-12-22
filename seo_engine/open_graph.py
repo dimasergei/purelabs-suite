@@ -815,6 +815,13 @@ def _response(value):
 
 @router.post("/search")
 def lookup(body:dict):
+    if body.get("kind") == "prospects":
+        from . import publisher_prospects
+        try:
+            return _response(publisher_prospects.rank(body))
+        except _ERRORS + (KeyError, TypeError, IndexError):
+            raise HTTPException(400, "Check publisher exclusions and Backlink Gap storage. "
+                                "Choose a Pure scan with up to 250,000 sources or use imports only.") from None
     try:
         return _response(search(body))
     except _ERRORS:

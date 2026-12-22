@@ -11,11 +11,12 @@ import os
 import plistlib
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 base = Path.cwd()
@@ -138,17 +139,44 @@ def dashboard_present():
     return False
 
 
-def active_work():
+@contextmanager
+def graph_guard(*, reserve=False):
+    # The graph worker holds LOCK_EX from launch through both downloads,
+    # verification, scan and final outcome storage. Keep LOCK_SH throughout
+    # the restart so a new worker cannot start after our last idle check.
     scan = base / "data/graph-scan.lock"
-    if scan.is_symlink():
-        return "graph-scan.lock"
+    if scan.parent.is_symlink() or scan.is_symlink():
+        sys.exit("Check data/graph-scan.lock. No restart attempted.")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    if reserve:
+        flags |= os.O_CREAT
     try:
-        with scan.open("rb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        fd = os.open(scan, flags, 0o600)
     except FileNotFoundError:
-        pass
-    except BlockingIOError:
-        return "Common Crawl graph"
+        # A new installation has no data directory or graph worker.
+        if reserve and scan.parent.exists():
+            raise
+        yield True
+        return
+    try:
+        meta = os.fstat(fd)
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1 or meta.st_uid != os.getuid()
+                or not os.path.samestat(meta, scan.lstat())):
+            sys.exit("Check data/graph-scan.lock. No restart attempted.")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(fd)
+
+
+def active_work():
+    with graph_guard() as idle:
+        if not idle:
+            return "Common Crawl graph"
     # Dashboard shutdown interrupts unfinished research and video processing.
     # Source checks can outlast the five-minute scheduling interval. Allow
     # ten minutes for a live pass, but never wait on a future search cooldown.
@@ -194,9 +222,11 @@ def wait_until_idle():
             duration = "48 hours" if long_wait else "90 minutes"
             sys.exit(f"Waited {duration} for active work. No restart attempted. Retry when idle.")
         if not table:
-            if previous:
-                print("Active work finished. Checking the service before restart.", flush=True)
-            return
+            if install(previous):
+                return
+            # A graph job started between polling and taking the installer
+            # lock. Release the installer and keep the original deadline.
+            table = "Common Crawl graph"
         if table != previous or now >= next_update:
             print(f"Waiting for {table} to finish. Up to {int(deadline-now)} seconds left. "
                   "Ctrl-C cancels the wait.", flush=True)
@@ -271,15 +301,29 @@ def main():
         print(start_pure_growth())
 
 
+def install(previous=None):
+    # Two Finder clicks must not race the install or its rollback.
+    with (base / "enable_autopilot.command").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if wait_for_work or sys.argv[1:] == ["--boost"]:
+            with graph_guard(reserve=True) as idle:
+                if not idle:
+                    return False
+                if previous:
+                    print("Active work finished. Checking the service before restart.", flush=True)
+                main()
+        else:
+            main()
+        return True
+
+
 try:
     # Waiting is read-only. Never hold the installer lock for the entire
     # crawl. main() checks the job, plist and work again under that lock.
     if wait_for_work:
         wait_until_idle()
-    # Two Finder clicks must not race the install or its rollback.
-    with (base / "enable_autopilot.command").open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        main()
+    elif not install():
+        sys.exit("Active work in Common Crawl graph. Retry after it finishes. Engine left running.")
 except subprocess.CalledProcessError as exc:
     sys.exit(exc.returncode)
 except sqlite3.Error:

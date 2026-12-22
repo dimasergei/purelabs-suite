@@ -99,6 +99,29 @@ window.PureOpenGraph=function(m,{editor,node,entry,row,bar,note,button,input,sel
   row(entry('Local release',releases),refresh),
   entry('I have the complete, authorized files for this release.',auth),bar(start))
  fields.append(status,timer,speed,bar(stop),scan)
+ const rank=m.prospect_page||{}, panel=node('details')
+ panel.open=!!rank.page
+ const lookup=select('prospect_scan',[['','Backlink Gap imports only'],...runs
+  .filter(r=>r.domain==='getpurelabs.com')
+  .map(r=>[r.run_id,r.release+' · '+r.scanned_at.slice(0,19)+' UTC'])],
+  rank.run_id??(active[0]?.domain==='getpurelabs.com'?m.run_id:''))
+ const rankPage=page=>run(async()=>{
+  const {publisher_prospects,...prospect_page}=await call('search',{kind:'prospects',run_id:lookup.value,page})
+  if(status.isConnected)update(key,{...m,publisher_prospects,prospect_page})
+ })
+ panel.append(node('summary','Rank publisher prospects'),
+  note('Review sites that reference at least two competitors. Combine saved Backlink Gap imports with one historical Pure scan. No sites are contacted.'),
+  row(entry('Evidence',lookup),button('Rank publishers',()=>rankPage(1),'primary')))
+ if(rank.page){
+  if(rank.focus_measured===false)panel.append(note('Pure was absent from this graph. These sites overlap competitors. Coverage of Pure is unknown.'))
+  const prev=button('Previous publishers',()=>rankPage(rank.page-1)), next=button('More publishers',()=>rankPage(rank.page+1))
+  prev.disabled=rank.page<=1;next.disabled=rank.page>=rank.pages
+  lookup.oninput=()=>{prev.disabled=true;next.disabled=true}
+  panel.append(note(rank.total.toLocaleString()+' publishers for review · Page '+rank.page+' of '+rank.pages+
+    ' · '+(rank.release||'Imports only')),bar(prev,next),
+    note('Ordered by distinct competitors, then agreement between sources and unflagged import coverage. Up to ten peer examples per publisher. Verify the actual page and editorial terms before acting. No backlink credit.'))
+ }
+ fields.append(panel)
  if(runs.length){
   const history=select('run',runs.map(r=>[r.run_id,r.domain+' · '+r.release+' · '+r.scanned_at.slice(0,19)+' UTC']),m.run_id)
   const query=input('query',q.query||'','search',{maxLength:253,placeholder:'Referring domain fragment'})

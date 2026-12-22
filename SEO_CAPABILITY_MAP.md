@@ -2,6 +2,13 @@
 
 **What counts as progress?** A publisher adds a relevant citation, a page becomes easier for readers and crawlers to find, or an observed search or AI result changes. A scheduled check, a generated draft and a delivery receipt each describe work done. None establishes those outcomes.
 
+## December 22 additions
+
+- [Web graph](http://localhost:8000/intelligence#open_graph) ranks previously uncontacted publishers cited by multiple competitor groups using saved scans and Backlink Gap exports. It returns 200 candidates at a time. This is local research only.
+- [Autopilot](http://localhost:8000/autopilot) separates new referring publishers from verified source–destination pairs. Milestones are 300, 1,000 and 3,000 pairs. Checks run at most once per source per UTC day, with a 600-page daily budget shared across discovery and renewals.
+- [AI citations](http://localhost:8000/intelligence#ai) tracks reviewed provider source lists by day and by branded or unbranded question. The [five recorded checks](observations/perplexity-2026-12-22.json) are available for explicit import. Public citations stay separate.
+- Paired Google history provides labeled, read-only fallback figures for missing Search Console and Analytics inputs. Refreshing while signed in requires both paired tabs to remain open. See the [release notes](README.md#current-local-release) for setup, measurement limits and crawl verification.
+
 ## Release scope
 
 **54 reports plus [Domain Overview](http://localhost:8000/intelligence) and the [My Reports builder](http://localhost:8000/intelligence#reports).** Four new views cover source history, local model comparison, report delivery and technical diagnostics. See [setup, data sources and limits](README.md#data-connections-and-review).

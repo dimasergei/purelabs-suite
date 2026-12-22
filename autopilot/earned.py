@@ -33,8 +33,13 @@ _SEEDS = (
      f"https://{_SITE}/research-documentation/report-traceability"),
 )
 BATCH_SIZE = 8  # Shared by renewals and newly discovered URLs in each pass.
-DAILY_LIMIT = 192  # Independent of the scheduler cadence.
-MAX_PAIRS = DAILY_LIMIT * 5  # Two days of slack before seven-day evidence expiry.
+# Five-minute schedule: 288 possible passes of eight. Reserve most slots
+# for cooldowns and recovery. A page can still be fetched only once per UTC day.
+DAILY_LIMIT = 600
+# One fetch checks every registered destination on the same page. Leave room
+# for prior publishers, owned pages and failed candidates above 3,000 sources.
+MAX_SOURCES = 3_200
+MAX_PAIRS = 6_400
 
 
 def _init():
@@ -235,13 +240,24 @@ def register(source: str, target: str) -> bool:
         conn.execute("BEGIN IMMEDIATE")
         if conn.execute("SELECT 1 FROM earned_edges WHERE source=? AND target=?", (source, target)).fetchone():
             return False
-        if conn.execute("SELECT count(*) FROM earned_edges").fetchone()[0] >= MAX_PAIRS:
+        full = (not conn.execute("SELECT 1 FROM earned_edges WHERE source=?", (source,)).fetchone()
+                and conn.execute("SELECT count(DISTINCT source) FROM earned_edges").fetchone()[0] >= MAX_SOURCES)
+        if full or conn.execute("SELECT count(*) FROM earned_edges").fetchone()[0] >= MAX_PAIRS:
             # Rotate failed search leads only. Preserve known resources and any
             # link we have ever observed, even after a timeout or removal.
-            removed = conn.execute("""DELETE FROM earned_edges WHERE rowid = (
-                SELECT rowid FROM earned_edges WHERE verified=0 AND checked<>''
-                    AND datetime(checked)<datetime('now','-2 days') AND source NOT LIKE ?
-                ORDER BY checked LIMIT 1)""", (f"https://{_BLOG}/%",))
+            if full:
+                # Free a whole URL only when every pair on it is an old failure.
+                sql = """DELETE FROM earned_edges WHERE source = (
+                    SELECT source FROM earned_edges WHERE source NOT LIKE ?
+                    GROUP BY source HAVING max(verified)=0 AND count(*)=sum(
+                        CASE WHEN datetime(checked)<datetime('now','-2 days') THEN 1 ELSE 0 END)
+                    ORDER BY max(checked),source LIMIT 1)"""
+            else:
+                sql = """DELETE FROM earned_edges WHERE rowid = (
+                    SELECT rowid FROM earned_edges WHERE verified=0 AND checked<>''
+                        AND datetime(checked)<datetime('now','-2 days') AND source NOT LIKE ?
+                    ORDER BY checked LIMIT 1)"""
+            removed = conn.execute(sql, (f"https://{_BLOG}/%",))
             if not removed.rowcount:
                 return False
             conn.execute("""DELETE FROM link_visits WHERE site='earned' AND day<date('now')
@@ -299,11 +315,30 @@ async def check(domain=_SITE, *, still_enabled: Callable[[], bool] = lambda: Tru
         if (source not in crm and source not in batch and visited.get(source) != day
                 and _page(source) == source):
             pending[source].append(target)
-    # Recheck ageing evidence ahead of a burst of new search leads.
+    # Keep existing evidence current, even with a continuous stream of new
+    # arrivals. Reserve the last slot of a full batch for discovery unless
+    # every slot is needed by evidence already six or more UTC days old.
     due = (today - timedelta(days=5)).isoformat()
+    urgent = (today - timedelta(days=6)).isoformat()
     preferred = preferred or set()
-    for url in sorted(pending, key=lambda u: (u not in preferred, visited.get(u, day) > due,
-                                              visited.get(u, ""))):
+    renew, fresh, other = [], [], []
+    for url, targets in pending.items():
+        checks = [rows[url, target] for target in targets]
+        date = min((r["checked"][:10] for r in checks if r["result"] in ("regular", "restricted")
+                    and r["checked"]), default=day)
+        if date <= due:
+            renew.append((date, url))
+        elif url in preferred or any(not r["checked"] for r in checks):
+            fresh.append(url)
+        else:
+            other.append(url)
+    renew.sort()
+    fresh.sort(key=lambda u: (u not in preferred, visited.get(u, "")))
+    other.sort(key=lambda u: visited.get(u, ""))
+    if (fresh and remaining + len(batch) == BATCH_SIZE and len(renew) >= remaining
+            and renew[remaining - 1][0] > urgent):
+        renew.insert(remaining - 1, (day, fresh.pop(0)))
+    for url in [u for _, u in renew] + fresh + other:
         if remaining <= 0 or not still_enabled():
             break
         if not _claim(url, day):

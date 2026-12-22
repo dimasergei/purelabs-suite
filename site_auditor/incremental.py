@@ -10,7 +10,7 @@ from . import extraction, report
 
 # Bump when changing HTML extraction semantics. Keep timing, traversal,
 # response and cross-page fields from the new crawl, even on a match.
-_VERSION = 1
+_VERSION = 2
 _FRESH = {"url", "depth", "status", "final_url", "response_ms", "redirects",
           "in_sitemap", "inlinks", "duplicate", "orphan", "render_delta"}
 _ANALYSIS = {f.name: f.type for f in fields(report.Page) if f.name not in _FRESH}

@@ -464,6 +464,10 @@ function campaign(c){
  $('goal').textContent=format(current)+' / '+format(target)
  $('progress').max=target;$('progress').value=Math.min(current,target)
  $('goalNote').textContent=tracking===false?'The first enabled check sets the baseline.':'New publishers with a credited educational link. Review source and destination checks in Citation coverage.'
+  if(tracking&&c.link_progress){
+   const {pairs,next_milestone,source_pages}=c.link_progress
+   $('goalNote').textContent=pairs.toLocaleString()+' verified links from '+source_pages.toLocaleString()+' source pages on new sites. '+(next_milestone?'Next link milestone · '+next_milestone.toLocaleString():'3,000+ verified links.')+' See Citation coverage.'
+  }
  $('status').replaceChildren(Pure.pill(c.enabled?'Checks enabled':'Checks paused',c.enabled?'green':'neutral'))
  const now=Date.now()/1000, parts=[]
  if(c.enabled){
@@ -555,7 +559,7 @@ function reports(m){
   const priority={
    lab:['history','regressions','accessibility','schema','similarities','coverage','search_visibility','ga4_landing_pages','ga4_channels'],
    model_panel:['comparison','sources','changes','samples','history'],inbox:['deliveries','alerts'],
-   portfolio_watch:['sources','changes','channels','runs'],public_rank:['comparison','history','checks'],archive_index:['captures','sources','history'],open_graph:['domains','referrers','gaps','runs','provenance'],
+   portfolio_watch:['sources','changes','channels','runs'],public_rank:['comparison','history','checks'],archive_index:['captures','sources','history'],open_graph:['publisher_prospects','domains','referrers','gaps','runs','provenance'],
    provider_index:['backlinks','positions','history','sources','imports'],
    market_answers:['markets','semrush_categories','public_markets','changes','samples','api_markets','api_samples','api_changes','history','bing_windows','bing_daily','bing_pages','public_evidence','jobs'],
    paired_google:['inspection_pages','inspection_history','periods','ctr_opportunities','pages','queries','channels','history'],
@@ -579,7 +583,7 @@ function reports(m){
    forecast:['queries','pages','benchmarks','periods'],voice:['citation_gaps','host_share','provider_share','prompt_coverage','source_changes','provider_overlap'],
    register:['commitments','register','events'],extraction:['coverage','results','changes','rules'],publishers:['review','checks','comparisons'],activity:['passes'],history:['events','reclamation','current','daily'],
    sources:['matches','references','context'],rankings:['rankings','markets','clusters','briefs'],quality:['issues','similarities','alternates','pages'],
-   analytics:['sources','periods','landing_pages','overlaps','referrals'],ai:['bing_history','bing_daily','bing_pages','answer_changes','prompt_queue']}
+   analytics:['sources','periods','landing_pages','overlaps','referrals'],ai:['search_panels','search_questions','bing_history','bing_daily','bing_pages','answer_changes','prompt_queue']}
   for(const key of priority[view]||[])add(key,m[key])
   if(view==='coverage')add('qualification',snapshot.campaign?.qualification)
   if(view==='coverage')for(const key of ['destinations','reclamation','evidence','wordpress'])add(key,m[key])

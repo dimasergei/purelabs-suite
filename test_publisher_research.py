@@ -83,7 +83,9 @@ class PublisherResearch(unittest.IsolatedAsyncioTestCase):
         self.schedule()
         body = (b"<main>Office of Sponsored Programs. Rigor and reproducibility training. "
                 b"Suggest a Resource. Please email the editor.</main>")
-        with patch.object(research, "_SEEDS", (research._AUBURN,)):
+        # Recreate the invitation before this publisher was approached.
+        with (patch.object(research, "_SEEDS", (research._AUBURN,)),
+              patch.object(campaigns, "_APPROACHED", campaigns._APPROACHED - {"auburn.edu"})):
             self.assertEqual(research.overview()["matches"], [])
             self.fetch.return_value = (200, self.html, body)
             self.assertEqual((await research.scan())["invitations"], 1)
