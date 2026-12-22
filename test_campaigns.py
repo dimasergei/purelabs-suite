@@ -349,6 +349,31 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([r[0] for r in conn.execute("SELECT domain FROM campaign_baseline")],
                              ["journal.example"])
 
+    async def test_only_visible_attribution_can_advance_the_publisher_goal(self):
+        from site_auditor import report
+        self.schedule()
+        target = campaigns._RESOURCES[0]
+        key = report.start(self.home, "{}")
+        report.save(key, report.Page(target, 0, status=200, canonical=target, final_url=target,
+                                     in_sitemap=True, content_hash="content"))
+        report.finish(key, "Complete", "", {target}, True)
+        fragments = [
+            '<a href="{}"><span style="opacity:0">Pure Labs</span> guide</a>',
+            '<a style="opacity:0.00 !IMPORTANT;" href="{}">Pure Labs</a>',
+            '<p style="color:red; OPACITY: /*comment*/ .0%"><a href="{}">Pure Labs</a></p>',
+            '<a href="{}"><span style="content-visibility:hidden">Pure Labs</span> guide</a>',
+            '<a href="{}"><span style="opacity:0.5">Pure Labs</span> guide</a>',
+        ]
+        edges = [(f"https://journal{i}.example/lesson", target) for i in range(len(fragments))]
+        for (source, _), fragment in zip(edges, fragments):
+            self.pages[source] = 200, httpx.Headers({"content-type":"text/html"}), (
+                "<article>" + fragment.format(target) + "</article>").encode()
+        self.search.return_value = edges
+        await campaigns.run_due()
+        self.assertEqual(engine.overview()["campaign"]["goal"]["current"], 1)
+        self.assertEqual([r["source"] for r in earned.summary()["links"]
+                          if r.get("anchor") == "Pure Labs guide"], [edges[-1][0]])
+
     async def test_legacy_or_unattributed_links_and_bad_targets_get_no_goal_credit(self):
         self.schedule()
         target = campaigns._RESOURCES[0]

@@ -32,7 +32,12 @@ _NON_EDITORIAL = re.compile(
     r"(?:^|[\s_-])(?:comments?|replies|reply|forum|advertisement|sponsored|ugc|"
     r"sidebar|breadcrumb|menu|footer|navigation|author-bio)(?:$|[\s_-])", re.I
 )
-_HIDDEN = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", re.I)
+_HIDDEN = re.compile(
+    r"(?:^|;)\s*(?:display\s*:\s*none\b|visibility\s*:\s*(?:hidden|collapse)\b|"
+    r"content-visibility\s*:\s*hidden\b|opacity\s*:\s*[+-]?(?:0+(?:\.0+)?|\.0+)"
+    r"(?:e[+-]?\d+)?%?\s*(?:!\s*important\s*)?(?=;|$))", re.I,
+)
+_STYLE_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 
 
 def _add_evidence(conn, table):
@@ -153,8 +158,11 @@ class _Anchor:
 
 
 def _hidden(node):
-    return (node.has_attr("hidden") or node.get("aria-hidden", "").lower() == "true"
-            or _HIDDEN.search(node.get("style", "")))
+    # Exclude hidden attribution even if the rest of the anchor is visible.
+    style = node.get("style", "")
+    return (node.name in ("template", "noscript", "script", "style") or node.has_attr("hidden")
+            or node.get("aria-hidden", "").strip().lower() == "true"
+            or (style and _HIDDEN.search(_STYLE_COMMENT.sub("", style))))
 
 
 def _inspect(url, headers, body, *, directory=False):
