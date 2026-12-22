@@ -25,7 +25,7 @@ class Workbench(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("Unexpected request")))
 
     async def test_strict_writes_and_worker(self):
-        for path in ["/intelligence/portable", "/enterprise.css", "/enterprise.js", "/positions.js", "/operations.js"]:
+        for path in ["/intelligence/portable", "/enterprise.css", "/enterprise.js", "/positions.js", "/operations.js", "/evidence-charts.js"]:
             await self.check("GET", path)
         for path in ("/positions/export", "/pulse/configure", "/pulse/capture",
                      "/backlink_audit/browse", "/backlink_audit/decision", "/social", "/maps", "/release/compare"):

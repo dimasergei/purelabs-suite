@@ -54,3 +54,12 @@
 #intel .opSections li button{padding:3px 9px;font-size:16px}
 #intel .opLink{display:inline-block;padding:8px 12px;color:#0959b2;border:1px solid #a1bfdc;border-radius:6px;font-weight:550;font-size:14px}
 @media print{#intel #operations{display:none!important}}
+#intel #operations details{margin:14px 0;min-width:0}
+#intel #operations summary{cursor:pointer;font-weight:600;padding:10px 0}
+#intel #operations .refChoice{display:flex;align-items:flex-start;gap:10px;min-width:0;padding:10px 3px;overflow-wrap:anywhere;cursor:pointer}
+#intel #operations .refChoice input{flex:0 0 auto;width:16px;height:16px;min-height:0;margin:2px 0}
+#intel #operations .refChoice small{display:block;margin-top:4px}
+#intel .refList{max-height:255px;overflow:auto;padding:0 10px;border:1px solid var(--line);border-radius:8px}
+#intel .refList label+label{border-top:1px solid var(--line)}
+#intel .opForm fieldset{min-inline-size:0}
+#intel .opForm input[type=file]{max-width:100%;min-width:0}

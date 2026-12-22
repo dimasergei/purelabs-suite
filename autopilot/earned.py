@@ -24,7 +24,7 @@ _BLOG = "purelabsresearch.wordpress.com"
 _DIRECTORIES = frozenset({
     "peptiderpro.com", "pit.world", "nichedb.dev", "peptideslookup.com",
     "peptour.com", "thepeptideindex.org", "realrank.lol", "rssamp.com", "develif.com",
-    "viralgo.lol",
+    "viralgo.lol", "thepeptideradar.com",
 })
 _SEEDS = (
     (f"https://{_BLOG}/2026/12/21/trace-a-research-record/",

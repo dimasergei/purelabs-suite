@@ -392,19 +392,20 @@ class Campaigns(unittest.IsolatedAsyncioTestCase):
 
     async def test_prior_reference_pages_remain_excluded_even_with_regular_anchors(self):
         domains = {"develif.com", "rssamp.com", "thepeptideindex.org", "peptour.com",
-                   "viralgo.lol", "realrank.lol"}
+                   "viralgo.lol", "realrank.lol", "peptideslookup.com", "thepeptideradar.com"}
         pairs = [(s, t) for s, t in self.watches if earned._domain(s) in domains]
-        self.assertEqual(len(pairs), 6)
+        self.assertEqual(len(pairs), 10)
+        self.assertEqual({earned._domain(s) for s,t in pairs}, domains)
         for src, target in pairs:
             self.page(src, target)
         self.schedule()
         with patch.object(campaigns, "_WATCH", pairs):
-            await campaigns.run_due()
-            self.now.return_value += self.interval
-            await campaigns.run_due()
-        self.assertEqual(self.fetch.await_count, 6)
+            for _ in range(5):
+                await campaigns.run_due()
+                self.now.return_value += self.interval
+        self.assertEqual(self.fetch.await_count, 10)
         report = engine.overview()["campaign"]
-        self.assertEqual(report["tiers"][0]["directory"], 6)
+        self.assertEqual(report["tiers"][0]["directory"], 8)
         self.assertEqual(report["goal"]["current"], 0)
 
     async def test_owned_restricted_and_unverified_are_separate(self):

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from . import earned, link_watch, publisher_research, referral_search, resource_rotation, source_index
+from . import earned, link_watch, publisher_research, reference_watch, referral_search, resource_rotation, source_index
 
 SITE = "getpurelabs.com"
 INTERVAL = 300
@@ -43,6 +43,11 @@ _WATCH = (
     ("https://pages.vassar.edu/mian/links/", _RESOURCES[0]),
     ("https://peptideslookup.com/supplier/pure", _RESOURCES[2]),
     ("https://peptiderpro.com/companies/pure/", _RESOURCES[2]),
+    # Distinct source pages in first-party search reports. These domains
+    # remain excluded from editorial credit even if attributes change.
+    ("https://peptideslookup.com/de/supplier/pure", _RESOURCES[2]),
+    ("https://thepeptideradar.com/vendors/pure.html", _RESOURCES[2]),
+    ("https://viralgo.lol/site/sublynow.com", _RESOURCES[2]),
     # Historical sources are checks only. Never assume their old link or
     # attributes survive. The placement ledger deduplicates existing visits.
     ("https://develif.com/s/pure", _RESOURCES[2]),
@@ -333,7 +338,7 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
 
     note = "Interrupted"
     batch, placements = set(), set()
-    review, scans, extra, count = None, {}, 0, 0
+    review, scans, extra, count, selected = None, {}, 0, 0, 0
     searched = False
     paused = claim["search_after"] > claim["started"]
     try:
@@ -349,8 +354,17 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
             scans = {"unavailable": 1}
         if not enabled():
             return
+        # An approved reference uses a slot in the existing shared batch. It
+        # never enters the earned-link graph or changes campaign credit.
+        try:
+            selected = await reference_watch.check(batch=batch, still_enabled=enabled)
+        except Exception as exc:
+            logger.warning("Reference check unavailable (%s)", type(exc).__name__)
+        if not enabled():
+            return
+        first_limit = earned.BATCH_SIZE if paused else earned.BATCH_SIZE // 2
         stats = await earned.check(SITE, still_enabled=enabled, batch=batch,
-                                   limit=earned.BATCH_SIZE if paused else earned.BATCH_SIZE // 2)
+                                   limit=max(0, first_limit - len(batch)))
         if not enabled():
             return
         new = 0
@@ -412,6 +426,8 @@ async def run_due(stopped: Callable[[], bool] = lambda: False):
         finished = int(time.time())
         if placements:
             note += f" · {len(placements)} saved placement checks"
+        if selected:
+            note += " · 1 selected reference checked"
         if scans.get("checked"):
             matches = scans.get("invitations", 0)
             noun = "invitation" if matches == 1 else "invitations"

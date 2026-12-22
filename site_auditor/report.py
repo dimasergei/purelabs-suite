@@ -38,6 +38,7 @@ class Page:
     issues: list = field(default_factory=list)
     extracted: dict = field(default_factory=dict)
     quality: dict = field(default_factory=dict)
+    render_delta: dict = field(default_factory=dict)
 
 
 COLUMNS = [f.name for f in fields(Page)]
@@ -64,7 +65,8 @@ def init():
                 canonical TEXT, meta_robots TEXT, internal TEXT, external TEXT,
                 missing_alt TEXT, json_ld TEXT, content_hash TEXT, in_sitemap INTEGER,
                 inlinks INTEGER, orphan INTEGER, duplicate INTEGER, issues TEXT,
-                extracted TEXT DEFAULT '{}', quality TEXT DEFAULT '{}', PRIMARY KEY(audit,url));
+                extracted TEXT DEFAULT '{}', quality TEXT DEFAULT '{}',
+                render_delta TEXT DEFAULT '{}', PRIMARY KEY(audit,url));
             CREATE INDEX IF NOT EXISTS by_hash ON pages(audit,content_hash);
             CREATE TABLE IF NOT EXISTS links(
                 audit INTEGER, target TEXT, source TEXT, PRIMARY KEY(audit,target,source));
@@ -74,6 +76,8 @@ def init():
             db.execute("ALTER TABLE pages ADD COLUMN extracted TEXT DEFAULT '{}'")
         if "quality" not in present:
             db.execute("ALTER TABLE pages ADD COLUMN quality TEXT DEFAULT '{}'")
+        if "render_delta" not in present:
+            db.execute("ALTER TABLE pages ADD COLUMN render_delta TEXT DEFAULT '{}'")
 
 
 def query(sql, *args):
@@ -194,6 +198,7 @@ def detail(key, url):
         return None
     row = rows[0]
     row.pop("quality", None)  # Keep comparison sketches local to the quality report.
+    row.pop("render_delta", None)  # Only the rendering report exposes validated comparisons.
     row["extracted"] = json.loads(row["extracted"] or "{}")
     for f in fields(Page):
         if f.type is list:
@@ -228,7 +233,7 @@ def csv_rows(key, issue, search):
         query("SELECT options FROM audits WHERE id=?", key)[0]["options"]
     )
     names = [rule["name"] for rule in options.get("extractors", [])]
-    fields = [name for name in COLUMNS if name not in {"extracted", "quality"}]
+    fields = [name for name in COLUMNS if name not in {"extracted", "quality", "render_delta"}]
     writer.writerow(fields + ["Extract · " + name for name in names])
     # Stream short batches without keeping a SQLite reader open during a download.
     last = 0

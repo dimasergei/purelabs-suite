@@ -5,6 +5,9 @@ import json
 import logging
 import sqlite3
 import time
+import tempfile
+from fastapi.routing import APIRoute
+from fastapi.exceptions import RequestValidationError
 from typing import Literal
 
 from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, Request, Response
@@ -21,7 +24,41 @@ from seo_engine import channel_intel, link_audit, opportunity_engine, positions_
 from seo_engine import experiments, prompt_tracking, report_schedule, web_index, work_queue
 from site_auditor import api as auditor, extraction, release_review
 
-router = APIRouter(prefix="/api/intelligence")
+from seo_engine import bing_performance, action_history, local_answers, paired_google, reference_index
+from autopilot import reference_watch
+from site_auditor import render_delta
+
+
+class RecordedRoute(APIRoute):
+    """Use only the registered operation name, response code and elapsed time."""
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+        operation = self.path.removeprefix("/api/intelligence/")
+        async def invoke(request):
+            if request.method != "POST":
+                return await handle(request)
+            start = time.monotonic()
+            status = 500
+            try:
+                result = await handle(request)
+                status = result.status_code
+                return result
+            except HTTPException as exc:
+                status = exc.status_code
+                raise
+            except (RequestValidationError, ValidationError):
+                status = 422
+                raise
+            finally:
+                try:
+                    elapsed = int(1000 * (time.monotonic()-start))
+                    await asyncio.to_thread(action_history.record, operation, status, elapsed)
+                except (sqlite3.Error, OSError, ValueError) as exc:
+                    log.warning("Activity storage unavailable (%s)", type(exc).__name__)
+        return invoke
+
+
+router = APIRouter(prefix="/api/intelligence", route_class=RecordedRoute)
 log = logging.getLogger(__name__)
 SITE = campaigns.SITE
 
@@ -32,7 +69,24 @@ def _empty_draft(_domain):
                 metrics={}, opportunities=[], notes=[])
 
 
+def _ai_reports(domain):
+    # Keep imported provider counts independent of reviewed, public answers.
+    result = ai_visibility.snapshot(domain)
+    ms = _module("bing", bing_performance.snapshot, domain)
+    result["bing_summary"] = ms["summary"]
+    result["bing_metrics"] = ms.get("metrics", {})
+    result["notes"] = [*result.get("notes", []), *ms.get("notes", [])]
+    for table in ("pages", "daily", "history"):
+        result["bing_" + table] = ms.get(table, [])
+    if ms.get("history"):
+        result["summary"] += " " + ms["summary"]
+    return result
+
+
 READERS = {
+    "journal": action_history.snapshot, "paired_google": paired_google.snapshot,
+    "references": reference_index.snapshot, "verification": reference_watch.snapshot,
+    "render_delta": render_delta.snapshot, "local_answers": local_answers.snapshot,
     "experiments": experiments.snapshot, "web_index": web_index.snapshot, "prompts": prompt_tracking.snapshot, "delivery": report_schedule.snapshot,
     "social": channel_intel.social_snapshot, "maps": channel_intel.map_snapshot,
     "backlink_audit": link_audit.snapshot, "release": release_review.snapshot, "pulse": pulse.snapshot,
@@ -42,7 +96,7 @@ READERS = {
     "explorer": backlink_explorer.snapshot, "voice": answer_competition.snapshot,
     "forecast": forecast.snapshot, "extraction": extraction.snapshot, "register": publisher_register.snapshot,
     "links": link_intersect.snapshot, "graph": site_graph.snapshot, "keywords": search_gaps.snapshot,
-    "ai": ai_visibility.snapshot, "console": search_console.snapshot,
+    "ai": _ai_reports, "console": search_console.snapshot,
     "publishers": publisher_research.snapshot, "sources": source_index.snapshot, "history": link_history.snapshot,
     "activity": campaigns.activity, "analytics": first_party.snapshot, "quality": technical_quality.snapshot,
     "rankings": organic_intel.snapshot,
@@ -149,6 +203,7 @@ class Command(BaseModel):
                     "portfolio", "competitive", "explorer", "voice", "forecast", "extraction", "register",
                     "perception", "magic", "traffic", "logs", "writing",
                     "social", "maps", "backlink_audit", "release", "pulse", "priorities",
+                    "journal", "paired_google", "references", "verification", "render_delta", "local_answers",
                     "tasks", "web_index", "prompts", "delivery", "experiments",
                     "briefs", "leads", "audit", "discover", "grow"]
     vpn: StrictBool = False
@@ -323,10 +378,10 @@ def _summary(action):
     # Transmit only aggregates through the bridge, never the underlying reports,
     # queries, contact details, file contents, tokens or raw answer observations.
     if action in READERS:
-        related = {"links": ("coverage", "history", "sources", "explorer", "backlink_audit", "web_index"),
-                   "graph": ("comparison", "quality", "extraction", "portfolio", "logs", "release"),
+        related = {"links": ("coverage", "history", "sources", "explorer", "backlink_audit", "web_index", "references", "verification"),
+                   "graph": ("comparison", "quality", "extraction", "portfolio", "logs", "release", "render_delta"),
                    "keywords": ("share", "rankings", "competitive", "magic", "writing"),
-                   "console": ("analytics", "forecast", "traffic", "social", "maps", "pulse", "delivery", "experiments"),
+                   "console": ("analytics", "forecast", "traffic", "social", "maps", "pulse", "delivery", "experiments", "paired_google"),
                    "ai": ("voice", "perception", "prompts")}
         names = (action, *related.get(action, ()))
         return "\n".join(_module(name, READERS[name], SITE)["summary"] for name in names)
@@ -525,3 +580,65 @@ def report_download(report_id: str):
 @router.post("/experiments")
 def compare_experiment(body: dict = Depends(_private_body)):
     return JSONResponse(_import(experiments.analyze, body), headers=_PRIVATE)
+
+
+@router.post("/references/import")
+async def import_references(request: Request, provider: str = "auto", domain: str = SITE):
+    """Stream file bytes into an anonymous, private handle instead of echoing form fields."""
+    if request.headers.get("content-type") != "application/octet-stream":
+        raise HTTPException(415, "Use the file selector in Reference index.", headers=_PRIVATE)
+    size = 0
+    try:
+        with tempfile.TemporaryFile() as stream:
+            async for block in request.stream():
+                size += len(block)
+                if size > 256 * 1024 * 1024:
+                    raise HTTPException(413, "Split the export into files up to 256 MiB each.", headers=_PRIVATE)
+                if block:
+                    await asyncio.to_thread(stream.write, block)
+            stream.seek(0)
+            receipt = await asyncio.to_thread(reference_index.import_file, stream, domain, provider)
+            return JSONResponse(receipt, headers=_PRIVATE)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc), headers=_PRIVATE) from None
+    except (OSError, sqlite3.Error):
+        raise HTTPException(503, "Check available disk space and retry.", headers=_PRIVATE) from None
+
+
+@router.post("/references/search")
+def find_references(body: dict = Depends(_private_body)):
+    return JSONResponse(_import(reference_index.search, body), headers=_PRIVATE)
+
+
+@router.post("/verification")
+def approve_sources(body: dict = Depends(_private_body)):
+    if set(body) != {"ids", "confirm", "vpn"}:
+        raise HTTPException(400, "Select public references for a single check.", headers=_PRIVATE)
+    return JSONResponse(_import(lambda d: reference_watch.enqueue_many(**d), body), headers=_PRIVATE)
+
+
+@router.post("/paired_google")
+def save_google(body: dict = Depends(_private_body)):
+    result = _import(paired_google.ingest, body)
+    return JSONResponse(dict(message=result["reason"], saved=result["saved"]), headers=_PRIVATE)
+
+
+@router.post("/local_answers/models")
+def list_local_models(body: dict = Depends(_private_body)):
+    return JSONResponse(_import(local_answers.models, body), headers=_PRIVATE)
+
+
+@router.post("/local_answers/configure")
+def configure_local_models(body: dict = Depends(_private_body)):
+    return JSONResponse(_import(local_answers.configure, body), headers=_PRIVATE)
+
+
+@router.post("/local_answers/start")
+def test_local_models(body: dict = Depends(_private_body)):
+    return JSONResponse(_import(local_answers.start, body), headers=_PRIVATE)
+
+
+@router.post("/ai/bing")
+def save_bing(body: dict = Depends(_private_body)):
+    result = _import(bing_performance.ingest, body)
+    return JSONResponse({"summary": result["summary"], "metrics": result["metrics"]}, headers=_PRIVATE)

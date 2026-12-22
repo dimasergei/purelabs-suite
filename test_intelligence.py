@@ -39,7 +39,9 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
                                                 "extraction", "register", "magic", "perception",
                                                 "traffic", "logs", "writing", "maps", "social", "priorities",
                                                 "pulse", "backlink_audit", "release", "delivery",
-                                                "tasks", "web_index", "prompts", "experiments"})
+                                                "tasks", "web_index", "prompts", "experiments",
+                                                "references", "verification", "render_delta",
+                                                "paired_google", "journal", "local_answers"})
         for key, module in data["modules"].items():
             self.assertNotIn("error", module, key)
         self.assertIn("unmeasured", data["modules"]["ai"]["summary"])
@@ -115,7 +117,9 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
                      "/perception", "/perception/filter", "/magic", "/logs", "/social", "/maps",
                      "/pulse/configure", "/pulse/capture", "/backlink_audit/decision", "/release/compare",
                      "/tasks", "/tasks/history", "/web_index", "/prompts", "/delivery",
-                     "/delivery/generate", "/experiments"):
+                     "/delivery/generate", "/experiments", "/references/search", "/references/import", "/ai/bing",
+                     "/verification", "/paired_google", "/local_answers/models", "/local_answers/configure",
+                     "/local_answers/start"):
             response = await self.client.post(self.root+path, json={"action":"grow","vpn":True},
                 headers={"Origin":"https://getpurelabs.com"})
             self.assertEqual(response.status_code, 403)

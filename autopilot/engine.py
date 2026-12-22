@@ -16,7 +16,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
-from seo_engine import intel, store
+from seo_engine import intel, local_answers, store
 from site_auditor import api as audit, report
 from video_factory.api import validate_source_url
 
@@ -664,6 +664,7 @@ async def worker(stop):
                     return
                 await asyncio.sleep(2)
         recovery_needed = True
+        next_local_sample = 0.0
         while True:
             try:
                 if recovery_needed:
@@ -671,6 +672,12 @@ async def worker(stop):
                     recovery_needed = False
                 if stop.is_set():
                     return
+                if time.monotonic() >= next_local_sample:
+                    next_local_sample = time.monotonic() + 60
+                    try:
+                        await asyncio.to_thread(local_answers.tick)
+                    except Exception as exc:
+                        logger.warning("Local answer schedule unavailable (%s)", type(exc).__name__)
                 await tick()
             except sqlite3.Error as exc:
                 # A failed final write must not block all subsequent jobs.

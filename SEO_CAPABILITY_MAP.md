@@ -4,7 +4,21 @@
 
 ## Release scope
 
-**39 reports plus [Domain Overview](http://localhost:8000/intelligence) and the [My Reports builder](http://localhost:8000/intelligence#reports).** The five additions to the 34-report build are listed first. Open [SEO tasks](http://localhost:8000/intelligence#tasks) and [Report schedule](http://localhost:8000/intelligence#delivery) after restarting the Mac dashboard. Check that both controls load before assuming the new build is running. See the [operator handbook](README.md) for installation and recovery.
+**45 reports plus [Domain Overview](http://localhost:8000/intelligence) and the [My Reports builder](http://localhost:8000/intelligence#reports).** The six new views below extend the 39-report Mac build. See [setup, data sources and limits](README.md#data-connections-and-review).
+
+| Report | Action | Limit |
+| --- | --- | --- |
+| [Reference index](http://localhost:8000/intelligence#references) | [Instructions](README.md#data-connections-and-review) · Explore sources from saved exports. | A source may lack a known target. |
+| [Link verification](http://localhost:8000/intelligence#verification) | [Instructions](README.md#data-connections-and-review) · Check the selected public URLs. | Review the current source before crediting it. |
+| [JavaScript rendering](http://localhost:8000/intelligence#render_delta) | [Instructions](README.md#data-connections-and-review) · Compare HTML and rendered output. | Browser timings measure the local replay. |
+| [Google history](http://localhost:8000/intelligence#paired_google) | [Instructions](README.md#data-connections-and-review) · Transfer a Google snapshot from the paired owner tab. | Missing totals remain unmeasured. |
+| [Local AI tests](http://localhost:8000/intelligence#local_answers) | [Instructions](README.md#data-connections-and-review) · Run the fixed educational panel locally. | External answers require their own evidence. |
+| [Activity history](http://localhost:8000/intelligence#journal) | [Instructions](README.md#data-connections-and-review) · Review request outcomes. | A request can finish before its job. |
+
+[AI citations](http://localhost:8000/intelligence#ai) also reads reported Bing AI counts separately from reviewed answers. [Daily experiments](http://localhost:8000/intelligence#experiments) can test trends before a change and compare control-adjusted changes using serial-aware intervals. Both depend on supplied data.
+
+### Earlier releases
+
 
 The Mac previously confirmed [five-minute discovery](https://github.com/dimasergei/purelabs-suite/commit/ede0ed7bd04554f46d9a85c7c92a2b5dd2471128) and [16 reports](https://github.com/dimasergei/purelabs-suite/commit/02ee98994535d9a93289342cb2467b59323a46ef) on December 21, 2026. The [28-report release](https://github.com/dimasergei/purelabs-suite/commit/2c5206dad1289acddcf515af37e8a769850a6f42) followed. The feature count describes this codebase. Actual measurements depend on the local records available to the installed build.
 
@@ -127,7 +141,7 @@ Both the local suite and [Admin Studio](https://getpurelabs.com/admin-studio.htm
 
 | Commands | Behavior |
 | --- | --- |
-| `/suite reports` | List available report keys for this session. All 39 are supported with both components updated. Use a key or title, for example `/suite SEO tasks` or `/suite prompts`. |
+| `/suite reports` | List available report keys for this session. All 45 are supported with both components updated. Use a key or title, for example `/suite SEO tasks` or `/suite prompts`. |
 | `/suite status`, `/suite analyze`, `/suite leads` | Read the campaign status, combined report summaries or the invitation queue, activity and publisher register respectively. Long combined results are shortened. Open the corresponding report for details. |
 | `/suite links`, `/suite graph` | Links includes citation coverage, link history, the source index, Backlink Analytics, Backlink Audit and the default Web index search. Graph includes crawl changes, technical quality, Custom extraction, Projects, Log file analysis and Release comparison. |
 | `/suite keywords`, `/suite console`, `/suite ai`, `/suite briefs` | Keywords includes search share, Position Tracking and Keyword Gap & Ads. Console includes saved Google performance, Traffic forecast, market, social, map and alert summaries, Report schedule and SEO experiment readiness. AI includes AI Share of Voice, AI Brand Performance and Prompt Tracking. Briefs returns the editorial plan, page priorities and SEO task counts. The alias `/suite show my keyword gaps` works like `/suite keywords`. |
@@ -136,7 +150,7 @@ Both the local suite and [Admin Studio](https://getpurelabs.com/admin-studio.htm
 | `/suite grow` | Request both the audit and the due link check. The linked campaign must be enabled. If another audit is active, check the dashboard before retrying. |
 | `/suite disconnect` or **Disconnect Admin Studio** | Close the current command channel. Already requested work has its own lifecycle. |
 
-Before using `/suite audit`, `/suite discover` or `/suite grow`, connect the Mac to Proton VPN and confirm **System health → Proton VPN** locally. The [bridge](dashboard/suite-bridge.js) handles only supported command names through a paired tab. The [local handler](dashboard/intelligence.py) returns summaries and receipts. It cannot run arbitrary shell commands, buy links, send pitches or publish changes. The interface offers bounded local actions in the chat composer. An open-ended AI instruction cannot unlock additional actions.
+Before using `/suite audit`, `/suite discover` or `/suite grow`, connect the Mac to Proton VPN and confirm **System health → Proton VPN** locally. The [bridge](dashboard/suite-bridge.js) supports allowlisted commands and a separate owner-initiated Google history transfer through a paired tab. The [local handler](dashboard/intelligence.py) returns summaries and receipts. It cannot run arbitrary shell commands, buy links, send pitches or publish changes. The interface offers bounded local actions in the chat composer. An open-ended AI instruction cannot unlock additional actions.
 
 ## Start with the decision
 
@@ -178,7 +192,7 @@ Each first-column link points to Semrush documentation. The middle column lists 
 | [Local](https://www.semrush.com/pricing/local/) lists 375 Map Rank Tracker credits on Base and 1,225 on Pro. Business limits are customizable. | [Check public listings](outreach_crm/research.py) against the supplied name, address and phone number. Inspect location, date and fixed-grid rank observations in [Map Rank Tracker](seo_engine/channel_intel.py). | Collecting fresh grid results requires an authorized source. Listing distribution, review streams and profile updates need platform access. |
 | [Social Business](https://www.semrush.com/knowledge-base/en/articles/18184144-social-toolkit-pricing-and-plans) lists 10 managed profiles, 20 tracked competitor profiles and 10 [media monitoring](https://www.semrush.com/knowledge-base/en/articles/18183835-media-monitoring) keywords. | Compare [normalized exports](seo_engine/channel_intel.py) by platform and date. Verify public mentions at the exact URL and record whether a link exists. | Cross-network scheduling, influencer analytics, multilingual listening, reach estimates and comprehensive alerts require authorized feeds or additional services. |
 | [AI PR Business](https://www.semrush.com/knowledge-base/en/articles/18184220-ai-pr-toolkit-pricing-and-plans) lists [50,000 monitored mentions monthly](https://www.semrush.com/knowledge-base/en/articles/18184288-checking-usage-and-limits). | Use [invitations](autopilot/publisher_research.py), Gmail history and the [register](autopilot/publisher_register.py). Verify acceptance and a public citation separately. | A journalist database, broad coverage alerts and campaign attribution remain external. Vendor quotas never change Pure's send limits or consent rules. |
-| [Enterprise SEO experimentation](https://enterprise.semrush.com/solutions/seo/) | [SEO experiments](seo_engine/experiments.py) compares preassigned groups over two observed periods. [SEO tasks](seo_engine/work_queue.py) retains the operator’s decisions about eligible findings. | Variant deployment, randomized assignment, pre-trend validation, statistical inference, rollback and revenue attribution require additional systems or evidence. |
+| [Enterprise SEO experimentation](https://enterprise.semrush.com/solutions/seo/) | [SEO experiments](seo_engine/experiments.py) compares preassigned groups over two observed periods. [SEO tasks](seo_engine/work_queue.py) retains the operator’s decisions about eligible findings. | Variant deployment, randomized assignment, field validation, rollback and revenue attribution require additional systems or evidence. |
 | [Reporting](https://www.semrush.com/features/reports/) and [API catalog](https://developer.semrush.com/api/v3/) | [Report schedule](seo_engine/report_schedule.py) saves branded aggregate HTML on the Mac. My Reports builds ordered layouts. The [Admin Studio handler](dashboard/intelligence.py) returns summaries. | Hosted shared dashboards, scheduled client delivery, live third-party connectors and access-controlled client workspaces remain open. [API access](https://www.semrush.com/knowledge-base/en/articles/18178294-semrush-api) varies by product. Traffic & Market has a dedicated plan and [API units](https://www.semrush.com/pricing/semrush-api/) are metered. |
 
 The [operator handbook](README.md#seo-intelligence) documents each local import, including the observation format for brand panels. Manually labeled observations cannot establish population sentiment or market share.

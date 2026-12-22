@@ -176,7 +176,7 @@ window.PureOperations=function({container,request,refresh,titles,activate,showEv
   const {fields,submit,fail}=editor('experiments','Compare changed and unchanged pages',
    'Use groups chosen before the change. The report compares how each group moved across adjacent equal periods. It cannot prove what caused a change.')
   const last=m.selection||{},periods=m.periods||[],candidates=m.candidates||[]
-  const source=select('source',[['CSV','Search Console CSV'],['Google','Saved Google sync']],last.source||periods[0]?.source||'CSV')
+  const source=select('source',[['CSV','Search Console CSV'],['Google','Saved Google sync'],['Daily','Daily observations CSV']],last.source||periods[0]?.source||'CSV')
   const detail=note(''),pages=select('candidate',[]),test=area('test',last.test),control=area('control',last.control)
   const urls=el=>el.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean)
   const add=el=>{
@@ -186,21 +186,36 @@ window.PureOperations=function({container,request,refresh,titles,activate,showEv
    el.value=[...urls(el),next].join('\n')
    el.focus()
   }
+  const change=input('change_date',last.change_date||'','date')
+  const weeks=input('weeks',String(last.weeks||12),'number',{min:'4',max:'52',step:'1'})
+  const file=input('study','','file',{accept:'.csv,.txt'})
+  const upload=group('opStudy',note('Import Date, Page, Clicks, Impressions for every selected URL and day on both sides. Include real zeros. The change date starts the second period. Twelve weeks per side allow an uncertainty check. Saving a valid study replaces the previous daily study.'),
+   row(entry('Daily CSV',file),entry('First changed day',change),entry('Weeks on each side',weeks)))
   source.onchange=()=>{
+   const daily=source.value==='Daily'
+   upload.hidden=!daily
+   for(const field of [change,weeks,file])field.disabled=!daily
+   pages.disabled=daily
+   if(daily){detail.textContent='Enter the test and control URLs from the file.';return}
    const p=periods.find(v=>v.source===source.value)
    detail.textContent=p?[p.previous_period,p.current_period,p.eligible_pages+' eligible pages'].join(' · '):
     'No matching Pages comparison saved. Import two adjacent periods or use existing Google data.'
    options(pages,[['','Choose a page from the earlier period'],...candidates.filter(c=>c.source===source.value).map(c=>[c.url,c.previous_impressions+' impressions · '+c.url])])
   }
   source.onchange()
-  fields.append(row(entry('Saved data',source),entry('Baseline pages',pages)),detail,
+  fields.append(row(entry('Saved data',source),entry('Baseline pages',pages)),detail,upload,
    bar(button('Add to test',()=>add(test)),button('Add to control',()=>add(control))),
    row(entry('Test pages',test),entry('Control pages',control)),
    bar(button('Compare groups',null,'primary'),button('Clear analysis',()=>update('experiments',null)),
     button('Open Search Console',()=>activate('console'))))
   submit(async()=>{
    const body={source:source.value,test:urls(test),control:urls(control)}
+   if(source.value==='Daily'){
+    if(!file.files[0]||file.files[0].size>2097152||!change.value)return fail('Select a daily CSV up to 2 MiB and a change date.')
+    body.change_date=change.value;body.weeks=Number(weeks.value);body.text=await file.files[0].text()
+   }
    const result=await request('/experiments',body)
+   delete body.text
    notice.set('experiments',result.summary)
    update('experiments',{...result,candidates,periods,selection:body})
   })
@@ -267,8 +282,139 @@ window.PureOperations=function({container,request,refresh,titles,activate,showEv
    fields.append(bar(entry('Saved reports',archive),link))
   }
  }
- const renderers={web_index:index,prompts,tasks,experiments,delivery}
+ function references(m){
+  const {fields,submit,run,fail}=editor('references','Explore an external link export',
+   'Import a file you own from Search Console, Bing, Ahrefs or Semrush. The index separates source-only rows from exact pairs and keeps each domain separate. No sites are contacted during import.')
+  const last=m.filters||{}
+  const domain= input('domain',last.domain||'getpurelabs.com')
+  const file=input('export','','file',{accept:'.csv,.tsv,.txt'})
+  const pasted=Object.assign(node('textarea'),{name:'paste',rows:4,maxLength:1048576,placeholder:'Source URL,Target URL'})
+  pasted.setAttribute('spellcheck','false')
+  const providers=[['gsc','Search Console'],['bing','Bing Webmaster Tools'],['semrush','Semrush'],['ahrefs','Ahrefs'],['generic','Generic CSV']]
+  const provider=select('provider',[['auto','Detect format'],...providers])
+  const kind=select('origin',[['','All formats'],...providers],last.provider)
+  const mode=select('scope',[['domain','Domain and subdomains'],['host','Exact host'],['prefix','URL prefix'],['exact','Exact URL'],['unknown','Destination unknown']],last.mode)
+  const target=input('target',last.target||''),source=input('source',last.source||''),phrase=input('phrase',last.phrase||'','search')
+  const since=input('since',last.since||'','date'),until=input('until',last.until||'','date')
+  target.placeholder='Defaults to property';source.placeholder='publisher.org'
+  mode.onchange=()=>{target.disabled=mode.value==='unknown';target.placeholder=['exact','prefix'].includes(mode.value)?'https://getpurelabs.com/guide':'Defaults to property'}
+  mode.onchange()
+  const importer=node('details')
+  importer.open=!m.metrics?.imports
+  const page=(last.offset||0)/100+1
+  const find=async body=>{
+   const report=await request('/references/search',body)
+   update('references',{...report,filters:body})
+  }
+  const ingest=async()=>{
+   if(pasted.value.trim()&&file.files.length)return fail('Choose either a file or pasted rows.')
+   const data=file.files[0]||(pasted.value.trim()?new Blob([pasted.value.trim()],{type:'application/octet-stream'}):null)
+   if(!data||!data.size||data.size>268435456)return fail('Choose a non-empty export up to 256 MiB.')
+   const property=domain.value.trim()
+   const query=new URLSearchParams({domain:property,provider:provider.value})
+   const res=await fetch('/api/intelligence/references/import?'+query,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:data,cache:'no-store',redirect:'error'})
+   const result=await res.json()
+   if(!res.ok)throw Error(typeof result.detail==='string'?result.detail:'Check the export and try again.')
+   notice.set('references',result.new.toLocaleString()+' new records · '+result.skipped+' skipped · '+result.duplicates+' duplicates · '+result.unknown_targets+' missing destinations')
+   file.value='';pasted.value=''
+   await find({domain:property})
+  }
+  importer.append(node('summary','Import an export'),note('CSV or TSV · Up to 256 MiB and one million rows per file. Choose a property before importing.'),
+   row(entry('File',file),entry('Format',provider)),entry('Or paste CSV with column headers',pasted),bar(button('Import into index',()=>run(ingest),'primary')))
+  fields.append(entry('Property',domain),importer,
+   row(entry('Match',mode),entry('Destination',target),entry('Source host',source)),
+   row(entry('Source or anchor phrase',phrase),entry('Provider',kind),entry('Observed from',since),entry('Through',until)),
+   bar(button('Search references',null,'primary'),button('Reset filters',()=>run(()=>find({domain:domain.value.trim()}))),button('Open verification',()=>activate('verification'))))
+  submit(()=>find({domain:domain.value.trim(),provider:kind.value,mode:mode.value,target:target.disabled?'':target.value.trim(),
+   source:source.value.trim(),phrase:phrase.value.trim(),since:since.value,until:until.value,offset:0,limit:100}))
+  const total=m.metrics?.records||0
+  if(total>100||page>1){
+   const previous=button('Previous 100',()=>run(()=>find({...last,offset:100*(page-2)})))
+   const next=button('Next 100',()=>run(()=>find({...last,offset:page*100})))
+   previous.disabled=page<=1;next.disabled=page*100>=total
+   fields.append(bar(previous,note('Batch '+page+' of '+Math.ceil(total/100)),next))
+  }
+  const candidates=(m.references||[]).filter(r=>r.kind==='external'&&r.status!=='Reported lost'&&
+    (!r.target||/^https:\/\/(www\.)?getpurelabs\.com\//.test(r.target))&&Number.isSafeInteger(r.id))
+  if(!candidates.length||last.domain&&last.domain!=='getpurelabs.com')return
+  const box=node('details'),list=node('div','','refList'),picked=new Set(),count=note('0 of 50 selected')
+  list.setAttribute('role','group');list.setAttribute('aria-label','Reference sources in this batch')
+  box.append(node('summary','Verify selected public sources'),note('Choose up to 50 sources from this batch. Each selection allows one public check by the active five-minute VPN plan. Selections expire in seven days. Results require editorial review.'))
+  for(const record of candidates){
+   const choice=input('source_id',String(record.id),'checkbox')
+   const label=node('label','','refChoice'),line=node('span')
+   line.append(node('strong',record.source),node('small',record.target||'No destination in the export'))
+   label.append(choice,line);list.append(label)
+   choice.onchange=()=>{
+    if(choice.checked&&picked.size>=50){choice.checked=false;return fail('Check up to 50 sources per selection.')}
+    if(choice.checked)picked.add(record.id);else picked.delete(record.id)
+    count.textContent=picked.size+' of 50 selected'
+   }
+  }
+  const queue=button('Queue selected sources',()=>run(async()=>{
+   if(!picked.size)return fail('Choose at least one source.')
+   if(window.protonConfirmed?.()!==true)return fail('Confirm Proton VPN in the sidebar first.')
+   const data=await request('/verification',{ids:[...picked],confirm:true,vpn:true})
+   notice.set('references',data.queued+' queued · '+data.skipped+' duplicate or deferred')
+   await find(last)
+  }),'primary')
+  box.append(list,bar(count,queue));fields.append(box)
+ }
+ let poll=null
+ function local_answers(m){
+  const {fields,submit,run,fail}=editor('local_answers','Sample an installed Ollama model',
+   'Runs the listed questions on this Mac. No downloads or paid queries. Local responses stay separate from public AI visibility and editorial links. Inference uses local memory and power.')
+  const current=m.config?.model||''
+  const model=select('model',[['','Choose a local model'],...(current?[[current,current]]:[])],current)
+  const enabled=input('daily','','checkbox',{checked:m.config?.enabled===true})
+  const load=button('Find installed models',()=>run(async()=>{
+   const r=await request('/local_answers/models',{})
+   if(!r.models.length)return fail('No compatible local models were found. Check Ollama on this Mac.')
+   options(model,[['','Choose a local model'],...r.models.map(o=>[o.model,o.model+' · '+o.size_mb.toLocaleString()+' MB'])])
+   model.value=r.models.some(x=>x.model===current)?current:''
+  }))
+  const once=button('Run saved model now',()=>run(async()=>{
+   if(model.value!==current||enabled.checked!==m.config?.enabled)return fail('Save the selection before running.')
+   const result=await request('/local_answers/start',{confirmed:true})
+   update('local_answers',result)
+  }))
+  once.disabled=!current||!m.state?.can_start||m.state?.running===true
+  const daily=node('label','','refChoice');daily.append(enabled,node('span','Run once per Toronto day while PureStudio is active'))
+  fields.append(row(entry('Local model',model)),daily,bar(load,button('Save selection',null,'primary'),once))
+  if(m.state?.running){
+   fields.append(note('Test in progress. Results will refresh automatically.'))
+   poll=setTimeout(()=>{if(container.dataset.view==='local_answers')void refresh()},9000)
+  }
+  submit(async()=>{
+   if(enabled.checked&&!model.value)return fail('Choose an installed model first.')
+   const result=await request('/local_answers/configure',{model:model.value,enabled:enabled.checked})
+   notice.set('local_answers',enabled.checked?'Daily local test enabled.':'Daily local test off.')
+   update('local_answers',result)
+  })
+ }
+ function bing(m){
+  const {fields,submit,fail}=editor('ai','Bing AI Performance',m.bing_summary||'No Microsoft data imported.')
+  const box=node('details'),start=input('start','','date',{required:true}),end=input('end','','date',{required:true})
+  const file=input('bing','','file',{accept:'.csv,.txt'})
+  const paste=Object.assign(node('textarea'),{name:'bingCsv',rows:4,maxLength:1048576,placeholder:'Date,Citations',spellcheck:false})
+  const href=node('a','Open Bing AI Performance ↗','opLink')
+  href.href='https://www.bing.com/webmasters/aiperformance?siteUrl=https://getpurelabs.com'
+  href.target='_blank';href.rel='noopener noreferrer'
+  box.append(node('summary','Import Bing AI citations'),note('Use complete dates for getpurelabs.com. Export only Date and Citations, or Page and Citations with an optional Date. Use YYYY-MM-DD. Reimporting the same window and format replaces that sample.'),
+   row(entry('Start',start),entry('End',end)),entry('CSV up to 2 MiB',file),entry('Or paste CSV with headers',paste),
+   bar(button('Save Bing report',null,'primary'),href))
+  fields.append(box)
+  submit(async()=>{
+   if(!box.open)return
+   const data=file.files[0]
+   if((!!data===!!paste.value.trim())||data?.size>2097152)return fail('Use one CSV up to 2 MiB or paste the rows with headers.')
+   const r=await request('/ai/bing',{start:start.value,end:end.value,text:data?await data.text():paste.value.trim()})
+   notice.set('ai',r.summary);await refresh()
+  })
+ }
+ const renderers={ai:bing,references,local_answers,web_index:index,prompts,tasks,experiments,delivery}
  return {render(key,report){
+  clearTimeout(poll)
   container.hidden=!Object.hasOwn(renderers,key)
   container.dataset.view=key;container.replaceChildren()
   if(!container.hidden)renderers[key](report)

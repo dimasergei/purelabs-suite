@@ -5,6 +5,7 @@
   const admin = 'https://getpurelabs.com';
   const protocol = 'pure-suite.v1';
   const actions = new Set(['status','analyze','leads','audit','discover','grow',
+    'references','verification','render_delta','journal','paired_google','local_answers',
     'tasks','priorities','pulse','competitive','portfolio','traffic','forecast','keywords',
     'magic','writing','rankings','share','briefs','web_index','explorer','backlink_audit',
     'links','coverage','history','sources','publishers','register','activity','graph',
@@ -40,27 +41,30 @@
     show('Disconnected. No pending command will be replayed.');
   }
   async function command(channel, data) {
-    if (port !== channel || !data || !actions.has(data.action) || data.type !== 'command' ||
+    const transfer = data?.type === 'google-history-v1';
+    if (port !== channel || !data || (!transfer && (!actions.has(data.action) || data.type !== 'command')) ||
         typeof data.id !== 'string' || !/^[a-f0-9-]{36}$/.test(data.id)) return;
     const reply = (message, ok) => {
       if (channel === port) channel.postMessage({type:'result', id:data.id, message, ok});
     };
     if (busy) return reply('A local check is still running.', false);
-    const network = ['audit','discover','grow'].includes(data.action);
+    if (transfer && (!data.report || typeof data.report !== 'object' || Array.isArray(data.report) ||
+        Object.keys(data).some(key=>!['report','id','type'].includes(key)))) return reply('Invalid Google transfer.',false);
+    const network = !transfer && ['audit','discover','grow'].includes(data.action);
     const vpn = network && window.protonConfirmed?.() === true;
     if (network && !vpn) return reply('Confirm Proton VPN in the local sidebar first.', false);
     busy = true;
     try {
-      const res = await fetch('/api/intelligence/command', {
+      const res = await fetch(transfer?'/api/intelligence/paired_google':'/api/intelligence/command', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({action:data.action, vpn}), signal:AbortSignal.timeout(30000)
+        body:JSON.stringify(transfer?data.report:{action:data.action, vpn}), signal:AbortSignal.timeout(30000)
       });
       const body = await res.json();
       const message = res.ok ? body.message : typeof body.detail === 'string' ? body.detail : 'The command was refused.';
       reply(message, res.ok);
       if (port === channel) {
-        show('Admin Studio · '+data.action+' · '+(res.ok?'Response sent':'Check needed'));
-        if (network && res.ok) void window.refreshIntelligence?.();
+        show('Admin Studio · '+(transfer?'Google history':data.action)+' · '+(res.ok?'Response sent':'Check needed'));
+        if ((network || transfer) && res.ok) void window.refreshIntelligence?.();
       }
     } catch { reply('Response unavailable. Check Autopilot before retrying.',false); }
     finally { busy = false; }
@@ -77,7 +81,7 @@
         show('Connected to Admin Studio in this browser. Keep both tabs open.');
       } else void command(channel.port1, event.data);
     };
-    peer.postMessage({protocol,type:'offer',actions:Array.from(actions)}, admin, [channel.port2]);
+    peer.postMessage({protocol,type:'offer',features:['google-history-v1'],actions:Array.from(actions)}, admin, [channel.port2]);
   }
   window.addEventListener('message', event => {
     if (!peer || port || event.origin !== admin || event.source !== peer ||
@@ -90,7 +94,7 @@
       confirming = true;
       button.textContent = 'Allow this session';
       cancel.hidden = false;
-      show('Allow Admin Studio at getpurelabs.com to read SEO summaries, run public getpurelabs.com audits and request due link checks while both tabs stay open? It cannot publish or send mail.');
+      show('Allow Admin Studio at getpurelabs.com to read SEO summaries, run public getpurelabs.com audits, request due link checks and save filtered Google reports from this owner session to this Mac while paired? It cannot publish or send mail.');
       return;
     }
     resetConfirmation();

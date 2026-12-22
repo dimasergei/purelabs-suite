@@ -18,7 +18,7 @@ from defusedxml.common import DefusedXmlException
 from seo_engine import technical_quality
 from seo_engine.keyword_research import public_host
 
-from . import extraction, extractors, report
+from . import extraction, extractors, render_delta, report
 from .robots import AGENT, Robots
 
 try:
@@ -90,11 +90,21 @@ def _check_html_privacy(page, doc):
         page.issues.append("Private")
 
 
-def extract(page, body, rules=(), custom=()):
+def _before_render(page, body):
+    doc = BeautifulSoup(body, "html.parser")
+    _check_html_privacy(page, doc)
+    if render_delta.eligible(page):
+        return render_delta.measure(page, doc, normalize)
+
+
+def extract(page, body, rules=(), custom=(), before=None, observed=None):
     doc = BeautifulSoup(body, "html.parser")
     _check_html_privacy(page, doc)
     if "Private" in page.issues:
         return
+    if before and render_delta.eligible(page):
+        after = render_delta.measure(page, doc, normalize)
+        page.render_delta = render_delta.compare(before, after, observed)
     extractors.extract(rules, page, doc, body)
     host = urlsplit(page.final_url).hostname
     base = doc.select_one("base[href]")
@@ -289,7 +299,7 @@ class Crawler:
         if not self.compared:
             self.notes.append("No same-host sitemap could be compared")
 
-    async def render(self, page, body):
+    async def render(self, page, body, observed=None):
         """Replay the document and mediate script and data requests through the same crawler."""
         context = await self.browser.new_context(service_workers="block", offline=True)
         loaded = False
@@ -327,7 +337,22 @@ class Crawler:
             await context.route("**/*", route)
             tab = await context.new_page()
             await tab.goto(page.final_url, wait_until="networkidle", timeout=120000)
-            return await tab.content()
+            # Diagnostics must never extend the existing subrequest budget.
+            remaining = 0
+            html = await tab.content()
+            if observed is not None:
+                if tab.url != page.final_url:
+                    observed["location_changed"] = True
+                else:
+                    try:
+                        sample = await asyncio.wait_for(render_delta.probe(context, tab), timeout=2)
+                        observed.update(sample)
+                        if sample.get("private") is True:
+                            page.issues.append("Private")
+                    except (BrowserError, TimeoutError, TypeError, KeyError, AttributeError, ValueError):
+                        # Serialized light DOM is still useful without Chromium telemetry.
+                        pass
+            return html
         finally:
             await context.close()
 
@@ -349,14 +374,18 @@ class Crawler:
             if status >= 400:
                 page.issues.append("HTTP error")
             if body and "html" in headers.get("content-type", "text/html").lower():
+                before = observed = None
                 if self.browser:
                     # A script may remove privacy signals from the original HTML.
-                    await asyncio.to_thread(_check_html_privacy, page, body)
-                    try:
-                        body = await self.render(page, body)
-                    except BrowserError:
-                        page.issues.append("JS rendering failed")
-                await asyncio.to_thread(extract, page, body, self.options.extractors, self.custom_rules)
+                    before = await asyncio.to_thread(_before_render, page, body)
+                    if "Private" not in page.issues:
+                        observed = {} if before else None
+                        try:
+                            body = await self.render(page, body, observed)
+                        except BrowserError:
+                            page.issues.append("JS rendering failed")
+                await asyncio.to_thread(extract, page, body, self.options.extractors, self.custom_rules,
+                                        before, observed)
         except Blocked as exc:
             page.issues.append(str(exc))
         except (OSError, ValueError, httpx.HTTPError) as exc:

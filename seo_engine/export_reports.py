@@ -19,6 +19,8 @@ from .opportunity_engine import _url
 # New dashboard panels and user-defined tables require an explicit export review.
 # Register, extraction and publisher research only expose aggregates.
 _TABLES = {
+    "paired_google": "", "render_delta": "", "references": "", "verification": "",
+    "journal": "", "local_answers": "",
     "experiments": "", "tasks": "", "delivery": "", "web_index": "publishers destinations", "prompts": "",
     "priorities": "queue quick_wins decay pages signals",
     "pulse": "alerts changes trends alert_history",

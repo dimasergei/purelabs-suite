@@ -290,6 +290,7 @@
 <script src="/trial.js"></script>
 <script src="/reports.js"></script>
 <script src="/positions.js"></script>
+<script src="/evidence-charts.js"></script>
 <script src="/operations.js"></script>
 <script src="/enterprise.js"></script>
 <script src="/research.js"></script>
@@ -298,15 +299,15 @@
 'use strict'
 const $=id=>document.getElementById(id)
 const groups={
- 'Action Center':{tasks:'SEO tasks',priorities:'Page priorities',pulse:'Alerts & history'},
+ 'Action Center':{journal:'Activity history',tasks:'SEO tasks',priorities:'Page priorities',pulse:'Alerts & history'},
  'Competitive Research':{competitive:'Keyword Gap & Ads',portfolio:'Projects',traffic:'Traffic & Market',forecast:'Traffic forecast'},
  'Keyword Research':{keywords:'Keyword Overview',magic:'Keyword Magic',writing:'Writing Assistant',rankings:'Position Tracking',share:'Search share',briefs:'Content briefs'},
- 'Link Building':{web_index:'Web index',explorer:'Backlink Analytics',backlink_audit:'Backlink Audit',links:'Backlink Gap',coverage:'Citation coverage',history:'Link changes',sources:'Source index'},
+ 'Link Building':{references:'Reference index',verification:'Link verification',web_index:'Web index',explorer:'Backlink Analytics',backlink_audit:'Backlink Audit',links:'Backlink Gap',coverage:'Citation coverage',history:'Link changes',sources:'Source index'},
  'Editorial Outreach':{publishers:'Invitations',register:'Publisher register',activity:'Discovery log'},
- 'Technical SEO':{graph:'Site structure',comparison:'Crawl changes',release:'Release comparison',quality:'Technical quality',extraction:'Custom extraction',logs:'Log file analysis'},
- 'AI Visibility':{prompts:'Prompt Tracking',perception:'AI Brand Performance',ai:'AI citations',voice:'AI Share of Voice'},
+ 'Technical SEO':{render_delta:'JavaScript rendering',graph:'Site structure',comparison:'Crawl changes',release:'Release comparison',quality:'Technical quality',extraction:'Custom extraction',logs:'Log file analysis'},
+ 'AI Visibility':{local_answers:'Local AI tests',prompts:'Prompt Tracking',perception:'AI Brand Performance',ai:'AI citations',voice:'AI Share of Voice'},
  'Social & Local':{social:'Social performance',maps:'Map Rank Tracker'},
- 'Performance':{analytics:'Google performance',console:'Search Console',experiments:'SEO experiments',delivery:'Report schedule'}
+ 'Performance':{paired_google:'Google history',analytics:'Google performance',console:'Search Console',experiments:'SEO experiments',delivery:'Report schedule'}
 }
 const titles=Object.assign({},...Object.values(groups))
 for(const [name,items] of Object.entries(groups)){
@@ -316,6 +317,9 @@ for(const [name,items] of Object.entries(groups)){
 }
 $('reportPicker').append(new Option('My Reports','reports'))
 const hints={
+ references:'Search a local index of previously exported link sources.',verification:'Check the evidence for approved public sources.',
+ journal:'Inspect request outcomes on this Mac.',paired_google:'Save filtered data from the Google report in paired Admin Studio.',
+ local_answers:'Run a separate panel on an installed model.',render_delta:'Compare page HTML with the rendered document.',
  tasks:'Assign recommendations, set deadlines and review evidence.',
  web_index:'Inspect historical links and mentions from saved crawls.',
  prompts:'Monitor which questions have current answer evidence.',
@@ -357,6 +361,7 @@ const hints={
  briefs:'Review educational topics supported by local evidence.'
 }
 const fields={
+ journal:['requests','errors'],paired_google:['clicks','sessions'],references:['publishers'],verification:['review','queued'],render_delta:['changed_pages'],local_answers:['measured'],
  tasks:['open','suggested'],web_index:['pairs'],prompts:['due','active'],delivery:['generated'],experiments:['eligible_pages'],
  priorities:['prioritized'],pulse:['alerts','snapshots'],backlink_audit:['review_domains','referring_domains'],
  release:['regressions','compared_pages'],maps:['complete_grids','grids'],social:['comparable','domains'],
@@ -486,7 +491,9 @@ function displayModule(m){
  $('moduleSummary').textContent=m.error||m.summary||hints[view]
  $('crawlDates').textContent=view==='comparison'?[m.checked_at?'Latest crawl · '+m.checked_at:'',
   m.previous_at?'Prior crawl · '+m.previous_at:''].filter(Boolean).join('   /   '):''
- const route={web_index:['/audit','Open Site Audit'],tasks:['#priorities','Page priorities'],delivery:['#reports','My Reports'],
+ const route={references:['#verification','Verification queue'],verification:['#references','Choose sources'],
+  journal:['#pulse','Alerts'],render_delta:['/audit','Open Site Audit'],local_answers:['#prompts','Public AI trackers'],
+  paired_google:['#console','Search Console CSV'],web_index:['/audit','Open Site Audit'],tasks:['#priorities','Page priorities'],delivery:['#reports','My Reports'],
   experiments:['#console','Search Console'],prompts:['#ai','Record a public answer'],backlink_audit:['#links','Import backlinks'],release:['/audit','Open Site Audit'],
   pulse:['#priorities','Page priorities'],priorities:['#analytics','Google performance'],portfolio:['/audit','Open Site Audit'],explorer:['#coverage','Check attribution'],extraction:['/audit','Open Site Audit'],
   competitive:['#links','Compare backlinks'],register:['#publishers','View invitations'],forecast:['#console','Search Console'],voice:['#ai','Record an answer'],links:['/autopilot#citations','Verify direct sites'],coverage:['/autopilot#citations','View verified links'],
@@ -504,6 +511,7 @@ function displayModule(m){
  $('method').hidden=!notes.length
  $('methods').replaceChildren(...notes.map(s=>node('li',s)))
  $('plot').replaceChildren()
+ window.PureEvidenceCharts?.(view,m,$('plot'))
  if(view==='history'&&arr(m.daily).length>1){
   const chart=node('div','')
   $('plot').append(node('h3','New direct link pairs by observation day'),chart)
@@ -528,10 +536,14 @@ function reports(m){
   add('opportunities',actions.sort((a,b)=>(rank[a.priority]??3)-(rank[b.priority]??3)))
  }else{
   const priority={
+   paired_google:['periods','ctr_opportunities','pages','queries','channels','history'],
+   references:['references','publishers','destinations','imports'],verification:['rows','history'],
+   render_delta:['changes','pages','links','shadow','timings','coverage'],journal:['events','operations'],
+   local_answers:['prompts','segments','daily','observations','urls','overlap','frequency'],
    web_index:['backlinks','mentions','changes','publishers','destinations','crawls','excluded'],
    tasks:['task_history','tasks','suggestions','evidence','history','owners','items'],
    prompts:['queue','trackers','cohorts','periods','source_changes','changes','sources'],
-   delivery:['inventory'],experiments:['effects','cohorts','pages','exclusions','periods','candidates'],
+   delivery:['inventory'],experiments:['daily_effects','daily_design','pretrend','robustness','weekly','daily_pages','effects','cohorts','pages','exclusions','periods','candidates'],
    priorities:['queue','quick_wins','decay','pages','signals','weights'],
    pulse:['alerts','changes','trends','alert_history'],
    backlink_audit:['matching_pairs','domains','flags','reclaim','changes','targets','anchors','repeated','attributes','decisions','excluded'],
@@ -545,7 +557,7 @@ function reports(m){
    forecast:['queries','pages','benchmarks','periods'],voice:['citation_gaps','host_share','provider_share','prompt_coverage','source_changes','provider_overlap'],
    register:['commitments','register','events'],extraction:['coverage','results','changes','rules'],publishers:['review','checks','comparisons'],activity:['passes'],history:['events','reclamation','current','daily'],
    sources:['matches','references','context'],rankings:['rankings','markets','clusters','briefs'],quality:['issues','similarities','alternates','pages'],
-   analytics:['sources','periods','overlaps','referrals'],ai:['answer_changes','prompt_queue']}
+   analytics:['sources','periods','overlaps','referrals'],ai:['bing_history','bing_daily','bing_pages','answer_changes','prompt_queue']}
   for(const key of priority[view]||[])add(key,m[key])
   if(view==='coverage')add('qualification',snapshot.campaign?.qualification)
   if(view==='coverage')for(const key of ['destinations','reclamation','evidence','wordpress'])add(key,m[key])
@@ -703,6 +715,8 @@ async function refresh(){
   if(requestId!==revision)return
   if(!data.modules||typeof data.modules!=='object')throw Error('Unable to read SEO modules. Check your local PureStudio version.')
   delete panels.perception
+  delete panels.references
+  delete panels.local_answers
   delete panels.web_index
   delete panels.experiments
   delete panels.tasks

@@ -492,3 +492,8 @@ def positions_js():
 @app.get("/operations.js")
 def operations_js():
     return FileResponse(ROOT / "operations.js", media_type="text/javascript")
+
+
+@app.get("/evidence-charts.js")
+def evidence_charts_js():
+    return FileResponse(ROOT / "evidence-charts.js", media_type="text/javascript")
