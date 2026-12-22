@@ -366,7 +366,7 @@ def _restore(file, i):
             _discard(file)
         return None, digest
     saved = record["received"]
-    _progress(stage=f"Verifying saved file {i+1} of 2", received=0, percent=0)
+    _progress(stage=f"Verifying saved file {i+1} of 2", received=0, total_bytes=saved, percent=0)
     info = _private(file)
     with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
         if not os.path.samestat(info, os.fstat(source.fileno())):
@@ -433,7 +433,7 @@ def _transfer(file, i):
         ["PureLabsGraph/1.0 (+https://getpurelabs.com)", "PureLabsGraph/1.1 (+https://getpurelabs.com)"])}
     if record:
         headers.update({"Range": f"bytes={record['received']}-", "If-Range": record["etag"]})
-    _progress(stage="Waiting for download", received=None, percent=0, rows=0)
+    _progress(stage="Waiting for download", received=None, total_bytes=None, percent=0, rows=0)
     _download_delay()
     with httpx.Client(trust_env=False, follow_redirects=False, timeout=30, headers=headers) as client, \
             client.stream("GET", _PREFIX + file.name) as response:
@@ -447,7 +447,7 @@ def _transfer(file, i):
         if shutil.disk_usage(file.parent).free < _RESERVE + (total or maximum) - size:
             raise OSError("Insufficient free space")
         _progress(stage=("Resuming" if size else "Downloading")+f" file {i+1} of 2",
-                  received=size, percent=round(100*size/(total or maximum), 1))
+                  received=size, total_bytes=total, percent=round(100*size/(total or maximum), 1))
         flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         if not size:
             flags |= os.O_CREAT | os.O_EXCL
@@ -515,7 +515,7 @@ def _download(targets, paths):
         _transfer(staged[0], 0)
         with _checking_edges():
             _transfer(staged[1], 1)
-        _progress(received=None)
+        _progress(received=None, total_bytes=None)
         # Stage until gzip CRC, row schema, counts and the complete scan pass.
         result = _scan(_DEFAULT, targets, staged, [_stamp(p) for p in staged], publish=paths)
         published = True
@@ -815,6 +815,12 @@ def _response(value):
 
 @router.post("/search")
 def lookup(body:dict):
+    if body.get("kind") == "quick":
+        from . import quick_links
+        try:
+            return _response(quick_links.lookup(body))
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPException(400, "Enter distinct public domains without paths. Choose up to five peers.") from None
     if body.get("kind") == "prospects":
         from . import publisher_prospects
         try:

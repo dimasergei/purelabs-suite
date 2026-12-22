@@ -27,6 +27,20 @@ class DomainGraph(unittest.TestCase):
         app.include_router(graph.router)
         self.client = self.enterContext(TestClient(app))
 
+    def test_quick_lookup_during_an_active_transfer(self):
+        graph._JOB.update(active=True, stage="Downloading file 2 of 2")
+        before = graph._JOB.copy()
+        body = dict(kind="quick", domain="getpurelabs.com", peers=["example.edu"])
+        with (patch.object(graph, "_scan", side_effect=AssertionError("No rescan")),
+              patch.object(graph, "_download", side_effect=AssertionError("No download"))):
+            result = self.client.post("/open_graph/search", json=body)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(len(result.json()["quick_links"]), 2)
+        self.assertEqual(result.json()["quick_links"][0]["coverage"], "Unmeasured")
+        self.assertEqual(graph._JOB, before)
+        self.assertFalse(graph._CANCEL.is_set())
+        self.assertEqual(self.client.post("/open_graph/search", json=dict(body, peers=["localhost"])).status_code, 400)
+
     def files(self):
         graph._folder().mkdir(exist_ok=True)
         v,e = graph._paths(graph._DEFAULT)
@@ -239,6 +253,7 @@ class DomainGraph(unittest.TestCase):
         paths,payloads,calls=self.resumable_fixture(provider)
         interrupted=self.transfer()
         self.assertEqual(interrupted["stage"],"Download interrupted")
+        self.assertEqual(interrupted["total_bytes"],len(payloads[paths[1].name]))
         self.assertEqual(interrupted["saved_bytes"],len(payloads[paths[0].name])+16)
         self.assertFalse(graph.snapshot()["releases"])
         self.assertFalse(graph.snapshot()["runs"])
@@ -251,8 +266,15 @@ class DomainGraph(unittest.TestCase):
         self.assertEqual(graph._status()["saved_bytes"],interrupted["saved_bytes"])
         self.assertEqual(self.client.post("/open_graph/download",json=self.body).status_code,400)
         self.assertEqual(len(calls),2)
-        with patch.object(graph.shutil,"disk_usage",return_value=SimpleNamespace(free=graph._FREE-interrupted["saved_bytes"])):
+        with patch.object(graph.shutil,"disk_usage",return_value=SimpleNamespace(free=graph._FREE-interrupted["saved_bytes"])), \
+                patch.object(graph,"_progress",wraps=graph._progress) as progress:
             state=self.transfer()
+        stages={call.kwargs["stage"]:call.kwargs for call in progress.call_args_list if "stage" in call.kwargs}
+        self.assertEqual(stages["Verifying saved file 2 of 2"]["total_bytes"],16)
+        self.assertIsNone(stages["Waiting for download"]["total_bytes"])
+        self.assertEqual(stages["Resuming file 2 of 2"]["received"],16)
+        self.assertEqual(stages["Resuming file 2 of 2"]["total_bytes"],len(payloads[paths[1].name]))
+        self.assertIsNone(state["total_bytes"])
         self.assertEqual(state["stage"],"Complete",state)
         self.assertEqual(state["saved_bytes"],0)
         self.assertEqual(len(calls),3)

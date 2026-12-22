@@ -8,6 +8,17 @@ PureStudio runs on one Mac. One FastAPI process serves six workspaces, seven det
 
 ## Current local release
 
+### Quick backlink checks · December 22, 2026
+
+Open [Web graph](http://localhost:8000/intelligence#open_graph) for online links or a local comparison. Neither needs the Common Crawl download.
+
+1. [Google Search Console Links](https://search.google.com/search-console/links?resource_id=https%3A%2F%2Fgetpurelabs.com%2F) shows Google's sample for the verified property. [Ahrefs' free checker](https://ahrefs.com/backlink-checker) accepts a public domain, subject to its own limits. Results stay with the provider until you import an export.
+2. **Compare saved links** accepts one domain and up to five peers, even during a transfer. The same read-only lookup is available immediately after a pull with `./venv/bin/python -m seo_engine.quick_links getpurelabs.com peptilab.ca hims.com`. It reads local Reference index rows, Backlink Gap and completed graph summaries. Missing data stays unmeasured. Separate providers overlap. The GSC column is part of the Reference index count. A stored pair alone cannot establish a live editorial link.
+3. The lookup uses a two-second processing budget and labels incomplete coverage. Reference index checks at most 25,001 recent non-owned rows per target. Backlink Gap has a 100,000-pair cap. Examples are limited to 16 per source per target. Graph counts come from the latest completed comparison containing that target, with the release date shown. The lookup never opens the compressed graph files.
+4. **Optional full Common Crawl scan** is for historical competitor overlap. The first run needs about 8 GB plus local processing time. It requires separate confirmation. Transfer estimates now use byte progress and validated file size. Unknown sizes show speed only. Estimates cover the current pass. Keep the Mac awake for a full scan. Cancelling leaves previous reports intact. Use **Discard saved transfer** only when intentionally deleting partial files.
+
+The December 22 Reference index contained five imported pairs on three directory domains, including Google's two links from peptideslookup.com. These counts overlap. No new educational placement was confirmed. [The record handoff worksheet and calculation example](https://github.com/dimasergei/PURE/commit/6d0986f97b9fb94848a14d0858abe0334343b0a5) extend the guide used for outreach.
+
 ### December 22, 2026 · Growth, links and AI visibility
 
 - **Live site.** All 54 report keys and titles work through the matching [Admin Studio release](https://github.com/dimasergei/PURE/commit/a8eeccc26baf0cbf9ec40b1f8bcfd0c2886a2950). The [shop](https://getpurelabs.com/shop) now links to 20 catalog references. The measurement and unit-price pages link to each other. [llms.txt](https://getpurelabs.com/llms.txt) includes the research guides and collections. Publication alone cannot establish discovery or citation.

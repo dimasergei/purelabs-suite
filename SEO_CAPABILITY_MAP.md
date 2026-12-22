@@ -4,6 +4,7 @@
 
 ## December 22 additions
 
+- Web graph opens Google and Ahrefs online reports directly. **Compare saved links** uses local imports and completed graph summaries with a two-second processing budget. The raw graph remains optional. Results keep partial coverage, unknown data and overlapping provider counts separate.
 - [Web graph](http://localhost:8000/intelligence#open_graph) ranks previously uncontacted publishers cited by multiple competitor groups using saved scans and Backlink Gap exports. It returns 200 candidates at a time. This is local research only.
 - [Autopilot](http://localhost:8000/autopilot) separates new referring publishers from verified source–destination pairs. Milestones are 300, 1,000 and 3,000 pairs. Checks run at most once per source per UTC day, with a 600-page daily budget shared across discovery and renewals.
 - [AI citations](http://localhost:8000/intelligence#ai) tracks reviewed provider source lists by day and by branded or unbranded question. The [five recorded checks](observations/perplexity-2026-12-22.json) are available for explicit import. Public citations stay separate.

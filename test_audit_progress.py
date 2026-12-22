@@ -148,11 +148,16 @@ class AuditProgress(unittest.IsolatedAsyncioTestCase):
         await page.add_script_tag(path=UI/"open-graph.js")
         readings = await page.evaluate("""()=>{
           const meter=graphPassMeter()
-          const job={active:true,stage:'Downloading file 1 of 2',percent:10,received:10485760}
+          const job={active:true,stage:'Downloading file 1 of 2',percent:10,received:10485760,total_bytes:104857600}
           const next={...job,percent:20,received:20971520}
           const scan={active:true,stage:'Finding target domains',percent:1,rows:10}
+          const large={...job,stage:'Resuming file 2 of 2',percent:50,received:4096*1048576,total_bytes:8192*1048576}
+          const unknown={...job,total_bytes:null}
           return [meter(job,0),meter(next,10000),meter(scan,11000),meter(scan,24000),
-            meter({...scan,percent:75,rows:8000},58000),meter({active:false,finished_at:1750000000},59000)]
+            meter({...scan,percent:75,rows:8000},58000),meter({active:false,finished_at:1750000000},59000),
+            meter(large,60000),meter({...large,received:large.received+3*1048576},72000),
+            meter(unknown,73000),meter({...unknown,received:next.received,percent:20},83000),
+            meter(scan,84000),meter({...scan,rows:20,percent:2},94000)]
         }""")
         self.assertIn('10.0%',readings[0])
         self.assertIn('1.00 MiB/s',readings[1])
@@ -161,3 +166,9 @@ class AuditProgress(unittest.IsolatedAsyncioTestCase):
         self.assertIn('No progress',readings[3])
         self.assertNotIn('min left',readings[4])
         self.assertIn('Finished',readings[5])
+        self.assertNotIn('left',readings[6])
+        self.assertIn('0.25 MiB/s',readings[7])
+        self.assertIn('4 h 33 min left in this pass',readings[7])
+        self.assertIn('File size unknown',readings[9])
+        self.assertNotIn('left',readings[9])
+        self.assertIn('17 min left in this pass',readings[11])
