@@ -33,7 +33,7 @@ async def run(worker, jobs, on_page=None):
 
     try:
         for url, depth in jobs:
-            # Replaying 50,000 checkpoint entries needs no new tasks.
+            # Replaying a large checkpoint needs no new tasks.
             page = worker.prepare_page(url, depth)
             task = asyncio.create_task(worker.inspect_page(url, depth)) if page is None else None
             pending.append((depth, page, task))

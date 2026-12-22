@@ -21,6 +21,7 @@ from .opportunity_engine import _url
 _TABLES = {
     "paired_google": "", "render_delta": "", "references": "", "verification": "",
     "journal": "", "local_answers": "", "provider_index": "", "market_answers": "",
+    "lab": "", "model_panel": "", "portfolio_watch": "", "inbox": "",
     "public_rank": "", "archive_index": "", "open_graph": "",
     "experiments": "", "tasks": "", "delivery": "", "web_index": "publishers destinations", "prompts": "",
     "priorities": "queue quick_wins decay pages signals",

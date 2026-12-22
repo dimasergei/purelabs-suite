@@ -27,7 +27,8 @@ from site_auditor import api as auditor, extraction, release_review
 from seo_engine import market_answers, provider_index, google_inspections, public_rank, archive_index, open_graph
 from seo_engine import bing_performance, action_history, local_answers, paired_google, reference_index
 from autopilot import reference_watch
-from site_auditor import render_delta
+from site_auditor import render_delta, lab
+from seo_engine import workbench
 
 
 class RecordedRoute(APIRoute):
@@ -63,6 +64,8 @@ router = APIRouter(prefix="/api/intelligence", route_class=RecordedRoute)
 router.include_router(provider_index.router)
 router.include_router(public_rank.router)
 router.include_router(archive_index.router)
+router.include_router(lab.router)
+router.include_router(workbench.router)
 router.include_router(open_graph.router)
 router.include_router(market_answers.router)
 log = logging.getLogger(__name__)
@@ -101,6 +104,8 @@ def _google_history(domain):
 
 
 READERS = {
+    "lab": lab.snapshot, "model_panel": workbench.models_report,
+    "inbox": workbench.inbox_report, "portfolio_watch": workbench.watch_report,
     "open_graph": open_graph.snapshot, "archive_index": archive_index.snapshot, "public_rank": public_rank.snapshot,
     "market_answers": market_answers.snapshot, "provider_index": provider_index.snapshot,
     "journal": action_history.snapshot, "paired_google": _google_history,
@@ -223,7 +228,7 @@ class Command(BaseModel):
                     "portfolio", "competitive", "explorer", "voice", "forecast", "extraction", "register",
                     "perception", "magic", "traffic", "logs", "writing",
                     "social", "maps", "backlink_audit", "release", "pulse", "priorities",
-                    "open_graph", "public_rank", "archive_index",
+                    "lab", "model_panel", "inbox", "portfolio_watch", "open_graph", "public_rank", "archive_index",
                     "market_answers", "provider_index", "journal", "paired_google", "references", "verification", "render_delta", "local_answers",
                     "tasks", "web_index", "prompts", "delivery", "experiments",
                     "briefs", "leads", "audit", "discover", "grow"]
@@ -526,6 +531,11 @@ async def worker(stop):
                 await asyncio.to_thread(scheduled_report)
         except Exception as exc:
             log.warning("Report schedule check failed (%s)", type(exc).__name__)
+        try:
+            if not stop.is_set():
+                await asyncio.to_thread(workbench.tick)
+        except Exception as exc:
+            log.warning("Dashboard delivery and panel check failed (%s)", type(exc).__name__)
         try:
             await asyncio.wait_for(stop.wait(), timeout=60)
         except asyncio.TimeoutError:

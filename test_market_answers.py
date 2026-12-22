@@ -399,6 +399,48 @@ class Markets(unittest.TestCase):
         self.assertEqual(b["metrics"]["api_complete"],1)
         self.assertEqual(b["api_samples"][0]["status"],"failed")
 
+    def test_pinned_routes_rotate_by_toronto_day_without_extra_requests(self):
+        reply = self.enable_provider()
+        routes = ["free/test:free", "free/other:free", "p/third:free", "q/fourth:free"]
+        body = dict(daily=1, models=routes, confirmed=True)
+        initial = market.set_budget(body)["provider"]
+        self.assertEqual((initial["model"], initial["next_model"]), tuple(routes[:2]))
+        for index, name in enumerate(routes + routes[:1]):
+            reply.read.return_value = json.dumps(dict(model=name, usage=dict(cost=0),
+                choices=[dict(message=dict(content=PUBLIC), finish_reason="stop")])).encode()
+            report = self.tick()
+            self.assertEqual(report["provider"]["model"], name)
+            self.assertEqual(report["provider"]["used"], 1)
+            self.assertEqual(report["metrics"]["api_complete"], 1)
+            request = json.loads(self.transport.return_value.request.call_args.args[2])
+            self.assertEqual(request["model"], name)
+            self.assertEqual(request["provider"]["max_price"], dict(prompt=0, completion=0, request=0))
+            # Saving the same routes cannot restart rotation or reset today's count.
+            self.assertEqual(market.set_budget(body)["provider"]["model"], name)
+            self.now += timedelta(minutes=1)
+            self.tick()
+            self.assertEqual(self.transport.call_count, index + 1)
+            self.now += timedelta(days=1)
+
+    def test_rotation_requires_approved_unique_free_routes_and_fails_closed(self):
+        self.enable_provider()
+        routes = ["free/test:free", "other/model:free"]
+        valid = dict(models=routes, daily=2, confirmed=True)
+        for update in ({"confirmed": False}, {"confirmed": 1}, {"model": "openrouter/free"},
+                       {"models": []}, {"models": "free/test:free"}, {"models": [routes[0]]*2},
+                       {"models": ["openrouter/free", routes[1]]}, {"models": [routes[0], "paid/model"]},
+                       {"models": [f"a/m{i}:free" for i in range(5)]}, {"models": [routes[0], None]}):
+            self.assertRaises(ValueError, market.set_budget, valid | update)
+        self.assertRaises(ValueError, market.set_budget, dict(models=routes, daily=2))
+        self.assertEqual(market.snapshot()["provider"]["model"], "openrouter/free")
+        market.set_budget(valid)
+        with market._db(True) as db:
+            db.execute("UPDATE budget SET route=?", (json.dumps(dict(models=routes, start="2025-01-01")),))
+        result = self.tick()
+        self.assertFalse(result["provider"]["model"])
+        self.assertEqual(result["provider"]["used"], 0)
+        self.transport.assert_not_called()
+
     def test_api_changes_compare_matching_models_and_real_paths(self):
         reply = self.enable_provider()
         self.tick()
@@ -513,6 +555,15 @@ class MarketInterface(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(report["provider"]["model"], "openrouter/free")
                 await form.get_by_text("Free API schedule enabled.").wait_for()
                 self.assertFalse(await page.evaluate("document.documentElement.scrollWidth>innerWidth+1"))
+                await form.locator("[name=confirmed]").check()
+                await form.locator("[name=route]").fill("free/test:free\nother/model:free")
+                self.assertFalse(await form.locator("[name=confirmed]").is_checked())
+                await form.locator("[name=confirmed]").check()
+                async with page.expect_response("**/market_answers/free") as response:
+                    await button("Apply free request limit").click()
+                report = await (await response.value).json()
+                self.assertEqual(report["provider"]["models"], ["free/test:free", "other/model:free"])
+                await form.get_by_text("Today · free/test:free · Tomorrow · other/model:free").wait_for()
                 await button("Stop API schedule").click()
                 await form.get_by_text("Free API schedule off.").wait_for()
                 self.assertEqual(market.snapshot()["provider"]["daily"], 0)

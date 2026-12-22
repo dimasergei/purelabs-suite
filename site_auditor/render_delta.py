@@ -304,7 +304,7 @@ def _read(db, root, out, audit_id):
         if sample and row["url"] != audit["url"]:
             continue
         if i >= _MAX_PAGES:
-            out["notes"].append("Partial report. The 50,000-page processing limit was reached.")
+            out["notes"].append(f"Partial report. The {_MAX_PAGES:,}-page processing limit was reached.")
             break
         url = row["url"]
         outcome, data = classify(row, root)

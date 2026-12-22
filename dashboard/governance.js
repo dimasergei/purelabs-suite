@@ -57,7 +57,7 @@
   const title=wrap('header','row between',el('span','PureStudio  /  Administration','word'))
   const page=el('div')
   root.replaceChildren(title,notice,page)
-  let active='People', generation=0, expiry, busy=false
+  let active='People', generation=0, expiry, busy=false, singleSignOn=false, workspace=''
   async function call(path='',data){
     const r=await fetch('/api/governance'+path,{cache:'no-store',credentials:'same-origin',
       ...(data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})})
@@ -78,23 +78,55 @@
   }
   function explain(enabled){
     const box=el('details');box.open=!enabled
-    const command='./venv/bin/python -m dashboard.governance '
+    const command='./venv/bin/python -m '+(workspace?'dashboard.workspace team '+workspace+' ':'dashboard.governance ')
     box.append(el('summary',enabled?'Add a member or reset a password':'Start with the local owner'),
       wrap('div','stack',
-        el('p','Run these commands in Terminal from the purelabs-suite folder. Enter each passphrase at the hidden prompts. Only the Mac account can create identities and reset passwords.'),
+        el('p','Run these commands in Terminal from the purelabs-suite folder. Enter each passphrase at the hidden prompts. The Mac account controls local passwords and directory setup.'),
         ...(!enabled?[el('code',command+'setup owner')]:[]),
         el('p','Replace alex with a local username. Choose analyst, reviewer or admin.'),
         el('code',command+'add alex analyst'),el('p','A password reset closes every session for that user.'),
         el('code',command+'reset alex')))
     return box
   }
-  function roles(){
-    return wrap('section','stack',el('h2','Permissions'),
+  function roles(result){
+    const panel=wrap('section','stack',el('h2','Permissions'),
       el('p','Analyst · Read SEO reports, compare results and export saved reports.'),
       el('p','Reviewer · Also update local SEO tasks, publisher records and backlink decisions.'),
       el('p','Admin · Also manage analysts and reviewers, import SEO data and schedule reports.'),
       el('p','Owner · Full local access including credentials, connected services, automation and protected crawls.'),
       el('small','These controls govern dashboard requests. People with access to the underlying Mac account or files remain trusted.'))
+    if(!result?.identity)return panel
+    const {identity,permissions}=result
+    for(const key of identity.denied)panel.append(el('small','Restricted for you · '+permissions[key]))
+    if(identity.role!=='owner')return panel
+    panel.append(el('h2','Member restrictions'),
+      el('p','Check permissions to block for this member, even after a role change. Saving closes their active sessions.','hint'))
+    for(const member of result.members){
+      if(member.role==='owner')continue
+      const box=el('details'), choices=wrap('div','stack'), fields=[]
+      box.append(el('summary',member.name+' · '+member.role+' · '+member.denied.length+' blocked'),choices)
+      for(const [key,label] of Object.entries(permissions)){
+        const check=el('input')
+        check.type='checkbox';check.value=key;check.checked=member.denied.includes(key)
+        fields.push(check)
+        choices.append(wrap('label','row',check,'Block · '+label))
+      }
+      choices.append(wrap('div','row',btn('Save restrictions',()=>update('/policy',{
+        name:member.name,denied:fields.filter(c=>c.checked).map(c=>c.value).join(',')
+      },'Saved restrictions for '+member.name+' and closed their sessions.'),'primary')))
+      panel.append(box)
+    }
+    return panel
+  }
+  function directory(result){
+    const services=result.services
+    return wrap('section','stack',el('h2','Identity services'),
+      el('p','OpenID Connect · '+(services.includes('oidc')?'Configured':'Off')),
+      el('p','SCIM Users · '+(services.includes('scim')?'Configured':'Off')),
+      el('p','Manage the issuer, account links and provisioning credential from Terminal. The owner always uses a local password. See TEAM.md for setup and recovery.','hint'),
+      grid(['Member','Source','Single sign-on','Directory access'],result.members.map(r=>[
+        r.name,r.directory_active===null?'Local':'SCIM',r.role==='owner'?'Local only':r.linked?'Linked':'Unlinked',
+        r.directory_active===null?'—':r.directory_active?'Active':'Suspended'])))
   }
   function signin(){
     const form=wrap('form','stack'), name=el('input'), pass=el('input')
@@ -111,6 +143,7 @@
       submit.disabled=false
     }
     page.append(wrap('section','signin stack',el('h1','Sign in to PureStudio'),el('p','Use a local account for this Mac.','hint'),form))
+    if(singleSignOn)form.append(link('Sign in with OpenID Connect','/api/governance/oidc/start'))
     name.focus()
   }
   function grid(columns,rows){
@@ -128,14 +161,15 @@
     const rows=result.members.map(r=>{
       const can=r.name!==self.name&&r.role!=='owner'&&(self.role==='owner'||r.role!=='admin')
       const role=el('select');role.setAttribute('aria-label','Role for '+r.name)
-      for(const option of ['analyst','reviewer',...(self.role==='owner'?['admin']:[])]) role.add(new Option(option,option))
+      for(const option of ['analyst','reviewer',...(self.role==='owner'&&r.directory_active===null?['admin']:[])]) role.add(new Option(option,option))
       role.value=r.role
       const action=(enabled,value)=>update('/member',{name:r.name,role:value,enabled:enabled?'yes':'no'},'Updated '+r.name+' and closed their sessions.')
       const save=btn('Save role',()=>action(r.enabled,role.value),'primary')
       save.disabled=true
       role.onchange=()=>{save.disabled=role.value===r.role}
       const toggle=btn(r.enabled?'Disable':'Enable',()=>action(!r.enabled,r.role))
-      return [r.name,can?role:r.role,el('span',r.enabled?'Enabled':'Disabled',r.enabled?'badge on':'badge off'),stamp(r.last_login),
+      return [r.name,can?role:r.role,el('span',!r.enabled?'Disabled':r.directory_active===0?'Directory suspended':r.directory_active===1&&!r.linked?'Needs SSO link':'Enabled',
+        r.enabled&&r.directory_active!==0&&(r.directory_active===null||r.linked)?'badge on':'badge off'),stamp(r.last_login),
         can?wrap('div','row',save,toggle):r.name===self.name?'This account':'Managed by owner']
     })
     return wrap('section','',el('h2','People'),el('p','Changing a role or disabling a member closes their local sessions.','hint'),
@@ -157,12 +191,16 @@
         stamp(r.at),r.actor,r.action,r.subject||'—',el('span',r.status,r.status>=400?'badge off':'badge on')])))
     }
     search.oninput=draw;draw()
-    return wrap('section','',wrap('div','row between',el('h2','Access log'),search),
+    const tools=wrap('div','row between',el('h2','Access log'),search)
+    if(result.identity.role==='owner')tools.append(link('Verify and download retained events','/api/governance/audit.json'))
+    return wrap('section','',tools,
       el('p','Latest 250 sign-in, access and action events. Times use this browser’s time zone.','hint'),slot)
   }
   function draw(result){
     page.replaceChildren()
-    title.replaceChildren(el('span','PureStudio  /  Administration','word'))
+    workspace=result.workspace||''
+    singleSignOn=Boolean(result.sso)
+    title.replaceChildren(el('span','PureStudio  /  Administration'+(workspace?'  /  '+workspace:''),'word'))
     if(!result.enabled){
       title.append(link('SEO Intelligence →','/intelligence'))
       page.append(el('h1','Team access'),wrap('section','stack',el('h2','Single-user mode'),
@@ -176,10 +214,11 @@
     page.append(wrap('div','row between',el('h1','Team access'),el('span',who.name+' · '+who.role,'badge on')),dashboards())
     const tiles=wrap('div','metrics')
     const metric=(label,v)=>tiles.append(wrap('article','',el('small',label),el('strong',v)))
-    if(result.members)metric('Enabled members',result.members.filter(r=>r.enabled).length+' / '+result.members.length)
+    if(result.members)metric('Enabled members',result.members.filter(r=>r.enabled&&r.directory_active!==0&&(r.directory_active===null||r.linked)).length+' / '+result.members.length)
     metric('Visible sessions',result.sessions.length);metric('Session expires',stamp(who.expires))
     const tabs=el('nav'), panel=el('div')
     const views=result.members?{'People':people,'Sessions':sessions,'Access log':events,'Permissions':roles}:{'Sessions':sessions,'Permissions':roles}
+    if(result.services)views['Identity services']=directory
     if(!Object.hasOwn(views,active))active='Sessions'
     function show(){
       for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===active))

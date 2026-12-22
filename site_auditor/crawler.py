@@ -406,18 +406,20 @@ class Crawler:
         root = xml.tag.split("}")[-1]
         if root not in ("sitemapindex", "urlset"):
             raise ValueError("Invalid sitemap")
-        cap = MAX_MAPS if root == "sitemapindex" else room
+        cap = MAX_MAPS if root == "sitemapindex" else min(room, MAX_SITEMAP)
         entries = {}
+        limited = False
         for loc in xml.iterfind("./*/{*}loc"):
             target = normalize(url, loc.text or "") if loc.text else ""
             if not target or not same_site(target, self.host):
                 continue
             if root == "urlset" and target in self.sitemap:
                 continue
-            entries[target] = None
-            if len(entries) == cap:
+            if len(entries) == cap and target not in entries:
+                limited = True
                 break
-        return root, entries
+            entries[target] = None
+        return root, entries, limited
 
     async def compare(self, rules):
         if getattr(self.options, "sample_only", False):
@@ -431,7 +433,9 @@ class Crawler:
         maps = deque(normalize(self.seed, path) for path in roots[:MAX_MAPS])
         limited = len(roots) > MAX_MAPS
         visited = set()
-        while maps and len(visited) < MAX_MAPS and len(self.sitemap) < MAX_SITEMAP:
+        # A large queue spans multiple maps. The per-file bound stays fixed.
+        capacity = report.MAX_URLS if self.fast and self.options.max_urls > MAX_SITEMAP else MAX_SITEMAP
+        while maps and len(visited) < MAX_MAPS and len(self.sitemap) < capacity:
             url = maps.popleft()
             if not url or url in visited or not same_site(url, self.host):
                 continue
@@ -440,9 +444,10 @@ class Crawler:
                 code, _, body = await self.fetch(url)
                 if code != 200:
                     raise ValueError("Missing sitemap")
-                root, entries = await asyncio.to_thread(
-                    self._map_entries, url, body, MAX_SITEMAP - len(self.sitemap)
+                root, entries, truncated = await asyncio.to_thread(
+                    self._map_entries, url, body, capacity - len(self.sitemap)
                 )
+                limited |= truncated
                 if root == "urlset":
                     self.compared = True
                     self.sitemap.update(entries)
@@ -462,7 +467,7 @@ class Crawler:
                 DefusedXmlException,
             ):
                 self.notes.append("Sitemap unavailable or invalid")
-        if limited or maps or len(self.sitemap) >= MAX_SITEMAP:
+        if limited or maps or len(self.sitemap) >= capacity:
             self.notes.append("Sitemap limit reached")
         if not self.compared:
             self.notes.append("No same-host sitemap could be compared")

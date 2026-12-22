@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import sqlite3
@@ -14,6 +15,7 @@ import time
 import zlib
 from contextlib import closing
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 from pathlib import Path
 
@@ -87,8 +89,10 @@ def _validate(body, online=False):
         _folder().mkdir(mode=0o700, exist_ok=True)
         if any(os.path.lexists(p) for p in files):
             raise ValueError("A local copy already exists. Use the local scan.")
-        if shutil.disk_usage(_folder()).free < _FREE:
-            raise ValueError("Allow at least 10 GiB free space.")
+        if _pause_until():
+            raise _Paused
+        if shutil.disk_usage(_folder()).free < _FREE - _resume_bytes():
+            raise ValueError("Allow 10 GiB free space including any saved transfer.")
         return targets, files, None
     return targets, files, [_stamp(f) for f in files]
 
@@ -100,7 +104,17 @@ def _progress(**state):
 
 def _status():
     with _LOCK:
-        return dict(_JOB)
+        state = dict(_JOB)
+    if not state["active"]:
+        try:
+            state.update(saved_bytes=_resume_bytes(), resume_error=False)
+        except _ERRORS:
+            state.update(saved_bytes=0, resume_error=True)
+        try:
+            state["retry_at"] = _pause_until()
+        except _ERRORS:
+            state["retry_at"] = 0
+    return state
 
 
 class _Cancelled(Exception):
@@ -171,44 +185,293 @@ def _vertices(path, stamp, stage, proof):
             yield node, parts[1], _number(parts[2])
 
 
-def _download(targets, paths):
-    # Construct both URLs internally. Never forward cookies, environment
-    # credentials, redirects, requested domains or user-provided URLs.
-    if paths != _paths(_DEFAULT):
+# One fixed private staging area per release, protected by the existing cross-process scan lock.
+# Only a confirmed download request may read these bytes into a new scan.
+_ETAG = re.compile(r'"[A-Za-z0-9.:_@-]{1,128}"')
+_CHECKPOINT = 32 * _MIB
+
+
+class _Paused(Exception):
+    pass
+
+
+def _staging(create=False):
+    path = _folder() / (".resume-" + _DEFAULT)
+    if create:
+        path.mkdir(mode=0o700, exist_ok=True)
+    if os.path.lexists(path):
+        info = path.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077):
+            raise ValueError(_INVALID)
+    return path
+
+
+def _private(path):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_nlink != 1 or info.st_mode & 0o077):
         raise ValueError(_INVALID)
-    with tempfile.TemporaryDirectory(dir=_folder(), prefix=".download-") as tmp:
-        staged = [Path(tmp) / p.name for p in paths]
-        for i, file in enumerate(staged):
+    return info
+
+
+def _record(path):
+    info = _private(path)
+    if not 1 <= info.st_size <= 2048:
+        raise ValueError(_INVALID)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as raw:
+        if not os.path.samestat(info, os.fstat(raw.fileno())):
+            raise ValueError(_INVALID)
+        try:
+            value = json.loads(raw.read(2049))
+        except RecursionError:
+            raise ValueError(_INVALID) from None
+    if not isinstance(value, dict):
+        raise ValueError(_INVALID)
+    return value
+
+
+def _save_record(path, value):
+    if os.path.lexists(path):
+        _private(path)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".checkpoint-")
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(value, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.lexists(name):
+            os.unlink(name)
+
+
+def _metadata(file, i):
+    path = file.with_name(file.name + ".json")
+    if not os.path.lexists(path):
+        return None
+    record = _record(path)
+    size, total = record.get("received"), record.get("total")
+    etag, digest = record.get("etag"), record.get("sha256")
+    minimum, maximum = _SIZE_RANGES[i]
+    if (record.get("url") != _PREFIX + file.name or type(size) is not int or type(total) is not int
+            or not minimum <= total <= maximum or not 3 <= size <= total
+            or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)
+            or (size < total and (not isinstance(etag, str) or not _ETAG.fullmatch(etag)))
+            or not size <= _private(file).st_size <= total):
+        raise ValueError(_INVALID)
+    return record
+
+
+def _resume_bytes():
+    root = _staging()
+    return sum(((_metadata(root / path.name, i) or {}).get("received", 0))
+               for i, path in enumerate(_paths(_DEFAULT)))
+
+
+def _pause_until():
+    path = store.ROOT / "graph-download-pause.json"
+    if not os.path.lexists(path):
+        return 0
+    until = _record(path).get("until")
+    if type(until) is not int or not 0 < until < 10**12:
+        raise ValueError(_INVALID)
+    return until if until > time.time() else 0
+
+
+def _backoff(response):
+    raw = response.headers.get("retry-after", "")
+    now = int(time.time())
+    until = now + 3600
+    if re.fullmatch("[0-9]{1,9}", raw):
+        until = max(until, now + int(raw))
+    else:
+        try:
+            until = max(until, int(parsedate_to_datetime(raw).timestamp()))
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    _save_record(store.ROOT / "graph-download-pause.json", {"until": until})
+    raise _Paused
+
+
+def _download_delay():
+    if _CANCEL.wait(random.uniform(3, 7)):
+        raise _Cancelled
+
+
+def _discard(file):
+    for path in (file.with_name(file.name + ".json"), file):
+        if os.path.lexists(path):
+            _private(path)
+            path.unlink()
+
+
+def _restore(file, i):
+    record = _metadata(file, i)
+    digest = hashlib.sha256()
+    if not record:
+        # A crash before the first durable checkpoint cannot be resumed.
+        if os.path.lexists(file):
+            _discard(file)
+        return None, digest
+    saved = record["received"]
+    _progress(stage=f"Verifying saved file {i+1} of 2", received=0, percent=0)
+    info = _private(file)
+    with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        if not os.path.samestat(info, os.fstat(source.fileno())):
+            raise ValueError(_INVALID)
+        done = 0
+        while done < saved:
             if _CANCEL.is_set():
                 raise _Cancelled
-            minimum, maximum = _SIZE_RANGES[i]
-            size = 0
-            _progress(stage=f"Downloading file {i+1} of 2", rows=0, percent=0, received=0)
-            with httpx.Client(trust_env=False, follow_redirects=False, timeout=30,
-                              headers={"Accept-Encoding":"identity"}) as client, client.stream(
-                    "GET", _PREFIX + file.name) as response, file.open("xb") as output:
-                if response.status_code != 200 or "content-range" in response.headers:
-                    raise ValueError(_INVALID)
-                expected = response.headers.get("content-length")
-                if expected is not None and not minimum <= _number(expected) <= maximum:
-                    raise ValueError(_INVALID)
+            chunk = source.read(min(saved-done, _MIB))
+            if not chunk or (not done and not chunk.startswith(b"\x1f\x8b\x08")):
+                raise ValueError(_INVALID)
+            digest.update(chunk)
+            done += len(chunk)
+            _progress(received=done, percent=round(100*done/saved, 1))
+    current = _private(file)
+    if (digest.hexdigest() != record["sha256"] or not os.path.samestat(current, info)
+            or current.st_size != info.st_size or current.st_mtime_ns != info.st_mtime_ns):
+        raise ValueError(_INVALID)
+    return record, digest
+
+
+def _response_size(response, record, i):
+    if response.status_code in (429, 503):
+        _backoff(response)
+    if 500 <= response.status_code < 600:
+        raise httpx.ReadError("Source unavailable")
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        raise ValueError(_INVALID)
+    minimum, maximum = _SIZE_RANGES[i]
+    length = response.headers.get("content-length")
+    if response.status_code == 206 and record:
+        start, total = record["received"], record["total"]
+        if (response.headers.get("etag") != record["etag"]
+                or response.headers.get("content-range") != f"bytes {start}-{total-1}/{total}"
+                or length is None or _number(length) != total-start):
+            raise ValueError(_INVALID)
+        return start, total
+    # A server may ignore Range or return the entire changed representation.
+    # Accept a full replacement only from byte zero, never append it.
+    if response.status_code != 200 or "content-range" in response.headers:
+        raise ValueError(_INVALID)
+    if length is not None and not minimum <= _number(length) <= maximum:
+        raise ValueError(_INVALID)
+    return 0, int(length) if length is not None else None
+
+
+def _checkpoint(output, file, digest, size, total, etag):
+    output.flush()
+    os.fsync(output.fileno())
+    if not os.path.samestat(os.fstat(output.fileno()), _private(file)):
+        raise ValueError(_INVALID)
+    _save_record(file.with_name(file.name + ".json"),
+                 dict(url=_PREFIX+file.name, received=size, total=total, sha256=digest.hexdigest(), etag=etag))
+
+
+def _transfer(file, i):
+    if _CANCEL.is_set():
+        raise _Cancelled
+    minimum, maximum = _SIZE_RANGES[i]
+    record, digest = _restore(file, i)
+    if record and record["received"] == record["total"]:
+        return
+    headers = {"Accept-Encoding":"identity", "User-Agent":random.choice(
+        ["PureLabsGraph/1.0 (+https://getpurelabs.com)", "PureLabsGraph/1.1 (+https://getpurelabs.com)"])}
+    if record:
+        headers.update({"Range": f"bytes={record['received']}-", "If-Range": record["etag"]})
+    _progress(stage="Waiting for download", received=None, percent=0, rows=0)
+    _download_delay()
+    with httpx.Client(trust_env=False, follow_redirects=False, timeout=30, headers=headers) as client, \
+            client.stream("GET", _PREFIX + file.name) as response:
+        size, total = _response_size(response, record, i)
+        etag = response.headers.get("etag","")
+        can_resume = bool(total and _ETAG.fullmatch(etag))
+        if not size:
+            if record:
+                _discard(file)
+            digest = hashlib.sha256()
+        if shutil.disk_usage(file.parent).free < _RESERVE + (total or maximum) - size:
+            raise OSError("Insufficient free space")
+        _progress(stage=("Resuming" if size else "Downloading")+f" file {i+1} of 2",
+                  received=size, percent=round(100*size/(total or maximum), 1))
+        flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        if not size:
+            flags |= os.O_CREAT | os.O_EXCL
+        with os.fdopen(os.open(file, flags, 0o600), "wb") as output:
+            if not os.path.samestat(_private(file), os.fstat(output.fileno())):
+                raise ValueError(_INVALID)
+            # Discard an uncommitted tail after an abrupt process exit.
+            output.truncate(size)
+            output.seek(size)
+            saved = size
+            try:
                 for data in response.iter_raw(chunk_size=_MIB):
                     if _CANCEL.is_set():
                         raise _Cancelled
                     if not size and not data.startswith(b"\x1f\x8b\x08"):
                         raise ValueError(_INVALID)
-                    size += len(data)
-                    if size > maximum or shutil.disk_usage(tmp).free < _RESERVE + len(data):
+                    if size+len(data) > (total or maximum):
                         raise ValueError(_INVALID)
+                    if shutil.disk_usage(file.parent).free < _RESERVE + len(data):
+                        raise OSError("Insufficient free space")
                     output.write(data)
-                    _progress(received=size, percent=round(100 * size / int(expected or maximum), 1))
-                if size < minimum or expected is not None and int(expected) != size:
+                    digest.update(data)
+                    size += len(data)
+                    if can_resume and size < total and (not saved or size-saved >= _CHECKPOINT):
+                        _checkpoint(output,file,digest,size,total,etag)
+                        saved = size
+                    _progress(received=size, percent=round(100*size/(total or maximum), 1))
+                if total and size < total:
+                    raise httpx.ReadError("Incomplete graph response")
+                if size < minimum:
                     raise ValueError(_INVALID)
-                output.flush()
-                os.fsync(output.fileno())
+                _checkpoint(output,file,digest,size,size,etag if can_resume else None)
+            except (_Cancelled, httpx.TransportError):
+                if can_resume and saved < size < total:
+                    _checkpoint(output,file,digest,size,total,etag)
+                raise
+
+
+def _download(targets, paths):
+    # Construct both URLs internally. Never forward cookies, environment
+    # credentials, redirects, requested domains or user-provided URLs.
+    if paths != _paths(_DEFAULT):
+        raise ValueError(_INVALID)
+    if _pause_until():
+        raise _Paused
+    root = _staging(create=True)
+    staged = [root / p.name for p in paths]
+    retain = False
+    published = False
+    try:
+        for i, file in enumerate(staged):
+            _transfer(file, i)
         _progress(received=None)
         # Stage until gzip CRC, row schema, counts and the complete scan pass.
-        return _scan(_DEFAULT, targets, staged, [_stamp(p) for p in staged], publish=paths)
+        result = _scan(_DEFAULT, targets, staged, [_stamp(p) for p in staged], publish=paths)
+        published = True
+        return result
+    except (gzip.BadGzipFile, EOFError, zlib.error):
+        raise
+    except (_Cancelled, _Paused, httpx.TransportError, OSError):
+        retain = True
+        raise
+    finally:
+        for file in staged:
+            if retain and os.path.lexists(file.with_name(file.name + ".json")):
+                continue
+            # A successful publish briefly creates two names for each staged inode.
+            target = _folder()/file.name
+            if (published and os.path.lexists(file) and os.path.lexists(target)
+                    and stat.S_ISREG(file.lstat().st_mode) and os.path.samestat(file.lstat(),target.lstat())
+                    and file.lstat().st_nlink == 2):
+                file.unlink()
+            _discard(file)
+        if not any(root.iterdir()):
+            root.rmdir()
 
 
 def _scan(release, targets, files, stamps, *, publish=None):
@@ -334,6 +597,10 @@ def _worker(release, validated, owner=None):
         _progress(active=False, stage="Complete", run_id=key)
     except _Cancelled:
         _progress(active=False, stage="Cancelled")
+    except _Paused:
+        _progress(active=False, stage="Provider cooldown", error="Wait before authorizing another download.")
+    except httpx.TransportError:
+        _progress(active=False, stage="Download interrupted", error="Check the connection and authorize another attempt.")
     except Exception:
         _progress(active=False, stage="Import failed", error=(
             "Check the public file availability, sizes, network and free space." if validated[2] is None else _INVALID))
@@ -491,6 +758,9 @@ def download(body:dict, request:Request):
         raise HTTPException(400,"Confirm Proton VPN and the 8 GB transfer.")
     try:
         validated = _validate(body, online=True)
+    except _Paused:
+        raise HTTPException(429, "Common Crawl requested a pause. Check the retry time.",
+                            headers={"Retry-After":str(max(1, int(_pause_until()-time.time())+1))}) from None
     except ValueError as exc:
         raise HTTPException(400,str(exc)) from None
     except OSError:
@@ -522,6 +792,36 @@ def _launch(body, validated):
 
 @router.post("/status")
 def status(body:dict):
+    return _response(_status())
+
+
+@router.post("/discard")
+def discard(body:dict):
+    """Forget this release's private transfer only. Never touch a published file or active job."""
+    if body != {"confirmed":True} or body["confirmed"] is not True:
+        raise HTTPException(400,"Confirm discarding saved transfer data.")
+    with _LOCK:
+        if _JOB["active"]:
+            raise HTTPException(409,"A graph scan is already running.")
+        try:
+            owner = _claim()
+            try:
+                root = _staging()
+                staged = [root / path.name for path in _paths(_DEFAULT)]
+                for file in staged:
+                    for path in (file, file.with_name(file.name + ".json")):
+                        if os.path.lexists(path):
+                            _private(path)
+                for file in staged:
+                    _discard(file)
+                if root.exists() and not any(root.iterdir()):
+                    root.rmdir()
+                _JOB.clear()
+                _JOB.update(active=False,stage="Saved transfer discarded")
+            finally:
+                os.close(owner)
+        except (OSError, ValueError):
+            raise HTTPException(409,"Check the scan lock and private transfer files.") from None
     return _response(_status())
 
 

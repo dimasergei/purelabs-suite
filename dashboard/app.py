@@ -506,6 +506,16 @@ def archive_index_js():
     return FileResponse(ROOT / "archive-index.js", media_type="text/javascript")
 
 
+@app.get("/lab.js")
+def lab_js():
+    return FileResponse(ROOT / "lab.js", media_type="text/javascript")
+
+
+@app.get("/workbench.js")
+def workbench_js():
+    return FileResponse(ROOT / "workbench.js", media_type="text/javascript")
+
+
 @app.get("/open-graph.js")
 def open_graph_js():
     return FileResponse(ROOT / "open-graph.js", media_type="text/javascript")

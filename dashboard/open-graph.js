@@ -12,10 +12,15 @@ window.PureOpenGraph=function(m,{editor,node,entry,row,bar,note,button,input,sel
  const target=input('domain',active[0]?.domain||'getpurelabs.com','text',{maxLength:253})
  const peers=input('peers',active.slice(1).map(r=>r.domain).join(', '),'text',{maxLength:1300,placeholder:'example.org, example.net'})
  const auth=input('confirmed','','checkbox'),keyed=(job)=>{
-  status.textContent=[job.stage,job.active?(job.received!=null?(job.received/1048576).toFixed(0)+' MiB':Number(job.rows||0).toLocaleString()+' rows processed in this pass'):'',job.error||''].filter(Boolean).join(' · ')
+  const saved=Number(job.saved_bytes||0),retry=Number(job.retry_at||0)*1000
+  const paused=retry>Date.now()
+  discard.hidden=job.active||(!saved&&!job.resume_error)
+  if(!job.active)discard.disabled=false
+  status.textContent=[job.stage,job.resume_error?'Check or discard the saved transfer.':'',saved?(saved/1048576).toFixed(1)+' MiB saved for verification':'',paused?'Retry after '+new Date(retry).toLocaleString():'',job.active?(job.received!=null?(job.received/1048576).toFixed(0)+' MiB':Number(job.rows||0).toLocaleString()+' rows processed in this pass'):'',job.error||''].filter(Boolean).join(' · ')
   timer.hidden=!job.active;timer.value=job.percent||0
-  stop.hidden=!job.active;start.disabled=job.active||!available.length
-  download.disabled=job.active||available.some(r=>r.release===release)
+  stop.hidden=!job.active;if(!job.active)stop.disabled=false;start.disabled=job.active||!available.length
+  download.textContent=saved?'Resume download and scan':'Download and scan once'
+  download.disabled=job.active||job.resume_error||paused||available.some(r=>r.release===release)
  }
  const poll=async job=>{
   if(!status.isConnected)return
@@ -44,12 +49,16 @@ window.PureOpenGraph=function(m,{editor,node,entry,row,bar,note,button,input,sel
   consent.checked=false;await poll(job)
  }))
  const stop=button('Cancel job',()=>run(async()=>{await call('cancel',{confirmed:true});stop.disabled=true}))
+ const discard=button('Discard saved transfer',()=>run(async()=>{
+  if(!window.confirm('Discard saved download bytes? Completed graph files and reports will be kept.'))return
+  keyed(await call('discard',{confirmed:true}))
+ }))
  const refresh=button('Check local files',()=>run(async()=>update(key,await call('search',m.run_id?{run_id:m.run_id}:{}))))
  scan.open=!runs.length
  scan.append(node('summary','Add a domain graph'),link,
   row(entry('Exact domain',target),entry('Up to 5 peers, comma separated',peers)),
-  note('The Sep–Nov 2026 download needs at least 10 GiB free space. Keep the Mac awake and Proton VPN active. The scan may take hours. A cancelled download restarts from the beginning next time.'),
-  entry('I authorize a one-time Common Crawl download of about 8 GB (7.6 GiB) and a local scan.',consent),bar(download),
+  note('Allow 10 GiB for the Sep–Nov 2026 download, including saved bytes. Keep the Mac awake and Proton VPN active. The scan may take hours. After an interruption, confirm again to verify and resume saved bytes. A changed file or missing server validator can require a fresh download. The scan itself restarts.'),
+  entry('I authorize a one-time Common Crawl download of about 8 GB (7.6 GiB) and a local scan.',consent),bar(download,discard),
   node('h3','Use existing files'),note('Keep the two original compressed files in data/common-crawl/ inside purelabs-suite.'),
   node('code',release+'-domain-vertices.txt.gz'),node('br'),node('code',release+'-domain-edges.txt.gz'),
   note('Click Check local files after copying. Scanning can take hours. Keep the Mac awake and allow extra disk space. Cancel discards pending results and leaves earlier runs intact.'),

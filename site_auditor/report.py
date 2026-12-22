@@ -7,7 +7,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, fields
 
-from seo_engine import store
+from seo_engine import site_graph, store
 
 
 @dataclass
@@ -41,7 +41,8 @@ class Page:
     render_delta: dict = field(default_factory=dict)
 
 
-MAX_URLS = 50_000
+STANDARD_LIMIT = 50_000
+MAX_URLS = site_graph.MAX_AUDIT_URLS
 CHANGE_BATCH = 100
 COLUMNS = [f.name for f in fields(Page)]
 

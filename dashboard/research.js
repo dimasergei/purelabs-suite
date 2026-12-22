@@ -47,6 +47,23 @@ window.researchWorkbench=({groups,titles,activate,request,refresh,format,label,o
   const a=el('a',text+' ↗');a.href=href;tools.append(a)
  }
  nav.append(go('reports','My Reports'),tools)
+ const finder=el('input','','quickNav')
+ finder.type='search';finder.setAttribute('aria-label','Find a report');finder.placeholder='Find a report…'
+ nav.prepend(finder)
+ const resetNav=()=>{
+  const query=lower(finder.value)
+  for(const item of nav.querySelectorAll('[data-view]')){
+   const section=item.parentElement.querySelector('summary')
+   item.hidden=!!query&&!lower(item.textContent+' '+(section?.textContent||'')).includes(query)
+  }
+  for(const group of nav.querySelectorAll('details')){
+   group.hidden=!group.querySelector('[data-view]:not([hidden])')
+   if(query&&!group.hidden)group.open=true
+  }
+ }
+ finder.oninput=resetNav
+ finder.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();nav.querySelector('[data-view]:not([hidden])')?.click()}}
+ nav.addEventListener('click',e=>{if(e.target.closest('[data-view]')){finder.value='';resetNav()}})
  function menu(open){
   sidebar.classList.toggle('visible',open)
   $('menu').setAttribute('aria-expanded',String(open))
@@ -275,6 +292,7 @@ window.researchWorkbench=({groups,titles,activate,request,refresh,format,label,o
  }
  // Filter and export use the same ordered rows, including the shared table's text filter.
  let signature='',constraints=[],pageSize=25,displayed=[]
+ const savedFilters=new Map()
  const resetFilters=()=>{signature='';constraints=[]}
  function filterRows(full,view,table){
   const key=JSON.stringify([view,table]),fields=[...new Set(full.flatMap(r=>Object.keys(r)))]
@@ -301,6 +319,9 @@ window.researchWorkbench=({groups,titles,activate,request,refresh,format,label,o
   value.oninput=()=>value.setCustomValidity('')
   value.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();apply()}}
   filters.replaceChildren(column,op,value,btn('Add filter',apply),n)
+  if(constraints.length)filters.append(btn('Save filters for this tab',()=>{savedFilters.set(key,constraints.slice());drawTable()}))
+  if(savedFilters.has(key))filters.append(btn('Restore filters',()=>{constraints=savedFilters.get(key).slice();drawTable()}),
+   btn('Forget filters',()=>{savedFilters.delete(key);drawTable()}))
   tags.replaceChildren(...constraints.map((r,i)=>btn(label(r.field)+' · '+r.text+' '+r.v+' ×',()=>{constraints.splice(i,1);drawTable()},'chip')))
   if(constraints.length)tags.append(btn('Clear filters',()=>{constraints=[];drawTable()},'textAction'))
   return !constraints.length?full:full.filter(row=>constraints.every(({field,op,v})=>{

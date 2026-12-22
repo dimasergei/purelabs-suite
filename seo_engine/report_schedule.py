@@ -25,6 +25,7 @@ _FILE = "report_schedule.sqlite"
 _KEEP = {"scheduled": 60, "manual": 30}
 _LIMIT = 512 * 1024
 _NAMES = {
+    "lab": "Performance lab", "model_panel": "Model comparison", "portfolio_watch": "Source history",
     "paired_google": "Google history", "render_delta": "JavaScript rendering",
     "references": "Reference index", "verification": "Link verification",
     "public_rank": "Domain rankings", "archive_index": "Page archives", "open_graph": "Web graph",

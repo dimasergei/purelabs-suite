@@ -28,9 +28,11 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from seo_engine import store
+from dashboard import team_audit, team_oidc, team_scim
 
 router = APIRouter()
-_COOKIE = "purestudio_access"
+_WORKSPACE = os.environ.get("PURESTUDIO_WORKSPACE", "")
+_COOKIE = "purestudio_access" + ("_" + _WORKSPACE if _WORKSPACE else "")
 _TTL = 12 * 3600
 _IDLE = 30 * 60
 _TRIES = 5
@@ -55,18 +57,28 @@ _ASSETS = frozenset("""
 /shell.js /studio.js /style.css /research.css /research.js /reports.js /trial.js
 /keywords.js /perception.js /writing.js /suite-bridge.js /enterprise.js /enterprise.css
 /positions.js /operations.js /evidence-charts.js /governance.js /private-audit.js
-/market-answers.js /provider-index.js /public-rank.js /archive-index.js /open-graph.js
+/lab.js /workbench.js /market-answers.js /provider-index.js /public-rank.js /archive-index.js /open-graph.js
 """.split())
 _QUERY = frozenset("""
+/lab/analyze /model_panel/list /portfolio_watch/search
 /domain /perception/filter /magic /writing /release/compare /backlink_audit/browse
 /web_index /tasks/history /references/search /provider_index/search /open_graph/search /open_graph/status /archive_index/search
 """.split())
 _DECISIONS = {"/tasks", "/register", "/backlink_audit/decision"}
 _ADMIN = frozenset("""
+/lab/import /inbox/configure /inbox/read /portfolio_watch/configure
 /competitive /traffic /perception /logs /extraction /links /console /rankings
 /answers /ai /social /maps /pulse/configure /pulse/capture /positions/export
 /prompts /delivery /delivery/generate /references/import /ai/bing /experiments /provider_index/import /public_rank/import /archive_index/import
 """.split())
+_PERMISSIONS = {
+    "team": "Manage people and inspect team activity",
+    "decisions": "Update SEO decisions and tasks",
+    "imports": "Import evidence and manage data sources",
+    "delivery": "Manage scheduled reports and report inbox",
+    "downloads": "Retrieve saved reports and audit CSV files",
+    "audits": "Read site audits",
+}
 _SCHEMA = """
 CREATE TABLE members (
   name TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('owner','admin','reviewer','analyst')),
@@ -117,6 +129,7 @@ def _database():
         db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM members WHERE role='owner' AND enabled=1").fetchone():
             raise sqlite3.DatabaseError("Owner missing")
+        team_audit.migrate(db, _folder())
         yield db
 
 
@@ -125,10 +138,11 @@ def _now():
 
 
 def _log(db, actor, action, subject="", status=200):
-    key = db.execute("INSERT INTO events(at,actor,action,subject,status) VALUES(?,?,?,?,?)",
-                     (_now(), actor, action, subject, status)).lastrowid
-    if key % 100 == 0:
-        db.execute("DELETE FROM events WHERE seq<=?", (key-20000,))
+    team_audit.append(db, _folder(), (_now(), actor, action, subject, status))
+
+
+def _valid_name(name):
+    return bool(_NAME.fullmatch(name) and name not in ("terminal", "anonymous"))
 
 
 def _password(password, salt):
@@ -140,8 +154,8 @@ def _valid_passphrase(value):
 
 
 def provision(command, name, password, role=None):
-    """CLI only. No HTTP endpoint sets a password or creates an account."""
-    if not _NAME.fullmatch(name) or name in ("terminal", "anonymous"):
+    """CLI only. Directory accounts are created separately without passwords."""
+    if not _valid_name(name):
         raise ValueError("Use 2–40 lowercase letters, digits, dots, underscores or dashes. Start with a letter.")
     if not _valid_passphrase(password):
         raise ValueError("Use a passphrase of 15–256 characters.")
@@ -157,6 +171,8 @@ def provision(command, name, password, role=None):
         path.touch(mode=0o600, exist_ok=False)
         with closing(sqlite3.connect(path)) as db, db:
             db.executescript(_SCHEMA)
+            db.execute("BEGIN IMMEDIATE")
+            team_audit.migrate(db, _folder())
             db.execute("INSERT INTO members(name,role,salt,digest,created) VALUES(?,?,?,?,?)",
                        (name, "owner", salt, secret, _now()))
             _log(db, "terminal", "Initialized team access", name)
@@ -171,6 +187,8 @@ def provision(command, name, password, role=None):
                        (name, role, salt, secret, _now()))
             _log(db, "terminal", "Added " + role, name)
         elif command == "reset":
+            if db.execute("SELECT 1 FROM directory WHERE name=?", (name,)).fetchone():
+                raise ValueError("Directory accounts use single sign-on.")
             updated = db.execute("UPDATE members SET salt=?,digest=? WHERE name=?", (salt, secret, name))
             if not updated.rowcount:
                 raise ValueError("No such account.")
@@ -192,7 +210,8 @@ def _identity(db, digest, touch=False):
         return None
     now = _now()
     who = db.execute("""SELECT s.id, s.name, m.role, s.created, s.seen FROM sessions s
-                       JOIN members m ON m.name=s.name WHERE s.digest=? AND m.enabled=1""",
+                       JOIN members m ON m.name=s.name LEFT JOIN directory d ON d.name=s.name
+                       WHERE s.digest=? AND m.enabled=1 AND COALESCE(d.active,1)=1""",
                      (digest,)).fetchone()
     if not who:
         return None
@@ -202,14 +221,18 @@ def _identity(db, digest, touch=False):
         return None
     if touch and now > who["seen"]:
         db.execute("UPDATE sessions SET seen=? WHERE id=?", (now, who["id"]))
+    policy = db.execute("SELECT denied FROM policies WHERE name=?", (who["name"],)).fetchone()
     return dict(id=who["id"], name=who["name"], role=who["role"],
+                denied=json.loads(policy[0]) if policy else [],
                 expires=min(who["created"]+_TTL, (now if touch else who["seen"])+_IDLE))
 
 
 def _sign_in(name, password, previous):
     with _database() as db:
         now = _now()
-        item = db.execute("SELECT * FROM members WHERE name=?", (name,)).fetchone()
+        item = db.execute("""SELECT * FROM members WHERE name=? AND
+                           NOT EXISTS (SELECT 1 FROM directory WHERE directory.name=members.name)""",
+                          (name,)).fetchone()
         # Never log user-submitted identifiers unless they match an existing account.
         target = name if item else "anonymous"
         last = db.execute("""SELECT coalesce(max(seq),0) FROM events
@@ -223,42 +246,53 @@ def _sign_in(name, password, previous):
         if not hmac.compare_digest(digest, item["digest"] if item else bytes(32)) or not item or not item["enabled"]:
             _log(db, "anonymous", "Sign-in failed", target, 401)
             return 401, None
-        value = secrets.token_urlsafe(32)
-        db.execute("DELETE FROM sessions WHERE digest=? OR created<=? OR seen<=?",
-                   (previous, now-_TTL, now-_IDLE))
-        db.execute("""DELETE FROM sessions WHERE name=? AND id NOT IN
-            (SELECT id FROM sessions WHERE name=? ORDER BY id DESC LIMIT 4)""", (name, name))
-        db.execute("INSERT INTO sessions(name,digest,created,seen) VALUES(?,?,?,?)",
-                   (name, hashlib.sha256(value.encode("ascii")).digest(), now, now))
-        db.execute("UPDATE members SET last_login=? WHERE name=?", (now, name))
-        _log(db, name, "Signed in")
-        return 200, value
+        return 200, _issue(db, name, previous, "Signed in")
 
 
-def _permitted(role, method, path):
+def _issue(db, name, previous, action):
+    now = _now()
+    value = secrets.token_urlsafe(32)
+    db.execute("DELETE FROM sessions WHERE digest=? OR created<=? OR seen<=?",
+               (previous, now-_TTL, now-_IDLE))
+    db.execute("""DELETE FROM sessions WHERE name=? AND id NOT IN
+        (SELECT id FROM sessions WHERE name=? ORDER BY id DESC LIMIT 4)""", (name, name))
+    db.execute("INSERT INTO sessions(name,digest,created,seen) VALUES(?,?,?,?)",
+               (name, hashlib.sha256(value.encode("ascii")).digest(), now, now))
+    db.execute("UPDATE members SET last_login=? WHERE name=?", (now, name))
+    _log(db, name, action)
+    return value
+
+
+def _permitted(role, method, path, denied=()):
     if role == "owner":
         return True
     if method in _HEAD:
+        if "audits" in denied and path.startswith("/api/audit"):
+            return False
+        if "downloads" in denied and (path.endswith("/export.csv") or path.startswith(_REPORT+"/delivery/")):
+            return False
         if path in _STATIC or path == _REPORT or re.fullmatch(_REPORT + r"/delivery/[a-f0-9]{32}", path):
             return True
-        return bool(re.fullmatch(r"/api/audit(?:/[0-9]+(?:/(?:page|diff|rendering|export\.csv))?)?", path))
+        return bool(re.fullmatch(r"/api/audit(?:/[0-9]+(?:/(?:page|diff|rendering|speed|export\.csv))?)?", path))
     if method != "POST":
         return False
     if path in {_ACCESS+"/logout", _ACCESS+"/revoke"}:
         return True
     if path == _ACCESS+"/member":
-        return role in _MANAGER
+        return role in _MANAGER and "team" not in denied
     if not path.startswith(_REPORT+"/"):
         return False
     endpoint = path[len(_REPORT):]
-    return (endpoint in _QUERY or (role in _REVIEW and endpoint in _DECISIONS)
-            or (role in _MANAGER and endpoint in _ADMIN))
+    category = "delivery" if endpoint in {"/delivery","/delivery/generate","/inbox/configure","/inbox/read"} else "imports"
+    return (endpoint in _QUERY
+            or (role in _REVIEW and endpoint in _DECISIONS and "decisions" not in denied)
+            or (role in _MANAGER and endpoint in _ADMIN and category not in denied))
 
 
 def _check(method, path, digest):
     with _database() as db:
         who = _identity(db, digest)
-        if who and not _permitted(who["role"], method, path):
+        if who and not _permitted(who["role"], method, path, who["denied"]):
             # Avoid the shell's background polls displacing interactive actions.
             if path != "/api/mobile/devices":
                 _log(db, who["name"], "Access denied", _category(path), 403)
@@ -314,8 +348,18 @@ class AccessGuard(BaseHTTPMiddleware):
             enabled = _enabled()
         except OSError:
             return _error("Team access storage unavailable.", 503)
+        scim = path == team_scim.BASE or path.startswith(team_scim.BASE + "/")
+        oidc = path in {team_oidc.START, team_oidc.CALLBACK}
         if not enabled:
+            if _WORKSPACE:
+                return _error("Workspace owner setup required.", 503)
+            if scim or oidc:
+                return _error("Team access required.", 404)
             return await call_next(request)
+        if scim:
+            return await team_scim.handle(request)
+        if path == team_oidc.CALLBACK and method == "GET":
+            return await team_oidc.handle(request)
         sites = request.headers.getlist("sec-fetch-site")
         if (sites == ["cross-site"] and path in _LANDINGS and _document(request)
                 and request.headers.getlist("sec-fetch-mode") == ["navigate"]):
@@ -324,6 +368,8 @@ class AccessGuard(BaseHTTPMiddleware):
         if (sites not in ([], ["none"], ["same-origin"])
                 or (not readonly and request.headers.getlist("origin") != [str(request.base_url).rstrip("/")])):
             return _error("Use the local dashboard.", 403)
+        if oidc:
+            return await team_oidc.handle(request)
         if (path == _ACCESS and readonly) or (path == _LOGIN and method == "POST"):
             return await call_next(request)
         if readonly and path in _STATIC and request.headers.get("sec-fetch-dest") not in {"document", "iframe"}:
@@ -344,7 +390,8 @@ class AccessGuard(BaseHTTPMiddleware):
         request.state.identity = who
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
-        if not readonly or path == _REPORT or path.endswith("/export.csv") or path.startswith(_REPORT+"/delivery/"):
+        if (not readonly or path == _REPORT or path.startswith(("/api/audit/", "/api/private-audit/",
+                _REPORT+"/delivery/")) or path == _ACCESS + "/audit.json"):
             # Route templates only. Never retain arbitrary URLs, query strings or request bodies.
             route = getattr(request.scope.get("route"), "path", None) or _category(path)
             try:
@@ -371,17 +418,28 @@ def asset():
     return FileResponse(Path(__file__).with_suffix(".js"), media_type="text/javascript")
 
 
-def _snapshot(digest):
+def _snapshot(digest, origin=None):
     if not _enabled():
         return {"enabled": False}
     with _database() as db:
         who = _identity(db, digest)
         result = {"enabled": True, "identity": who}
+        provider = team_oidc._config(db)
+        if provider and provider["origin"] == origin:
+            result["sso"] = True
+        if _WORKSPACE:
+            result["workspace"] = _WORKSPACE
         if not who:
             return result
-        if who["role"] in _MANAGER:
-            result["members"] = [dict(row) for row in db.execute("""SELECT name,role,enabled,
-                created,last_login FROM members ORDER BY role='owner' DESC,name""")]
+        result["permissions"] = _PERMISSIONS
+        if who["role"] == "owner":
+            result["services"] = [r[0] for r in db.execute("SELECT service FROM services")]
+        if who["role"] in _MANAGER and "team" not in who["denied"]:
+            result["members"] = [dict(row, denied=json.loads(row["denied"])) for row in db.execute("""
+                SELECT m.name,m.role,m.enabled,m.created,m.last_login,d.active AS directory_active,
+                i.subject IS NOT NULL AS linked,coalesce(p.denied,'[]') AS denied FROM members m
+                LEFT JOIN directory d ON d.name=m.name LEFT JOIN identities i ON i.name=m.name
+                LEFT JOIN policies p ON p.name=m.name ORDER BY m.role='owner' DESC,m.name""")]
             result["events"] = [dict(row) for row in db.execute(
                 "SELECT * FROM events ORDER BY seq DESC LIMIT 250")]
         names = [r["name"] for r in result.get("members", [who]) if _can_manage(who, r) or r["name"]==who["name"]]
@@ -396,13 +454,13 @@ def _snapshot(digest):
 @router.get(_ACCESS)
 async def snapshot(request: Request):
     try:
-        body = await asyncio.to_thread(_snapshot, _session_hash(request))
+        body = await asyncio.to_thread(_snapshot, _session_hash(request), str(request.base_url).rstrip("/"))
     except (OSError, sqlite3.Error):
         return _error("Team access storage unavailable.", 503)
     return JSONResponse(body, headers={"Cache-Control":"no-store"})
 
 
-async def _body(request, fields):
+async def _body(request, fields, limit=256):
     if not _enabled():
         raise HTTPException(409, "Set up the owner from Terminal first.")
     if request.headers.get("content-type", "").split(";")[0] != "application/json":
@@ -415,7 +473,7 @@ async def _body(request, fields):
     try:
         data = json.loads(content)
         if (not isinstance(data, dict) or set(data) != set(fields)
-                or any(not isinstance(v, str) or len(v)>256 for v in data.values())):
+                or any(not isinstance(v, str) or len(v)>limit for v in data.values())):
             raise ValueError()
         for v in data.values():
             v.encode("utf-8")
@@ -435,6 +493,10 @@ async def login(request: Request):
         return _error("Too many attempts. Try again in 15 minutes.", 429)
     if status != 200:
         return _error("Unable to sign in.", status)
+    return _authenticated(request, token)
+
+
+def _authenticated(request, token):
     result = JSONResponse({"ok":True}, headers={"Cache-Control":"no-store"})
     result.set_cookie(_COOKIE, token, httponly=True, samesite="strict", secure=request.url.scheme=="https",
                       max_age=_TTL, path="/")
@@ -442,7 +504,7 @@ async def login(request: Request):
 
 
 def _can_manage(who, target):
-    return (who["name"] != target["name"] and target["role"] != "owner"
+    return ("team" not in who.get("denied", ()) and who["name"] != target["name"] and target["role"] != "owner"
             and (who["role"] == "owner" or (who["role"] == "admin" and target["role"] != "admin")))
 
 
@@ -464,11 +526,20 @@ def _change(digest, operation, data):
                 return 403
             db.execute("DELETE FROM sessions WHERE id=?", (int(data["id"]),))
             _log(db, actor, "Revoked session", target["name"])
+        elif operation == "policy":
+            target = db.execute("SELECT role FROM members WHERE name=?", (data["name"],)).fetchone()
+            denied = sorted(set(data["denied"].split(","))) if data["denied"] else []
+            if who["role"] != "owner" or not target or target["role"] == "owner" or set(denied)-set(_PERMISSIONS):
+                return 403
+            db.execute("INSERT OR REPLACE INTO policies VALUES(?,?)", (data["name"], json.dumps(denied)))
+            db.execute("DELETE FROM sessions WHERE name=?", (data["name"],))
+            _log(db, actor, "Restricted " + (", ".join(denied) or "none"), data["name"])
         elif operation == "member":
             target = db.execute("SELECT name,role,enabled FROM members WHERE name=?", (data["name"],)).fetchone()
             if (not target or not _can_manage(who, target) or data["role"] not in _ROLES
                     or data["enabled"] not in ("yes","no")
-                    or (data["role"]=="admin" and who["role"]!="owner")):
+                    or (data["role"]=="admin" and (who["role"]!="owner"
+                        or db.execute("SELECT 1 FROM directory WHERE name=?", (data["name"],)).fetchone()))):
                 return 403
             db.execute("UPDATE members SET enabled=?,role=? WHERE name=?",
                        (data["enabled"]=="yes", data["role"], target["name"]))
@@ -507,9 +578,74 @@ async def member(request: Request):
     return await _modify(request, "member", {"name","role","enabled"})
 
 
+@router.post(_ACCESS+"/policy")
+async def policy(request: Request):
+    return await _modify(request, "policy", {"name","denied"})
+
+
+def _export(digest):
+    with _database() as db:
+        who = _identity(db, digest)
+        if not who or who["role"] != "owner":
+            return _error("Owner access required.", 403)
+        if not team_audit.verify(db, _folder()):
+            return _error("Audit integrity verification failed.", 409)
+        contents = [dict(r) for r in db.execute("SELECT events.*,hex(tag) AS signature FROM events JOIN signatures USING(seq) ORDER BY seq")]
+        anchor = db.execute("SELECT hex(anchor) FROM checkpoint").fetchone()[0]
+        return JSONResponse({"verified": True, "anchor": anchor, "events": contents},
+                            headers={"Cache-Control":"no-store", "Content-Disposition":'attachment; filename="team-audit.json"'})
+
+
+@router.get(_ACCESS+"/audit.json")
+async def export_log(request: Request):
+    try:
+        return await asyncio.to_thread(_export, _session_hash(request))
+    except (OSError, sqlite3.Error):
+        return _error("Audit unavailable.", 503)
+
+
 def install(app):
     app.add_middleware(AccessGuard)
     app.include_router(router)
+
+
+def configure_service(command, args, token=None):
+    with _database() as db:
+        if command == "oidc":
+            config = team_oidc.configure(args.issuer, args.client, args.origin)
+            db.execute("INSERT OR REPLACE INTO services VALUES('oidc',?)", (config,))
+        elif command == "scim":
+            if not token or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", token):
+                raise ValueError("Use a random 43–128 character base64url credential.")
+            db.execute("INSERT OR REPLACE INTO services VALUES('scim',?)", (hashlib.sha256(token.encode()).digest(),))
+        elif command in ("oidc-off", "scim-off"):
+            db.execute("DELETE FROM services WHERE service=?", (command[:-4],))
+        elif command in ("link", "unlink"):
+            target = db.execute("SELECT role FROM members WHERE name=?", (args.name,)).fetchone()
+            if not target or target[0] == "owner" or not team_oidc._config(db):
+                raise ValueError("Configure OIDC and choose an existing non-owner member.")
+            if command == "link":
+                if not re.fullmatch(r"[\x21-\x7e]{1,255}", args.subject):
+                    raise ValueError("Choose a valid OIDC subject.")
+                if db.execute("SELECT 1 FROM identities WHERE subject=? AND name!=?", (args.subject,args.name)).fetchone():
+                    raise ValueError("This subject already has a link.")
+                db.execute("INSERT INTO identities VALUES(?,?) ON CONFLICT(name) DO UPDATE SET subject=excluded.subject",
+                           (args.name, args.subject))
+            else:
+                db.execute("DELETE FROM identities WHERE name=?", (args.name,))
+            db.execute("DELETE FROM sessions WHERE name=?", (args.name,))
+            db.execute("DELETE FROM challenges")
+        elif command == "audit":
+            if not team_audit.verify(db, _folder()):
+                raise ValueError("Audit integrity verification failed.")
+            return
+        else:
+            raise ValueError("Unknown service operation.")
+        if command in ("oidc", "oidc-off"):
+            db.execute("DELETE FROM sessions WHERE name IN (SELECT name FROM identities)")
+            db.execute("DELETE FROM identities")
+            db.execute("DELETE FROM challenges")
+        _log(db, "terminal", "Team service " + command, getattr(args, "name", ""))
 
 
 def main():
@@ -520,7 +656,34 @@ def main():
         cmd.add_argument("name")
         if action == "add":
             cmd.add_argument("role", choices=_ROLES)
+    provider = commands.add_parser("oidc")
+    provider.add_argument("issuer")
+    provider.add_argument("client")
+    provider.add_argument("--origin", default="http://localhost:8000")
+    for action in ("scim", "scim-off", "oidc-off", "audit"):
+        commands.add_parser(action)
+    for action in ("link", "unlink"):
+        cmd = commands.add_parser(action)
+        cmd.add_argument("name")
+        if action == "link":
+            cmd.add_argument("subject")
     args = parser.parse_args()
+    if args.command not in ("setup","add","reset"):
+        try:
+            credential = None
+            if args.command == "scim":
+                if not sys.stdin.isatty():
+                    parser.error("Use an interactive terminal.")
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", getpass.GetPassWarning)
+                    credential = getpass.getpass("SCIM base64url credential (hidden): ")
+            configure_service(args.command, args, credential)
+        except ValueError as exc:
+            parser.error(str(exc))
+        except (KeyboardInterrupt, EOFError, getpass.GetPassWarning, OSError, sqlite3.Error):
+            parser.error("Unable to complete operation. Check terminal and protected storage.")
+        print("Audit verified." if args.command == "audit" else "Team service updated.")
+        return
     if not sys.stdin.isatty():
         parser.error("Enter the password in an interactive terminal.")
     try:
@@ -545,7 +708,7 @@ def main():
         parser.error(str(exc))
     except (OSError, sqlite3.Error):
         parser.error("Cannot update protected storage. Check the owner and permissions.")
-    print("Account updated. Sign in at http://localhost:8000/governance")
+    print("Account updated. Sign in at /governance on this dashboard.")
 
 
 if __name__ == "__main__":

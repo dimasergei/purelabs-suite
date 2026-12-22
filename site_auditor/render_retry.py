@@ -52,7 +52,7 @@ def progress(audit):
     key, url = audit["id"], audit["url"]
     root = render_delta._root(urlsplit(url).hostname or "")
     info = (store.ROOT / "audit.sqlite").stat()
-    identity = (info.st_dev, info.st_ino, key, audit["created"], root)
+    identity = (str(store.ROOT.resolve()), info.st_dev, info.st_ino, key, audit["created"], root)
     settings = json.loads(audit["options"])
     retry = settings.get("retry_total", 0)
     saved = settings.get("retry_saved", 0)
@@ -218,7 +218,7 @@ class RenderRetry(resume.CheckpointCrawler):
                 if not row["empty"]:
                     seed_seen |= url == self.seed
                     checked += 1
-            if (not seed_seen or checked != audit["checked"] or len(self.sitemap) > report.MAX_URLS
+            if (not seed_seen or checked != audit["checked"] or len(self.sitemap) > self.capacity
                     or len(self.sitemap) != audit["sitemap_urls"]):
                 raise ValueError("Incomplete original crawl.")
             self.compared = bool(self.sitemap) or bool(db.execute(

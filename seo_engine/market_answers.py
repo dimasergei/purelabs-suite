@@ -11,7 +11,7 @@ import stat
 import threading
 from collections import defaultdict
 from contextlib import closing, contextmanager
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
@@ -422,25 +422,59 @@ def _valid_route(value):
         and not value.startswith("openrouter/") and not ai._SECRET.search(value) and ".." not in value))
 
 
-def _route(db):
+def _valid_routes(routes):
+    return (isinstance(routes, list) and 1 <= len(routes) <= 4
+            and all(_valid_route(r) for r in routes) and len(set(routes)) == len(routes)
+            and (len(routes) == 1 or _DEFAULT_ROUTE not in routes))
+
+
+def _rotation(db):
+    """Preserve old single-route records. Invalid lists never fall back to a provider."""
     row = db.execute("SELECT route FROM budget WHERE id=1").fetchone() if db is not None else None
-    if row and not _valid_route(row["route"]):
+    if not row:
+        return [_DEFAULT_ROUTE], None
+    raw = row["route"]
+    if _valid_route(raw):
+        return [raw], None
+    if isinstance(raw, str) and len(raw) <= 1024:
+        try:
+            value = json.loads(raw)
+            if (isinstance(value, dict) and set(value) == {"models", "start", "confirmed"}
+                    and value["confirmed"] is True and _valid_routes(value["models"])):
+                return value["models"], date.fromisoformat(value["start"])
+        except (ValueError, TypeError, RecursionError):
+            pass
+    return [], None
+
+
+def _for_day(routes, start, day):
+    if not routes or (start and day < start):
         return ""
-    return row["route"] if row else _DEFAULT_ROUTE
+    return routes[(day - start).days % len(routes)] if start else routes[0]
+
+
+def _route(db):
+    return _for_day(*_rotation(db), _now().date())
 
 
 def set_budget(body):
-    if (not isinstance(body, dict) or set(body)-{"daily", "confirmed", "model"}
+    if (not isinstance(body, dict) or set(body)-{"daily", "confirmed", "model", "models"}
+            or {"model", "models"} <= set(body)
             or type(body.get("daily")) is not int or not 0 <= body["daily"] <= 40
             or body.get("confirmed") is not True):
         raise ValueError("Confirm a daily limit of 0 to 40 free requests.")
-    route = body.get("model", _DEFAULT_ROUTE)
-    if not _valid_route(route):
-        raise ValueError("Choose openrouter/free or a single provider/model:free identifier.")
+    routes = body.get("models", [body.get("model", _DEFAULT_ROUTE)])
+    if not _valid_routes(routes):
+        raise ValueError("Use openrouter/free alone or one to four distinct provider/model:free identifiers.")
     if body["daily"] and not _key():
         raise ValueError("Set PURE_MARKET_OPENROUTER_KEY in the Mac .env before enabling this schedule.")
     with _db(True) as db:
         _, old = _budget(db)
+        previous, start = _rotation(db)
+        if not start or previous != routes:
+            start = _now().date()
+        route = routes[0] if len(routes) == 1 else json.dumps(
+            dict(models=routes, start=start.isoformat(), confirmed=True))
         db.execute("INSERT OR REPLACE INTO budget VALUES(1,?,?,?)", (body["daily"], old + 1, route))
         if not db.execute("SELECT 1 FROM config").fetchone():
             cfg, pin, revision = _config(db)
@@ -519,7 +553,7 @@ def _external_tick():
         cfg, _, settings = _config(db)
         limit, revision = _budget(db)
         rows = list(db.execute("SELECT * FROM external WHERE day=? ORDER BY started DESC", (day,)))
-        if not limit or len(rows) >= limit or now.strftime("%H:%M") < cfg["clock"]:
+        if not limit or not _route(db) or len(rows) >= limit or now.strftime("%H:%M") < cfg["clock"]:
             return
         if rows:
             last = rows[0]
@@ -756,12 +790,15 @@ def snapshot(domain=ai._SITE):
         "The dashboard checks schedules each minute. Keep the Mac awake. Local history keeps 90 jobs. "
         "One manual retry per market per Toronto day covers missing samples after a failure.",
         "OpenRouter accepts only free routes and zero token and request prices. "
-        "The free router can vary its model. At most one request per minute. A failure stops the day’s run.",
+        "Pinned routes rotate once per Toronto day. The free router may choose a different model per answer. "
+        "All routes share the daily limit. At most one request per minute. A failure stops the day’s run.",
     ]
     with _db() as db:
         cfg, pin, revision = _config(db)
         state = _state(db, now, cfg, pin)
-        budget, route = _budget(db)[0], _route(db)
+        budget = _budget(db)[0]
+        routes, start = _rotation(db)
+        route = _for_day(routes, start, now.date())
         categories, category_count = _categories(db)
         records, jobs, external, feed, bing_feed = [], [], [], None, None
         if db is not None:
@@ -809,7 +846,9 @@ def snapshot(domain=ai._SITE):
                    public_answers=n or None,
                    public_direct=sum(s["direct"] for s in public_evidence) if n else None,
                    public_wordpress=sum(s["wordpress"] for s in public_evidence) if n else None)
-    provider = dict(daily=budget, used=len(ext_today), model=route, key_ready=bool(_key()) if budget else False)
+    provider = dict(daily=budget, used=len(ext_today), model=route, models=routes,
+                    next_model=_for_day(routes, start, now.date() + timedelta(days=1)),
+                    key_ready=bool(_key()) if budget else False)
     summary = (f"{len(cfg['locales'])} markets · {complete}/{len(samples)} local responses complete today · "
                f"{metrics['api_complete']} complete API responses today · " +
                (f"{n} reviewed public answers" if n else "Public AI citations unmeasured"))

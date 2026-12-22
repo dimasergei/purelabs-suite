@@ -15,7 +15,7 @@ from contextlib import closing
 from . import indexnow, store
 
 # Shared by the read-only analysis modules, including the standalone CI checker.
-MAX_AUDIT_URLS = 50_000
+MAX_AUDIT_URLS = 100_000
 _PAGE_LIMIT = MAX_AUDIT_URLS
 _LINK_LIMIT = 5_000_000
 # Accept only plain HTTPS paths. Omit even same-site links to private surfaces,

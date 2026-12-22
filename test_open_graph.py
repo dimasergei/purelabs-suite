@@ -132,6 +132,7 @@ class DomainGraph(unittest.TestCase):
             self.assertFalse(opts["follow_redirects"])
             return cls(transport=httpx.MockTransport(handler), **opts)
         self.enterContext(patch.object(graph.httpx,"Client",fake))
+        self.enterContext(patch.object(graph,"_download_delay",return_value=None))
         self.enterContext(patch.object(graph.shutil,"disk_usage",return_value=SimpleNamespace(free=11*1024**3)))
         self.enterContext(patch.object(graph,"_SIZE_RANGES",((8,512),(8,512))))
         self.enterContext(patch.object(graph,"_ROW_RANGES",((6,6),(8,8))))
@@ -190,3 +191,192 @@ class DomainGraph(unittest.TestCase):
                 graph._worker(graph._DEFAULT,graph._validate(self.body,online=True))
                 self.assertEqual(graph._status()["stage"],"Cancelled" if case=="cancel" else "Import failed")
                 self.assertFalse(list(graph._folder().iterdir()))
+
+    def resumable_fixture(self, callback):
+        """Use tiny ranges and the production integrity and consent checks."""
+        import httpx
+        paths = self.files()
+        payloads = {p.name: p.read_bytes() for p in paths}
+        for path in paths:
+            path.unlink()
+        calls = []
+        def handler(request):
+            calls.append(request)
+            self.assertNotIn("cookie",request.headers)
+            self.assertNotIn("authorization",request.headers)
+            name = request.url.path.split("/")[-1]
+            self.assertIn(name,payloads)
+            return callback(request, payloads[name], len(calls))
+        self.remote(handler)
+        self.enterContext(patch.object(graph,"_MIB",8))
+        return paths,payloads,calls
+
+    def transfer(self):
+        graph._worker(graph._DEFAULT,graph._validate(self.body,online=True))
+        return graph._status()
+
+    def part(self, data, *, start=0, short=False, etag='"fixed"', headers=None):
+        import httpx
+        values={'content-length':str(len(data)-start),'etag':etag,'set-cookie':'private=value'}
+        if start:
+            values["content-range"]=f"bytes {start}-{len(data)-1}/{len(data)}"
+        return httpx.Response(206 if start else 200,headers=values | (headers or {}),
+                              stream=httpx.ByteStream(data[start:16] if short else data[start:]))
+
+    def test_restart_verifies_prefix_and_resumes_only_second_file(self):
+        from types import SimpleNamespace
+        def provider(request,data,n):
+            if n==3:
+                self.assertEqual(request.headers.get('range'),'bytes=16-')
+                self.assertEqual(request.headers.get('if-range'),'"fixed"')
+                return self.part(data,start=16)
+            self.assertNotIn("range",request.headers)
+            return self.part(data,short=n==2)
+        paths,payloads,calls=self.resumable_fixture(provider)
+        interrupted=self.transfer()
+        self.assertEqual(interrupted["stage"],"Download interrupted")
+        self.assertEqual(interrupted["saved_bytes"],len(payloads[paths[0].name])+16)
+        self.assertFalse(graph.snapshot()["releases"])
+        self.assertFalse(graph.snapshot()["runs"])
+        self.assertTrue(all(not p.exists() for p in paths))
+        # Lose job state and simulate uncommitted bytes after process termination.
+        graph._JOB.clear()
+        graph._JOB.update(active=False,stage="Idle")
+        with (graph._staging()/paths[1].name).open("ab") as stream:
+            stream.write(b"untrusted")
+        self.assertEqual(graph._status()["saved_bytes"],interrupted["saved_bytes"])
+        self.assertEqual(self.client.post("/open_graph/download",json=self.body).status_code,400)
+        self.assertEqual(len(calls),2)
+        with patch.object(graph.shutil,"disk_usage",return_value=SimpleNamespace(free=graph._FREE-interrupted["saved_bytes"])):
+            state=self.transfer()
+        self.assertEqual(state["stage"],"Complete",state)
+        self.assertEqual(state["saved_bytes"],0)
+        self.assertEqual(len(calls),3)
+        self.assertFalse(graph._staging().exists())
+        for path in paths:
+            self.assertEqual(path.read_bytes(),payloads[path.name])
+            self.assertEqual(path.lstat().st_nlink,1)
+        self.assertEqual(graph.snapshot()["metrics"]["edges"],8)
+
+    def test_full_replacement_restarts_at_zero(self):
+        def provider(request,data,n):
+            if n==2:
+                self.assertEqual(request.headers['range'],'bytes=16-')
+            return self.part(data,short=n==1,etag='"fixed"' if n==1 else '"changed"')
+        paths,payloads,calls=self.resumable_fixture(provider)
+        self.assertEqual(self.transfer()["saved_bytes"],16)
+        self.assertEqual(self.transfer()["stage"],"Complete")
+        self.assertEqual(len(calls),3)
+        self.assertEqual(paths[0].read_bytes(),payloads[paths[0].name])
+
+    def test_mismatched_ranges_and_local_tampering_never_publish(self):
+        def provider(request,data,n):
+            if 'range' not in request.headers:
+                return self.part(data,short=True)
+            return self.part(data,start=16,headers=bad)
+        paths,payloads,calls=self.resumable_fixture(provider)
+        for bad in ({"content-range":"bytes 2-20/21"},{"content-length":"8"},{"etag":'"changed"'},
+                    {"etag":'W/"fixed"'},{"content-encoding":"gzip"}):
+            self.assertEqual(self.transfer()["saved_bytes"],16)
+            self.assertEqual(self.transfer()["stage"],"Import failed")
+            self.assertEqual(graph._resume_bytes(),0)
+        self.assertEqual(self.transfer()["saved_bytes"],16)
+        path=graph._staging()/paths[0].name
+        with path.open("r+b") as stream:
+            stream.seek(8)
+            stream.write(b"corrupt!")
+        count=len(calls)
+        self.assertEqual(self.transfer()["stage"],"Import failed")
+        self.assertEqual(len(calls),count)
+        self.assertFalse(graph.snapshot()["runs"])
+        self.assertTrue(all(not p.exists() for p in paths))
+
+    def test_cancel_and_transport_failure_keep_only_validated_bytes(self):
+        import httpx
+        class Interrupt(httpx.SyncByteStream):
+            def __iter__(self):
+                yield raw[:16]
+                if cancel:
+                    graph._CANCEL.set()
+                    yield raw[16:]
+                else:
+                    raise httpx.ReadError("Connection interrupted")
+        def provider(request,data,n):
+            return httpx.Response(200,stream=Interrupt(),headers={'content-length':str(len(data)),'etag':validator})
+        paths,payloads,calls=self.resumable_fixture(provider)
+        raw=payloads[paths[0].name]
+        for validator in ('W/"weak"','', '"fixed"'):
+            for cancel in (True,False):
+                graph._CANCEL.clear()
+                state=self.transfer()
+                self.assertEqual(state["stage"],"Cancelled" if cancel else "Download interrupted")
+                self.assertEqual(state["saved_bytes"],16 if validator=='"fixed"' else 0)
+                if state["saved_bytes"]:
+                    graph._discard(graph._staging()/paths[0].name)
+                self.assertFalse(graph.snapshot()["runs"])
+
+    def test_provider_pause_persists_and_no_redirect_credentials(self):
+        import httpx
+        paths,payloads,calls=self.resumable_fixture(lambda *_:httpx.Response(429,headers={"retry-after":"7200"}))
+        before=int(time.time())
+        paused=self.transfer()
+        self.assertEqual(paused["stage"],"Provider cooldown")
+        self.assertGreaterEqual(paused["retry_at"],before+7200)
+        graph._JOB.update(stage="Idle")
+        body=self.body|dict(vpn=True,authorize_8gb=True)
+        retry=self.client.post("/open_graph/download",json=body,headers={"X-Proton-VPN-Active":"true"})
+        self.assertEqual(retry.status_code,429)
+        self.assertGreater(int(retry.headers["retry-after"]),7100)
+        self.assertEqual(len(calls),1)
+        self.assertTrue(all(not p.exists() for p in paths))
+
+    def test_private_staging_rejects_links_and_non_private_files(self):
+        paths,payloads,calls=self.resumable_fixture(lambda *_:self.fail("No requests expected"))
+        outside=store.ROOT/"outside"
+        outside.write_bytes(b"never modify")
+        root=graph._staging(create=True)
+        target=root/paths[0].name
+        target.symlink_to(outside)
+        self.assertEqual(self.transfer()["stage"],"Import failed")
+        self.assertEqual(outside.read_bytes(),b"never modify")
+        target.unlink()
+        os.link(outside,target)
+        self.assertEqual(self.transfer()["stage"],"Import failed")
+        self.assertEqual(outside.read_bytes(),b"never modify")
+        target.unlink()
+        root.chmod(0o755)
+        with self.assertRaises(ValueError):
+            graph._validate(self.body,online=True)
+        self.assertFalse(calls)
+
+    def test_download_delay_is_interruptible(self):
+        with patch.object(graph.random,"uniform",return_value=4.5) as jitter, \
+                patch.object(graph._CANCEL,"wait",return_value=True) as wait:
+            with self.assertRaises(graph._Cancelled):
+                graph._download_delay()
+            jitter.assert_called_once_with(3,7)
+            wait.assert_called_once_with(4.5)
+
+    def test_discard_requires_confirmation_private_files_and_idle_scan(self):
+        paths,payloads,calls=self.resumable_fixture(lambda r,d,n:self.part(d,short=True))
+        self.assertEqual(self.transfer()["saved_bytes"],16)
+        marker=graph._folder()/"previous.sqlite"
+        marker.write_bytes(b"keep")
+        def forget(value):
+            return self.client.post("/open_graph/discard",json={"confirmed":value})
+        self.assertEqual(forget(1).status_code,400)
+        lock=graph._claim()
+        try:
+            self.assertEqual(forget(True).status_code,409)
+        finally:
+            os.close(lock)
+        with patch.dict(graph._JOB,{"active":True}):
+            self.assertEqual(forget(True).status_code,409)
+        self.assertEqual(graph._resume_bytes(),16)
+        (graph._staging()/(paths[0].name+".json")).write_bytes(b"broken")
+        self.assertTrue(graph._status()["resume_error"])
+        reset=forget(True)
+        self.assertEqual(reset.status_code,200,reset.text)
+        self.assertEqual(reset.json()["saved_bytes"],0)
+        self.assertEqual(marker.read_bytes(),b"keep")
+        self.assertFalse(graph._staging().exists())

@@ -5,7 +5,7 @@
   const admin = 'https://getpurelabs.com';
   const protocol = 'pure-suite.v1';
   const actions = new Set(['status','analyze','leads','audit','discover','grow',
-    'references','verification','render_delta','journal','open_graph','public_rank','archive_index','provider_index','market_answers','paired_google','local_answers',
+    'lab','model_panel','inbox','portfolio_watch','references','verification','render_delta','journal','open_graph','public_rank','archive_index','provider_index','market_answers','paired_google','local_answers',
     'tasks','priorities','pulse','competitive','portfolio','traffic','forecast','keywords',
     'magic','writing','rankings','share','briefs','web_index','explorer','backlink_audit',
     'links','coverage','history','sources','publishers','register','activity','graph',

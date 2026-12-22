@@ -348,8 +348,10 @@ def _save(scope, day, batch, *, receipt=None, actual=None, partial=False):
         before = db.total_changes
         # The same provider report can change during a day. Replace only the
         # identical observation key. Omission cannot establish absence.
+        # Advance the local history cursor for corrected same-day observations too.
         db.executemany(f"""INSERT INTO rows({_FIELDS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT({_KEY},observed) DO UPDATE SET position=excluded.position,
+          ON CONFLICT({_KEY},observed) DO UPDATE SET rowid=(SELECT max(rowid)+1 FROM rows),
+          position=excluded.position,
           rel=excluded.rel,state=excluded.state,anchor=excluded.anchor
           ,volume=excluded.volume,page_score=excluded.page_score
           WHERE (position,rel,state,anchor,volume,page_score) IS NOT

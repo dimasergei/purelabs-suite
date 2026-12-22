@@ -43,7 +43,7 @@ class Intelligence(unittest.IsolatedAsyncioTestCase):
                                                 "references", "verification", "render_delta",
                                                 "paired_google", "journal", "local_answers",
                                                 "market_answers", "provider_index", "public_rank",
-                                                "archive_index", "open_graph"})
+                                                "archive_index", "open_graph", "lab", "model_panel", "inbox", "portfolio_watch"})
         for key, module in data["modules"].items():
             self.assertNotIn("error", module, key)
         self.assertIn("unmeasured", data["modules"]["ai"]["summary"])

@@ -44,6 +44,7 @@ class CheckpointCrawler(crawler.Crawler):
         self.has_snapshot = False
         self.previous = {}
         self.remaining = options.max_urls
+        self.capacity = report.MAX_URLS if self.fast else report.STANDARD_LIMIT
 
     def _check_url(self, url):
         # Validate the stored scope even for pages that will not be requested.
@@ -125,7 +126,7 @@ class CheckpointCrawler(crawler.Crawler):
                 notes = json.loads(snapshot["notes"])
                 if (
                     not isinstance(urls, list)
-                    or len(urls) > 50_000
+                    or len(urls) > self.capacity
                     or not isinstance(notes, list)
                     or not all(isinstance(s, str) for s in notes)
                 ):
@@ -268,8 +269,8 @@ class SitemapCompletion(CheckpointCrawler):
                           (parent, self.seed)).fetchone():
                 raise ValueError("Choose the most recent completed crawl for this address.")
             total = db.execute("SELECT count(*) FROM pages WHERE audit=?", (parent,)).fetchone()[0]
-            if total > report.MAX_URLS or total <= source["checked"]:
-                raise ValueError("Choose a crawl with missing sitemap entries and at most 50,000 combined URLs.")
+            if total > self.capacity or total <= source["checked"]:
+                raise ValueError(f"Choose a crawl with missing sitemap entries and at most {self.capacity:,} combined URLs.")
             for row in db.execute("""SELECT url, in_sitemap, issues, internal IS NULL AS pending
                                    FROM pages WHERE audit=? ORDER BY rowid""", (parent,)):
                 url = row["url"]

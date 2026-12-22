@@ -78,14 +78,20 @@ window.PureMarketAnswers=function(m,{editor,node,entry,row,bar,note,button,input
  if(m.metrics?.semrush_rows)aggregate.append(note(m.metrics.semrush_rows+' local rows · See Semrush categories in the report tables.'))
  fields.append(aggregate)
  const remote=node('details'),provider=m.provider, budget=input('budget',provider.daily,'number',{min:0,max:40,step:1})
- const route=input('route',provider.model||'openrouter/free','text',{maxLength:136,spellcheck:false})
+ const saved=(provider.models||[provider.model||'openrouter/free']).join('\n')
+ const route=Object.assign(node('textarea'),{name:'route',value:saved,rows:4,maxLength:560,
+  placeholder:'provider/model:free',spellcheck:false})
  const consent=input('confirmed','','checkbox')
+ for(const field of [budget,route,clock,...places.map(p=>p.field)])field.addEventListener('input',()=>{consent.checked=false})
  remote.open=provider.daily>0
  const save=button('Apply free request limit',()=>run(async()=>{
   if(changed())return fail('Save changes to the shared market settings first.')
   if(!budget.value||!budget.checkValidity()||!Number.isInteger(Number(budget.value)))return fail('Use 0 to 40 requests per day.')
-  if(Number(budget.value)>0&&!consent.checked)return fail('Confirm the free provider schedule.')
-  done(await request('/market_answers/free',{daily:Number(budget.value),confirmed:true,model:route.value.trim()||'openrouter/free'}),
+  const models=route.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+  if(!models.length||models.length>4||new Set(models).size!==models.length)return fail('Choose one to four distinct free routes.')
+  if(!consent.checked)return fail('Confirm the free provider schedule and each saved route.')
+  const selected=models.length===1?{model:models[0]}:{models}
+  done(await request('/market_answers/free',{daily:Number(budget.value),confirmed:true,...selected}),
    Number(budget.value)?'Free API schedule enabled.':'Free API schedule off.')
  }))
  const stop=button('Stop API schedule',()=>run(async()=>{
@@ -93,17 +99,20 @@ window.PureMarketAnswers=function(m,{editor,node,entry,row,bar,note,button,input
  }))
  stop.hidden=!provider.daily
  remote.append(node('summary','OpenRouter · '+(provider.daily?provider.used+' of '+provider.daily+' free requests today':'Off')),
-  note('Requires PURE_MARKET_OPENROUTER_KEY in the Mac .env file. The openrouter/free route can choose a different model for every answer. For one model, enter its provider/model:free identifier. All price caps are zero.'),
+  note('Requires PURE_MARKET_OPENROUTER_KEY in the Mac .env file. Use openrouter/free alone for automatic selection, or enter up to four distinct provider/model:free routes, one per line. The first starts today. The next starts at Toronto midnight. All routes share one daily limit and zero price caps.'),
   note('Requests start at the saved Toronto time, one per minute. A failure stops requests for the day. API samples never count as reviewed public citations.'),
-  row(entry('Free model route',route),entry('Daily free request limit',budget)),choice(consent,'Send the fixed public questions and saved locales to OpenRouter and its free model providers.'),
+  row(entry('Free model routes',route),entry('Daily free request limit',budget)),
+  choice(consent,'I approve each listed route and allow sending fixed public questions and saved locales to OpenRouter and the selected free providers.'),
   bar(save,stop))
+ if(provider.daily&&provider.models?.length>1)remote.append(note('Today · '+provider.model+' · Tomorrow · '+provider.next_model))
+ if(provider.daily&&!provider.model)remote.append(note('No valid saved route. Stop the schedule or save an approved list.'))
  if(provider.daily&&!provider.key_ready)remote.append(note('Waiting for the dedicated provider key.'))
  fields.append(remote)
  if(state.running){
   fields.append(note('Local test running. Refresh to check results.'))
   setTimeout(()=>{
    if(container.dataset.view===key&&fields.isConnected&&!fields.disabled&&!changed()&&!consent.checked&&!reviewed.checked&&!paste.value&&
-      budget.value===String(provider.daily)&&route.value===provider.model&&!fields.contains(document.activeElement))void refresh({sourceView:key})
+      budget.value===String(provider.daily)&&route.value===saved&&!fields.contains(document.activeElement))void refresh({sourceView:key})
   },15000)
  }else if(state.next_day)fields.append(note('Next local panel · '+state.next_day+' at '+c.clock+' Toronto time'))
 }

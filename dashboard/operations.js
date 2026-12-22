@@ -428,7 +428,11 @@ window.PureOperations=function({container,request,refresh,titles,activate,showEv
  }
  const helpers={editor,node,entry,row,bar,note,button,input,options,select,request,activate,notice,update,refresh,container}
  const renderers={
+  lab:m=>window.PureLab(m,helpers),
   paired_google:inspectionHistory,
+  inbox:m=>window.PureWorkbench('inbox',m,helpers),
+  portfolio_watch:m=>window.PureWorkbench('portfolio_watch',m,helpers),
+  model_panel:m=>window.PureWorkbench('model_panel',m,helpers),
   open_graph:m=>window.PureOpenGraph(m,helpers),
   public_rank:m=>window.PurePublicRank(m,helpers),
   archive_index:m=>window.PureArchiveIndex(m,helpers),

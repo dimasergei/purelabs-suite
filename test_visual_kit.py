@@ -1,6 +1,7 @@
 """Offline checks for the shared report controls, test connections and manual handoff."""
 
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -65,7 +66,8 @@ class VisualKit(unittest.TestCase):
 
         with sync_playwright() as pw:
             channel = None if Path(pw.chromium.executable_path).exists() else "chrome"
-            browser = pw.chromium.launch(channel=channel, headless=True)
+            exe = os.environ.get("PURE_TEST_CHROMIUM")
+            browser = pw.chromium.launch(channel=None if exe else channel, executable_path=exe, headless=True)
             page = browser.new_page(viewport={"width": 1280, "height": 820})
             page.set_default_timeout(4000)
             checks = []

@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator, model_validator
 
 from . import crawler, render_delta, render_retry, report, resume
 from .extractors import Extractor
@@ -48,6 +48,14 @@ class Options(BaseModel):
         if len({r.name.casefold() for r in rules}) != len(rules):
             raise ValueError("Choose distinct extractor names")
         return rules
+
+    @model_validator(mode="after")
+    def check_capacity(self):
+        if self.max_urls > report.STANDARD_LIMIT and (
+            not self.vpn or crawler.normalize("", self.url) != "https://getpurelabs.com/"
+        ):
+            raise ValueError("More than 50,000 URLs requires the Pure HTTPS homepage and VPN confirmation.")
+        return self
 
 
 class ResumeRequest(BaseModel):
@@ -146,6 +154,8 @@ async def complete_sitemap(key: int, body: ResumeRequest):
         raise HTTPException(409, "Choose a completed crawl.")
     options = await saved_options(audit, body)
     worker = resume.SitemapCompletion(key, options)
+    if worker.fast:
+        return await prepare_pass(worker, audit)
     try:
         worker.fork(audit)
     except ValueError as exc:
@@ -195,7 +205,7 @@ async def resume_audit(key: int, body: ResumeRequest):
     kind = (render_retry.RenderRetry if "retry_rendering_of" in saved else
             resume.SitemapCompletion if "sitemap_completion_of" in saved else resume.CheckpointCrawler)
     worker = kind(key, options)
-    if kind is render_retry.RenderRetry:
+    if worker.fast or kind is render_retry.RenderRetry:
         return await prepare_pass(worker, audit, resume_existing=True)
     try:
         worker.claim(audit)

@@ -1,6 +1,6 @@
 """Isolated, read-only list crawls of protected documentation on getpurelabs.com.
 
-The browser supplies a fresh scoped bearer and the authorized manifest on every
+The owner supplies a fresh reader session or bearer and the authorized manifest on every
 start or resume. Only counters and a salted commitment to the ordered paths
 survive a process restart. The public crawler and its reports remain separate.
 """
@@ -12,7 +12,7 @@ import random
 import re
 import secrets
 import time
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -44,10 +44,11 @@ _COUNT = ("protected", "public", "blocked", "redirects", "http_errors", "unreada
 _FIELDS = "id,created,updated,state,reason,total,checked," + ",".join(_COUNT)
 _REASONS = {
     "robots": "Robots policy unavailable. Resume when accessible.",
-    "access": "Access denied or sign-in required. Check the scoped read-only bearer before resuming.",
+    "access": "Access denied or sign-in required. Check your document reader access before resuming.",
+    "login": "Reader sign-in unavailable or expired. Use a same-folder HTML login form and a fresh reader session.",
     "limited": "The host asked this audit to slow down. Retry later.",
     "unavailable": "The host was unavailable. Resume to retry the pending entry.",
-    "interrupted": "The service stopped. Resume with the original list and a fresh bearer.",
+    "interrupted": "The service stopped. Resume with the original list and fresh reader access.",
     "error": "The check was interrupted. The pending entry has not been counted.",
     "": "",
 }
@@ -220,13 +221,21 @@ def _inspect(headers, body):
     return flags
 
 
-async def _visit(transport, path, rules, bearer):
+async def _visit(transport, path, rules, bearer, reader=None):
     if not rules.allows(ORIGIN + path):
         return {"blocked"}
     # Require a challenge for the exact path. Never supply credentials to a
     # public document, a redirect destination, a robots request or a login UI.
     code, anonymous, _ = await _get(transport, path)
-    if code in (401, 403):
+    if reader and (code in (401, 403) or reader.challenge(code, anonymous)):
+        if "www-authenticate" in anonymous:
+            return {"unsupported_auth"}
+        code, headers, body = await reader.get(path, rules)
+        if reader.challenge(code, headers):
+            raise _Pause("login")
+        if code == 200:
+            return await asyncio.to_thread(_inspect, headers, body)
+    elif code in (401, 403):
         if not any(re.match(r"^Bearer(?:\s|$)", header.strip(), re.I)
                    for header in anonymous.get_list("www-authenticate")):
             return {"unsupported_auth"}
@@ -242,15 +251,19 @@ async def _visit(transport, path, rules, bearer):
     return {"http_errors" if code >= 400 else "unreadable"}
 
 
-async def _run(key, paths, offset, bearer):
+async def _run(key, paths, offset, bearer, login=None):
     try:
-        async with httpx.AsyncHTTPTransport(trust_env=False, retries=0) as transport:
+        async with httpx.AsyncHTTPTransport(trust_env=False, retries=0) as transport, AsyncExitStack() as stack:
+            reader = None
+            if login:
+                from .reader_session import Session
+                reader = Session(stack, paths, login)
             rules, expiry = None, 0
             for index in range(offset, len(paths)):
                 if time.monotonic() >= expiry or rules is None:
                     rules = await _rules(transport)
                     expiry = time.monotonic() + 3600
-                flags = await _visit(transport, paths[index], rules, bearer)
+                flags = await _visit(transport, paths[index], rules, bearer, reader)
                 _record(key, flags)
                 await asyncio.sleep(0)
     except asyncio.CancelledError:
@@ -328,14 +341,24 @@ async def _payload(request):
 @router.post("/api/private-audit/start")
 async def start(request: Request):
     obj = await _payload(request)
-    if (set(obj) != {"folder", "paths", "authorized", "resume"} or obj["authorized"] is not True
+    if (set(obj) - {"login"} != {"folder", "paths", "authorized", "resume"} or obj["authorized"] is not True
             or request.headers.get("x-proton-vpn-active") != "true"):
         raise HTTPException(400, "Confirm authorization and Proton VPN.")
     resume = obj["resume"]
-    bearer = request.headers.get("x-pure-audit-read", "")
-    if (type(resume) is not int or not 0 <= resume < 2**63
-            or request.headers.getlist("x-pure-audit-read") != [bearer]
-            or not re.fullmatch(r"[A-Za-z0-9._~-]{16,2048}", bearer)):
+    if type(resume) is not int or not 0 <= resume < 2**63:
+        raise HTTPException(400, "Select an audit.")
+    bearer = request.headers.get("x-pure-audit-read")
+    login = None
+    if "login" in obj:
+        from .reader_session import login_path
+        try:
+            if bearer is not None:
+                raise ValueError
+            login = login_path(obj["folder"], obj["login"])
+        except ValueError:
+            raise HTTPException(400, "Select a reader login inside the document folder without a bearer.") from None
+    elif (request.headers.getlist("x-pure-audit-read") != [bearer]
+          or not re.fullmatch(r"[A-Za-z0-9._~-]{16,2048}", bearer or "")):
         raise HTTPException(400, "Select an audit and enter a scoped read-only bearer.")
     try:
         paths = await asyncio.to_thread(manifest, obj["folder"], obj["paths"])
@@ -344,7 +367,7 @@ async def start(request: Request):
     if api.active or active:
         raise HTTPException(409, "Another audit is running.")
     key, offset = _claim(resume, obj["folder"], paths)
-    task = asyncio.create_task(_run(key, paths, offset, bearer))
+    task = asyncio.create_task(_run(key, paths, offset, bearer, login))
     api.active[_RUN] = active[key] = task
     task.add_done_callback(lambda done: _release(key, done))
     return JSONResponse({"id": key}, status_code=202, headers={"Cache-Control": "no-store"})

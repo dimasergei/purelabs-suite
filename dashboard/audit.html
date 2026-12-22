@@ -81,8 +81,8 @@
 <button type="button" id="reuseRules" class="alt" disabled>Load from selected audit</button>
 </div>
 </details>
-<small>Connect Proton VPN first. Requests stay on this host, follow robots.txt and run 3–7 seconds apart.
-Choose up to 50,000 URLs. After following links to your depth limit, the crawler uses the remaining URL budget for sitemap entries.</small>
+<small>Connect Proton VPN first. Requests stay on this host and follow robots.txt.
+<span id="crawlCapacity"></span> After following links to your depth limit, the crawler uses the remaining URL budget for sitemap entries.</small>
 </form>
 <details id="renderPanel">
 <summary>Check JavaScript on one page</summary>
@@ -186,15 +186,19 @@ const requestedHost=new URLSearchParams(location.hash.slice(1)).get('host')||''
 if(requestedHost.length<=253&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(requestedHost)){
  el('url').value='https://'+requestedHost+'/'
 }
-function incrementalOption(){
- let eligible=false
- try{eligible=new URL(el('url').value).href==='https://getpurelabs.com/'&&!el('render').checked}catch{}
+function crawlOptions(){
+ let pure=false
+ try{pure=new URL(el('url').value).href==='https://getpurelabs.com/'}catch{}
+ el('limit').max=pure?'100000':'50000'
+ el('crawlCapacity').textContent=pure?'The Pure homepage supports up to 100,000 URLs with adaptive pacing.':
+  'Choose up to 50,000 URLs. Requests run 3–7 seconds apart.'
+ const eligible=pure&&!el('render').checked
  el('incrementalOption').hidden=el('incremental').disabled=!eligible
  if(!eligible)el('incremental').checked=false
 }
-el('url').addEventListener('input',incrementalOption)
-el('render').addEventListener('change',incrementalOption)
-incrementalOption()
+el('url').addEventListener('input',crawlOptions)
+el('render').addEventListener('change',crawlOptions)
+crawlOptions()
 let timer, offset = 0, generation = 0
 const root = '/api/audit'
 const path = () => root + '/' + el('runs').value
@@ -440,13 +444,14 @@ async function refresh(reset=false){
  if(audit.state==='Complete'&&missing&&audit.message?.includes('URL limit reached')){
   const existing=Array.from(el('runs').options).find(o=>o.dataset.parent===String(audit.id))
   const newer=Array.from(el('runs').options).some(o=>Number(o.value)>audit.id&&o.dataset.completed===audit.url)
-  const tooLarge=missing+audit.checked>50000
+  const capacity=audit.url==='https://getpurelabs.com/'&&settings.vpn===true?100000:50000
+  const tooLarge=missing+audit.checked>capacity
   el('finishHelp').hidden=false
   el('finishMap').hidden=!!existing||tooLarge||newer
   el('finishMap').textContent='Check '+missing+' remaining sitemap URLs'
   el('finishHelp').textContent=existing?'Open audit #'+existing.value+' in Saved audits for the sitemap pass.':
    newer?'Select the latest completed crawl for this address to check its remaining URLs.':
-   tooLarge?'Over 50,000 combined URLs. Use a new depth-zero crawl to prioritize the sitemap.':
+   tooLarge?'Over '+capacity.toLocaleString()+' combined URLs. Use a new depth-zero crawl to prioritize the sitemap.':
    'Checks only missed URLs on the saved sitemap. A separate report keeps the original date and all '+audit.checked+' earlier checks. Confirm Proton VPN first.'
  }
  if(settings.render_js===true){
