@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
@@ -115,11 +116,7 @@ async def stop(key: int):
     return lookup(key)
 
 
-@router.post("/{key}/resume")
-async def resume_audit(key: int, body: ResumeRequest):
-    audit = lookup(key)
-    if audit["state"] not in ("Stopped", "Interrupted"):
-        raise HTTPException(409, "Only stopped or interrupted audits can resume")
+async def saved_options(audit, body):
     try:
         options = Options.model_validate_json(audit["options"])
     except ValidationError as exc:
@@ -127,7 +124,31 @@ async def resume_audit(key: int, body: ResumeRequest):
     if crawler.normalize("", options.url) != audit["url"]:
         raise HTTPException(409, "The saved start URL changed. Start a new audit.")
     await validate_scope(options, body.vpn)
-    worker = resume.CheckpointCrawler(key, options)
+    return options
+
+
+@router.post("/{key}/complete-sitemap")
+async def complete_sitemap(key: int, body: ResumeRequest):
+    audit = lookup(key)
+    if audit["state"] != "Complete":
+        raise HTTPException(409, "Choose a completed crawl.")
+    options = await saved_options(audit, body)
+    worker = resume.SitemapCompletion(key, options)
+    try:
+        worker.fork(audit)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return await launch(worker)
+
+
+@router.post("/{key}/resume")
+async def resume_audit(key: int, body: ResumeRequest):
+    audit = lookup(key)
+    if audit["state"] not in ("Stopped", "Interrupted"):
+        raise HTTPException(409, "Only stopped or interrupted audits can resume")
+    options = await saved_options(audit, body)
+    is_pass = "sitemap_completion_of" in json.loads(audit["options"])
+    worker = (resume.SitemapCompletion if is_pass else resume.CheckpointCrawler)(key, options)
     try:
         worker.claim(audit)
     except ValueError as exc:

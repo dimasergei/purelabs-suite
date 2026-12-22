@@ -259,8 +259,13 @@ def csv_rows(key, issue, search):
 
 def diff(key, url):
     """Use the last completed run for the same normalized start URL."""
+    # A combined snapshot did not remeasure the copied pages.
+    if query("""SELECT 1 FROM audits WHERE id=? AND json_valid(options)
+             AND json_extract(options,'$.sitemap_completion_of') IS NOT NULL""", key):
+        return {"previous": None, "changes": [], "supplement": True}
     previous = query(
         """SELECT id, created FROM audits WHERE url=? AND id<? AND state='Complete'
+           AND CASE WHEN json_valid(options) THEN json_extract(options,'$.sitemap_completion_of') IS NULL ELSE 1 END
            ORDER BY id DESC LIMIT 1""",
         url,
         key,

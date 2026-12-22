@@ -18,6 +18,16 @@ def ensure_table(db):
         compared INTEGER NOT NULL, notes TEXT NOT NULL)""")
 
 
+def _reset_derived(db, key):
+    db.execute(
+        """UPDATE pages SET duplicate=0, orphan=0, inlinks=0,
+           issues=(SELECT json_group_array(value) FROM json_each(pages.issues)
+               WHERE value NOT IN ('Duplicate content','Outside sitemap','Orphan candidate'))
+           WHERE audit=?""",
+        (key,),
+    )
+
+
 class CheckpointCrawler(crawler.Crawler):
     def __init__(self, key, options):
         super().__init__(key, options)
@@ -110,6 +120,8 @@ class CheckpointCrawler(crawler.Crawler):
                 self.notes = notes
                 self.compared = bool(snapshot["compared"])
                 self.has_snapshot = True
+            elif isinstance(self, SitemapCompletion):
+                raise ValueError("Missing sitemap checkpoint")
             elif audit["checked"] and audit["sitemap_urls"]:
                 # A pre-upgrade stop saved sitemap rows in visit order, followed
                 # by the remaining Uncrawled entries in the original map order.
@@ -133,13 +145,7 @@ class CheckpointCrawler(crawler.Crawler):
                 or (self.previous and self.seed not in self.previous)
             ):
                 raise ValueError("Inconsistent page count")
-            db.execute(
-                """UPDATE pages SET duplicate=0, orphan=0, inlinks=0,
-                   issues=(SELECT json_group_array(value) FROM json_each(pages.issues)
-                       WHERE value NOT IN ('Duplicate content','Outside sitemap','Orphan candidate'))
-                   WHERE audit=?""",
-                (self.key,),
-            )
+            _reset_derived(db, self.key)
             if self.previous:
                 stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 self.notes.append(f"Resumed {stamp} with {len(self.previous)} previously checked URLs")
@@ -196,3 +202,91 @@ class CheckpointCrawler(crawler.Crawler):
             report.query("""DELETE FROM audit_checkpoints WHERE audit=?
                          AND EXISTS (SELECT 1 FROM audits WHERE id=? AND state='Complete')""",
                          self.key, self.key)
+
+
+class SitemapCompletion(CheckpointCrawler):
+    """Fork a capped audit, retaining its date and fetching only missed map entries."""
+
+    def _prefix(self, db):
+        # A sitemap pass is an ordered work list, not a deeper graph crawl.
+        if not self.has_snapshot or not self.compared or not self.sitemap:
+            raise ValueError("Missing sitemap checkpoint")
+        for row in db.execute("SELECT url, internal FROM pages WHERE audit=?", (self.key,)):
+            self._check_url(row["url"])
+            if row["internal"] is None:
+                raise ValueError("Invalid saved page")
+            self.previous[row["url"]] = None
+        self.remaining -= len(self.previous)
+        if self.remaining != len(self.sitemap.keys() - self.previous.keys()):
+            raise ValueError("Inconsistent sitemap coverage")
+
+    async def compare(self, rules):
+        # The base crawl still refreshes robots.txt before this step.
+        if not self.has_snapshot:
+            raise ValueError("Missing original sitemap")
+
+    async def walk(self):
+        for url in self.sitemap:
+            if url not in self.previous:
+                await self.visit(url, None)
+
+    def fork(self, audit):
+        from . import extraction
+
+        parent = audit["id"]
+        with report.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            source = db.execute("SELECT * FROM audits WHERE id=?", (parent,)).fetchone()
+            if (not source or dict(source) != audit or source["state"] != "Complete"
+                    or not source["checked"] or source["checked"] != self.options.max_urls
+                    or "URL limit reached" not in source["message"]):
+                raise ValueError("Select a completed crawl that reached its URL limit.")
+            if db.execute("SELECT 1 FROM audits WHERE state='Running'").fetchone():
+                raise ValueError("An audit is already running.")
+            prior = db.execute("""SELECT id FROM audits WHERE json_valid(options)
+                               AND json_extract(options,'$.sitemap_completion_of')=?""", (parent,)).fetchone()
+            if prior:
+                raise ValueError(f"Sitemap pass already exists. Open audit #{prior['id']}.")
+            if self.seed == extraction._ROOT and extraction._rules(db, parent)[1] != extraction._rules(db)[1]:
+                raise ValueError("Custom checks changed. Start a fresh crawl.")
+            if db.execute("SELECT 1 FROM audits WHERE id>? AND url=? AND state='Complete'",
+                          (parent, self.seed)).fetchone():
+                raise ValueError("Choose the most recent completed crawl for this address.")
+            total = db.execute("SELECT count(*) FROM pages WHERE audit=?", (parent,)).fetchone()[0]
+            if total > 5000 or total <= source["checked"]:
+                raise ValueError("Choose a crawl with missing sitemap entries and at most 5,000 combined URLs.")
+            for row in db.execute("""SELECT url, in_sitemap, issues, internal IS NULL AS pending
+                                   FROM pages WHERE audit=? ORDER BY rowid""", (parent,)):
+                url = row["url"]
+                self._check_url(url)
+                if crawler.normalize("", url) != url:
+                    raise ValueError("Invalid saved URL.")
+                if row["pending"] and (not row["in_sitemap"] or row["issues"] != '["Uncrawled"]'):
+                    raise ValueError("Inconsistent sitemap entry.")
+                if row["in_sitemap"]:
+                    self.sitemap[url] = None
+            if len(self.sitemap) != source["sitemap_urls"] or not self.sitemap:
+                raise ValueError("The original sitemap is incomplete.")
+            self.compared = True
+            self.options = self.options.model_copy(update={"max_urls": total})
+            options = self.options.model_dump()
+            options["sitemap_completion_of"] = parent
+            self.notes = [s for s in source["message"].split(" · ") if s and s != "URL limit reached"]
+            self.notes.append(f"Sitemap pass from #{parent} · {source['checked']} saved checks · "
+                              f"{total-source['checked']} additional URLs · Original crawl date retained")
+            self.key = db.execute("""INSERT INTO audits(url,created,options,checked,message,sitemap_urls)
+                                  VALUES(?,?,?,?,?,?)""",
+                                  (self.seed, source["created"], json.dumps(options), source["checked"],
+                                   self.notes[-1], len(self.sitemap))).lastrowid
+            ensure_table(db)
+            self._snapshot(db)
+            cols = ",".join(report.COLUMNS)
+            db.execute(f"""INSERT INTO pages(audit,{cols}) SELECT ?,{cols} FROM pages
+                            WHERE audit=? AND internal IS NOT NULL ORDER BY rowid""", (self.key, parent))
+            db.execute("""INSERT INTO links(audit,target,source)
+                        SELECT ?,target,source FROM links WHERE audit=?""", (self.key, parent))
+            self.remaining = total
+            self._prefix(db)
+            if len(self.previous) != source["checked"] or self.seed not in self.previous:
+                raise ValueError("Inconsistent saved page count.")
+            _reset_derived(db, self.key)

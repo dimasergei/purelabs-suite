@@ -416,29 +416,32 @@ class Crawler:
                 stack.push_async_callback(self.browser.close)
             rules = await self.rules(self.seed)
             await self.compare(rules)
-            queue = deque([(self.seed, 0)])
-            seen = {self.seed}
-            count = 0
-            limit = self.options.max_urls
-            while queue and count < limit:
-                url, depth = queue.popleft()
-                page = await self.visit(url, depth)
+            await self.walk()
+
+    async def walk(self):
+        queue = deque([(self.seed, 0)])
+        seen = {self.seed}
+        count = 0
+        limit = self.options.max_urls
+        while queue and count < limit:
+            url, depth = queue.popleft()
+            page = await self.visit(url, depth)
+            count += 1
+            if depth < self.options.max_depth and page.status and page.status < 400:
+                for target in page.internal:
+                    if len(seen) > limit:
+                        break
+                    if target not in seen:
+                        seen.add(target)
+                        queue.append((target, depth + 1))
+        for url in self.sitemap:
+            if count >= limit:
+                break
+            if url not in seen:
+                await self.visit(url, None)
                 count += 1
-                if depth < self.options.max_depth and page.status and page.status < 400:
-                    for target in page.internal:
-                        if len(seen) > limit:
-                            break
-                        if target not in seen:
-                            seen.add(target)
-                            queue.append((target, depth + 1))
-            for url in self.sitemap:
-                if count >= limit:
-                    break
-                if url not in seen:
-                    await self.visit(url, None)
-                    count += 1
-            if queue or len(set(self.sitemap) | seen) > limit:
-                self.notes.append("URL limit reached")
+        if queue or len(set(self.sitemap) | seen) > limit:
+            self.notes.append("URL limit reached")
 
     async def run(self):
         state = "Complete"

@@ -38,7 +38,8 @@ def _safe(url, root):
 def _scope(audit):
     try:
         cfg = json.loads(audit["options"] or "{}")
-        if isinstance(cfg, dict):
+        # A sitemap supplement reuses prior observations. It cannot prove a new trend.
+        if isinstance(cfg, dict) and "sitemap_completion_of" not in cfg:
             return tuple(cfg.get(key, default) for key, default in
                          (("render_js", False), ("sitemap", ""), ("max_depth", 3), ("max_urls", 100)))
     except (ValueError, TypeError, RecursionError):
