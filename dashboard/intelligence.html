@@ -217,7 +217,7 @@
  <details class="panel" id="syncEntry" hidden>
   <summary>Sync Search Console and GA4</summary>
   <form id="syncForm">
-   <p>Read two 28-day periods for getpurelabs.com from the configured Google properties. The last four days are excluded for reporting delays. Google API quotas apply.</p>
+   <p>Read two 28-day periods for getpurelabs.com, including Search Console queries and pages, GA4 referrals and public research landing pages. The last four days are excluded for reporting delays. Google API quotas apply.</p>
    <small>Set PURE_ANALYTICS_CREDENTIALS to the path of a private service account file outside the repository. Configure PURE_GSC_PROPERTY or PURE_GA4_PROPERTY_ID locally. See README for access and setup. Keep keys out of the dashboard.</small>
    <label class="check"><input type="checkbox" id="syncConsent" required>Read these Google reports once and save the results on this Mac.</label>
    <button class="primary">Sync reports</button>
@@ -553,7 +553,7 @@ function reports(m){
   add('opportunities',actions.sort((a,b)=>(rank[a.priority]??3)-(rank[b.priority]??3)))
  }else{
   const priority={
-   lab:['history','regressions','accessibility','schema','similarities','coverage','search_visibility','ga4_channels'],
+   lab:['history','regressions','accessibility','schema','similarities','coverage','search_visibility','ga4_landing_pages','ga4_channels'],
    model_panel:['comparison','sources','changes','samples','history'],inbox:['deliveries','alerts'],
    portfolio_watch:['sources','changes','channels','runs'],public_rank:['comparison','history','checks'],archive_index:['captures','sources','history'],open_graph:['domains','referrers','gaps','runs','provenance'],
    provider_index:['backlinks','positions','history','sources','imports'],
@@ -579,7 +579,7 @@ function reports(m){
    forecast:['queries','pages','benchmarks','periods'],voice:['citation_gaps','host_share','provider_share','prompt_coverage','source_changes','provider_overlap'],
    register:['commitments','register','events'],extraction:['coverage','results','changes','rules'],publishers:['review','checks','comparisons'],activity:['passes'],history:['events','reclamation','current','daily'],
    sources:['matches','references','context'],rankings:['rankings','markets','clusters','briefs'],quality:['issues','similarities','alternates','pages'],
-   analytics:['sources','periods','overlaps','referrals'],ai:['bing_history','bing_daily','bing_pages','answer_changes','prompt_queue']}
+   analytics:['sources','periods','landing_pages','overlaps','referrals'],ai:['bing_history','bing_daily','bing_pages','answer_changes','prompt_queue']}
   for(const key of priority[view]||[])add(key,m[key])
   if(view==='coverage')add('qualification',snapshot.campaign?.qualification)
   if(view==='coverage')for(const key of ['destinations','reclamation','evidence','wordpress'])add(key,m[key])

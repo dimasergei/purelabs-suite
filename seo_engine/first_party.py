@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from . import search_console, store
+from . import google_inspections, search_console, store
 
 _SITE = "getpurelabs.com"
 _ROOT = "https://" + _SITE + "/"
@@ -31,7 +31,7 @@ _LOCK = threading.Lock()
 _BRAND = re.compile(r"\b(?:get[ -]?)?pure[ -]?labs?\b", re.I)
 _AI = ("chatgpt.com", "chat.openai.com", "gemini.google.com", "claude.ai",
        "perplexity.ai", "copilot.microsoft.com", "grok.com")
-_TABLES = ("sources", "periods", "pages", "queries", "overlaps", "referrals")
+_TABLES = ("sources", "periods", "pages", "queries", "overlaps", "referrals", "landing_pages")
 
 
 class _Unavailable(Exception):
@@ -221,54 +221,89 @@ def _ga4(fetch, prop, windows):
             ids.append(match[1])
     if not ids or streams.get("nextPageToken"):
         raise _Unavailable("Check the GA4 property's HTTPS web stream for getpurelabs.com.")
-    filters = [{"filter": {"fieldName": name, "inListFilter": {"values": values}}}
-               for name, values in [("streamId", ids), ("hostName", _HOSTS)]]
+
+    def site_filters(hosts):
+        return [{"filter": {"fieldName": name, "inListFilter": {"values": values}}}
+                for name, values in [("streamId", ids), ("hostName", hosts)]]
+
     names = ["sessions", "engagedSessions", "keyEvents"]
     periods, referrals, flags = [], [], set()
+
+    def report(window, dimensions, expressions):
+        data = fetch("https://analyticsdata.googleapis.com/v1beta/" + base + ":runReport", {
+            "dateRanges": [window], "metrics": [{"name": m} for m in names],
+            "dimensions": [{"name": d} for d in dimensions],
+            "dimensionFilter": {"andGroup": {"expressions": expressions}},
+            "limit": str(_LIMIT), "orderBys": [{"metric": {"metricName": "sessions"}, "desc": True}]})
+        if ([m["name"] for m in data["metricHeaders"]] != names or
+                [m["name"] for m in data.get("dimensionHeaders", [])] != dimensions):
+            raise ValueError
+        meta, rows = data.get("metadata", {}), data.get("rows", [])
+        if not isinstance(rows, list) or len(rows) > _LIMIT or not dimensions and len(rows) > 1:
+            raise ValueError
+        if data.get("rowCount", 0) > len(rows):
+            flags.add("truncated")
+        for key, msg in (("samplingMetadatas", "sampled"), ("subjectToThresholding", "thresholded"),
+                         ("dataLossFromOtherRow", "rolled up")):
+            if meta.get(key):
+                flags.add(msg)
+        for item in rows:
+            count, engaged, events = [m["value"] for m in item["metricValues"]]
+            keys = [v["value"] for v in item.get("dimensionValues", [])]
+            if len(keys) != len(dimensions):
+                raise ValueError
+            yield keys, dict(sessions=_number(count), engaged_sessions=_number(engaged),
+                             key_events=_number(events, integer=False))
+
+    filters = site_filters(_HOSTS)
     for window in windows:
-        for dimensions in ([], ["sessionSource", "sessionMedium"]):
-            data = fetch("https://analyticsdata.googleapis.com/v1beta/" + base + ":runReport", {
-                "dateRanges": [window], "metrics": [{"name": m} for m in names],
-                "dimensions": [{"name": d} for d in dimensions],
-                "dimensionFilter": {"andGroup": {"expressions": filters}},
-                "limit": str(_LIMIT), "orderBys": [{"metric": {"metricName": "sessions"}, "desc": True}]})
-            if ([m["name"] for m in data["metricHeaders"]] != names or
-                    [m["name"] for m in data.get("dimensionHeaders", [])] != dimensions):
-                raise ValueError
-            meta, rows = data.get("metadata", {}), data.get("rows", [])
-            if len(rows) > _LIMIT or not dimensions and len(rows) > 1:
-                raise ValueError
-            if data.get("rowCount", 0) > len(rows):
-                flags.add("truncated")
-            for key, msg in (("samplingMetadatas", "sampled"), ("subjectToThresholding", "thresholded"),
-                             ("dataLossFromOtherRow", "rolled up")):
-                if meta.get(key):
-                    flags.add(msg)
-            if not dimensions:
-                periods.append({"source": "ga4", **window})
-            for item in rows:
-                values = [m["value"] for m in item["metricValues"]]
-                count, engaged, events = values
-                metrics = dict(sessions=_number(count), engaged_sessions=_number(engaged),
-                               key_events=_number(events, integer=False))
-                if not dimensions:
-                    periods[-1].update(metrics)
-                    continue
-                host, medium = [v["value"].lower() for v in item["dimensionValues"]]
-                if not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}", host) or len(host) > 253:
-                    continue
-                if medium != "referral" or host == _SITE or host.endswith("." + _SITE):
-                    continue
-                referrals.append(dict(host=host, **window, **metrics, ai_referral=any(
-                    host == h or host.endswith("." + h) for h in _AI)))
+        periods.append({"source": "ga4", **window})
+        for _, metrics in report(window, [], filters):
+            periods[-1].update(metrics)
+        for keys, metrics in report(window, ["sessionSource", "sessionMedium"], filters):
+            host, medium = [v.lower() for v in keys]
+            if not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}", host) or len(host) > 253:
+                continue
+            if medium != "referral" or host == _SITE or host.endswith("." + _SITE):
+                continue
+            referrals.append(dict(host=host, **window, **metrics, ai_referral=any(
+                host == h or host.endswith("." + h) for h in _AI)))
     notes = ["GA4 uses property-local dates. Only domain referrals appear. AI referrals measure sessions "
-             "from recognized hosts. AI answer citations require separate evidence."]
+             "from recognized hosts. AI answer citations require separate evidence.",
+             "GA4 landing pages cover up to 500 public getpurelabs.com paths per window across all channels. "
+             "Missing rows are unmeasured. Zero means GA4 reported zero."]
+    # landingPage is a path only. Restrict the host before constructing an exact inspection URL.
+    page_filters = site_filters([_SITE])
+    page_filters.append({"filter": {"fieldName": "landingPage", "stringFilter": {
+        "matchType": "FULL_REGEXP", "caseSensitive": True,
+        "value": r"/(research-library/study-design|research-(documentation|tools|glossary)(/[a-z0-9-]+)?)?",
+    }}})
+    landing_pages = []
+    for window in windows:
+        pages = {}
+        try:
+            for (path,), metrics in report(window, ["landingPage"], page_filters):
+                url = "https://" + _SITE + path
+                try:
+                    google_inspections._url(url)
+                except ValueError:
+                    continue
+                if re.search(r"[-/]users?(?:-|$)", path):
+                    continue
+                if url in pages:
+                    raise ValueError
+                pages[url] = dict(url=url, **window, **metrics)
+        except Exception:
+            # Optional reports fail independently. Never expose request data or save partial windows.
+            notes.append("GA4 landing pages unavailable for the window ending " + window["endDate"] + ".")
+            continue
+        landing_pages.extend(list(pages.values())[:500])
     if flags:
         notes.append("GA4 results may be " + ", ".join(sorted(flags)) + ".")
     for period in periods:
         ai = [r for r in referrals if r["startDate"] == period["startDate"] and r["ai_referral"]]
         period["ai_referral_sessions"] = sum(r["sessions"] for r in ai) if ai else None
-    return dict(periods=periods, referrals=referrals[:500], notes=notes,
+    return dict(periods=periods, referrals=referrals[:500], landing_pages=landing_pages, notes=notes,
                 metrics=dict(ai_referral_sessions=periods[0]["ai_referral_sessions"]))
 
 

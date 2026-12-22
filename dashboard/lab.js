@@ -119,10 +119,12 @@ window.PureLab=function(m,{editor,node,row,bar,note,entry,input,select,button,no
    const matches=m.metrics.matched_search_pages
    section.append(note(matches?matches+' pages matched local search reports. Open Search visibility to compare the dates and evidence.':
     'No exact URL matches in the saved Google and Bing reports.'))
-   const google=node('a','Google reports'),bing=node('a','Bing AI citations')
+   if(m.metrics.matched_landing_pages) section.append(note(m.metrics.matched_landing_pages+' distinct audited URLs have GA4 landing page measurements. Check the date on each row.'))
+   const google=node('a','Google reports'),bing=node('a','Bing AI citations'),analytics=node('a','GA4 landing pages')
+   analytics.href='#analytics'
    google.href='#paired_google'
    bing.href='#ai'
-   section.append(bar(google,bing))
+   section.append(bar(google,analytics,bing))
    if(coverage.partial_schema||coverage.malformed||coverage.reached_page_limit)
     section.append(note('Some records were incomplete. See Coverage for the limits reached.'))
   }

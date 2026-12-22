@@ -1,6 +1,6 @@
 """Selected host histories from public lists. No editorial or authority credit."""
 import csv
-import io
+import hashlib
 import json
 import re
 import sqlite3
@@ -24,6 +24,8 @@ router = APIRouter(prefix="/public_rank")
 _SITE = "getpurelabs.com"
 _MAJESTIC = "https://downloads.majestic.com/majestic_million.csv"
 _GRAPH = "https://ccwg-api.customdatasets.com/"
+_DEGREES = "CC host graph"
+_DEGREE_FIELDS = ["surt_host_name","crawl","hcrank10","webgraph_outdegree","webgraph_indegree"]
 _LIMIT = 160 * 1024 * 1024
 _TOP = 1_000_000
 _LOCK = Lock()
@@ -82,6 +84,9 @@ def _db(write=False):
                 PRIMARY KEY(source,host,day))""")
             db.execute("""CREATE TABLE IF NOT EXISTS checks(
                 checked INTEGER,source TEXT,targets TEXT,outcome TEXT,entries INTEGER,units INTEGER)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS host_graph(
+                host TEXT, crawl TEXT, hcrank10 REAL, webgraph_outdegree INTEGER,
+                webgraph_indegree INTEGER, first_csv_sha256 TEXT, PRIMARY KEY(host,crawl))""")
         yield db
 
 
@@ -95,7 +100,57 @@ def _number(value, fractional=False):
     raise ValueError("Check numeric ranking fields.")
 
 
+def _degrees(stream, hosts):
+    # Common Crawl's host index drops a leading www and reverses DNS labels.
+    # Match only requested keys. Never treat an unmeasured left join as zero.
+    selected={}
+    for host in hosts:
+        canonical=host.removeprefix("www.") if host.count(".")>1 else host
+        selected[",".join(reversed(canonical.split(".")))]=canonical
+    digest=hashlib.sha256()
+    rows={}
+    seen=set()
+    header=False
+    size=0
+    today=_today()
+    while line:=stream.readline(4097):
+        digest.update(line)
+        size+=len(line)
+        if size>_LIMIT or len(line)>4096:
+            raise ValueError("Oversized host graph data.")
+        if not line.strip():
+            continue
+        fields=next(csv.reader([line.decode("utf-8" if header else "utf-8-sig")],strict=True))
+        if not header:
+            if fields!=_DEGREE_FIELDS:
+                raise ValueError("Check the Common Crawl host graph header.")
+            header=True
+            continue
+        surt,crawl,hc,outgoing,incoming=fields
+        if surt not in selected:
+            continue
+        match=re.fullmatch(r"CC-MAIN-(20[0-9]{2})-([0-9]{2})",crawl)
+        if not match or date.fromisocalendar(int(match[1]),int(match[2]),1)>today:
+            raise ValueError("Invalid crawl identifier.")
+        key=selected[surt],crawl
+        if key in seen or len(seen)>=5000:
+            raise ValueError("Duplicate or excessive host and crawl pairs.")
+        seen.add(key)
+        if not outgoing and not incoming:
+            continue
+        if not all(re.fullmatch(r"[0-9]{1,10}",n) for n in (outgoing,incoming)):
+            raise ValueError("Both host counts are required.")
+        if hc and (not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?",hc) or float(hc)>10):
+            raise ValueError("Invalid hcrank10 score.")
+        rows[key]=(float(hc) if hc else None,int(outgoing),int(incoming))
+    if not rows:
+        raise ValueError("No selected hosts with measured counts.")
+    return digest.hexdigest(),rows
+
+
 def _files(stream, hosts, source):
+    if source==_DEGREES+" file":
+        return _degrees(stream,hosts)
     major=source.startswith("Majestic Million")
     data={}
     count=0
@@ -235,6 +290,21 @@ def _save(source,hosts,rows,outcome,count,units=0):
 
 
 def _save_file(stream,hosts,source,day,live=False):
+    if source==_DEGREES+" file":
+        # The crawl ID is authoritative. Never manufacture a day or a rank.
+        digest,found=_read(stream,hosts,source)
+        with _db(True) as db:
+            for key,values in found.items():
+                old=db.execute("""SELECT hcrank10,webgraph_outdegree,webgraph_indegree
+                    FROM host_graph WHERE host=? AND crawl=?""",key).fetchone()
+                if old and tuple(old)!=values:
+                    raise ValueError("Conflicting observations for this host and crawl.")
+                db.execute("INSERT OR IGNORE INTO host_graph VALUES(?,?,?,?,?,?)",(*key,*values,digest))
+            added=db.total_changes
+            db.execute("INSERT INTO checks VALUES(?,?,?,?,?,?)",
+                       (int(time.time()),source,", ".join(hosts),
+                        f"Host graph · {added} new, {len(found)-added} unchanged",len(found),0))
+        return snapshot()
     n,found=_read(stream,hosts,source)
     if live and n!=_TOP:
         raise ValueError("The downloaded list is incomplete. Existing history is unchanged.")
@@ -303,6 +373,11 @@ def snapshot(domain=_SITE):
             "SELECT * FROM checks ORDER BY rowid DESC LIMIT 50")]
         history=[] if db is None else [dict(r) for r in db.execute(
             "SELECT * FROM observations ORDER BY day DESC,host,source LIMIT 5000")]
+        degrees=[]
+        if db is not None and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='host_graph'").fetchone():
+            degrees=[dict(r) for r in db.execute("""SELECT host,crawl,webgraph_indegree,
+                webgraph_outdegree,hcrank10,? AS source,first_csv_sha256 FROM host_graph
+                ORDER BY crawl DESC,host LIMIT 5000""",(_DEGREES+" file",))]
     targets=checks[0]["targets"].split(", ") if checks else [_SITE]
     for item in checks:
         item["checked"]=datetime.fromtimestamp(item["checked"],UTC).isoformat()
@@ -318,14 +393,16 @@ def snapshot(domain=_SITE):
             previous=index.get((key,(date.fromisoformat(row["day"])-timedelta(days=days)).isoformat()))
             row[f"gain_{days}d"]=previous-row["rank"] if previous and row["rank"] else None
     ranked=sum(bool(v["rank"]) for v in latest.values())
-    return dict(summary=f"{len(history):,} saved observations shown · {ranked} ranked host and source pairs",
-                metrics=dict(domains=len({r["host"] for r in history}),ranked=ranked,observations=len(history),
+    return dict(summary=f"{len(history):,} ranking observations · {len(degrees):,} host graph observations",
+                metrics=dict(domains=len({r["host"] for r in history+degrees}),ranked=ranked,observations=len(history),
+                             host_graph_observations=len(degrees),
                              pure_rank=latest.get(("Majestic Million",_SITE),latest.get(("Majestic Million file",_SITE),{})).get("rank")),
-                comparison=list(latest.values()),history=history,checks=checks,targets=targets,
+                comparison=list(latest.values()),history=history,host_graph=degrees,checks=checks,targets=targets,
                 notes=["Pure rank uses Majestic Million only. Smaller ranks are higher. Gains require matching dates and sources.",
                        "CC WebGraph rank is PageRank order. Harmonic centrality and raw scores are separate.",
+                       "Host graph counts incoming and outgoing hosts per crawl, including technical links. Crawl windows can overlap. Hcrank10 is a scaled centrality score. No editorial credit is assigned.",
                        "Majestic Million © Majestic · CC BY 3.0 · https://majestic.com/reports/majestic-million/ · Selected hosts only.",
-                       "Local imports are user supplied. The latest 5,000 observations and 50 checks are shown."],
+                       "Local imports are user supplied. The latest 5,000 observations per report and 50 checks are shown."],
                 opportunities=[])
 
 
@@ -351,10 +428,12 @@ async def request_refresh(request:Request):
 async def request_file(request:Request):
     try:
         source=request.headers.get("x-rank-source")
-        if source not in ("Majestic Million","Tranco") or request.headers.get("x-authorized")!="yes":
+        if source not in ("Majestic Million","Tranco",_DEGREES) or request.headers.get("x-authorized")!="yes":
             raise ValueError
         domains=_hosts(request.headers.get("x-rank-hosts","").split(","))
-        day=_day(request.headers.get("x-rank-date"))
+        if source==_DEGREES and "x-rank-date" in request.headers:
+            raise ValueError
+        day=None if source==_DEGREES else _day(request.headers.get("x-rank-date"))
         with tempfile.TemporaryFile() as stream:
             async for chunk in request.stream():
                 if stream.tell()+len(chunk)>_LIMIT:
@@ -363,6 +442,8 @@ async def request_file(request:Request):
             result=await run_in_threadpool(_save_file,stream,domains,source+" file",day)
             return JSONResponse(result,headers=_PRIVATE)
     except (ValueError,TypeError,RuntimeError,EOFError,csv.Error,zlib.error,zipfile.BadZipFile):
+        if source==_DEGREES:
+            raise HTTPException(400,"Check permission, selected hosts and the Common Crawl CSV. Use one row per host and crawl, both counts and no conflicting measurements.",headers=_PRIVATE) from None
         raise HTTPException(400,"Use an authorized, dated, sequential CSV or a ZIP with a single CSV up to 160 MiB. Check for conflicting records.",headers=_PRIVATE) from None
     except (OSError,sqlite3.Error):
         raise HTTPException(503,"Ranking storage unavailable.",headers=_PRIVATE) from None

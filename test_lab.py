@@ -174,6 +174,19 @@ class Lab(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["metrics"]["organic_sessions"], 50)
         self.assertEqual(result["ga4_periods"][0]["sessions"], 405)
 
+    async def test_distinct_landing_pages_match_only_audited_urls(self):
+        key = self.make_audit()
+        (store.ROOT / "first_party.sqlite").touch()
+        current = dict(url=ROOT,startDate="2025-01-01",endDate="2025-01-28",sessions=0,
+                       engaged_sessions=0,key_events=0)
+        saved = {"landing_pages":[current,dict(current, url=ROOT+"not-crawled"),
+                                  dict(current, startDate="2024-12-04", endDate="2024-12-31",sessions=5)]}
+        with patch.object(lab.first_party,"snapshot",return_value=saved):
+            result = await self.post({"audit_id":key},"analyze")
+        self.assertEqual(result["metrics"]["matched_landing_pages"],1)
+        self.assertEqual([r["sessions"] for r in result["ga4_landing_pages"]],[0,5])
+        self.assertFalse(result["ga4_channels"])
+
     async def test_cli_missing_binary_and_scope_fail_closed(self):
         with (patch.object(lab_runner.shutil, "which", return_value=None),
               patch.object(lab_runner, "_preflight", AsyncMock()) as check,

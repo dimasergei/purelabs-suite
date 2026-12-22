@@ -8,7 +8,7 @@
 
 | Report | Action | Limit |
 | --- | --- | --- |
-| [Performance lab](http://localhost:8000/intelligence#lab) | [Run or import Lighthouse](PERFORMANCE_LAB.md) and analyze a saved public crawl. | Compare like profiles. GA4 is shown by channel, separately from URL-level evidence. |
+| [Performance lab](http://localhost:8000/intelligence#lab) | [Run or import Lighthouse](PERFORMANCE_LAB.md) and analyze a saved public crawl. | Compare like profiles. GA4 channel totals stay separate from independently measured landing page sessions for matching URLs. |
 | [Model comparison](http://localhost:8000/intelligence#model_panel) | Run five questions for each model and locale. | Up to four installed model versions and 16 locales. Simulations measure generated responses only. |
 | [Source history](http://localhost:8000/intelligence#portfolio_watch) | Merge saved observations and inspect changed source evidence by channel. | Domain observations and page pairs are separate. No automatic link credit. |
 | [Report inbox](http://localhost:8000/intelligence#inbox) | Read, download and optionally deliver new branded reports on the Mac. | Private folder and optional macOS notifications only. No email is sent. |

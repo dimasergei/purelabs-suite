@@ -8,6 +8,7 @@
 .audit-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin:18px 0}
 .audit-metrics div{background:var(--paper);border-radius:14px;padding:14px 18px}
 .audit-metrics b{display:block;font-size:26px;font-weight:550;letter-spacing:-.03em}
+#mapped{font-variant-numeric:tabular-nums;overflow-wrap:anywhere;font-size:20px;margin-top:4px}
 #inventory th:first-child{width:39%}
 #inventory th:nth-child(2){width:14%}
 #inventory th:last-child{width:25%}
@@ -132,7 +133,7 @@
 </div>
 <div class="audit-metrics">
 <div><span class="micro">Checked</span><b id="checked"></b></div>
-<div><span class="micro">In sitemap</span><b id="mapped"></b></div>
+<div><span class="micro">Sitemap checked</span><b id="mapped" title="Checked entries / discovered entries"></b></div>
 <div><span class="micro">HTTP errors</span><b id="errors"></b></div>
 <div><span class="micro">Duplicates</span><b id="duplicates"></b></div>
 </div>
@@ -469,7 +470,9 @@ async function refresh(reset=false){
   el('efficiency').textContent=speed.requests+' network requests · '+speed.cached_scripts+' script cache hits · '+speed.backoffs+' slowdowns. Discovery and retries can change the total.'
  }
  el('checked').textContent=audit.checked
- el('mapped').textContent=audit.state==='Running'?'…':audit.sitemap_urls
+ const listed=Number(audit.sitemap_urls)
+ el('mapped').textContent=audit.state==='Running'?'…':
+  audit.state==='Complete'&&listed>0&&missing<=listed?(listed-missing).toLocaleString()+' / '+listed.toLocaleString():'—'
  el('errors').textContent=issues.find(x=>x.value==='HTTP error')?.n??0
  el('duplicates').textContent=audit.state==='Running'?'…':issues.find(x=>x.value==='Duplicate content')?.n??0
  el('export').href=path()+'/export.csv?'+params

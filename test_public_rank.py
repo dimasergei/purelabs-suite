@@ -1,5 +1,6 @@
 """No external requests. All observations use isolated temporary databases."""
 import io
+import hashlib
 import json
 import tempfile
 import unittest
@@ -17,6 +18,13 @@ PURE = 'getpurelabs.com'
 PEER = 'peer.org'
 MAJ = 'Majestic Million'
 GRAPH = 'CC WebGraph'
+DEGREES = 'CC host graph'
+DEGREE_HEADER = b'surt_host_name,crawl,hcrank10,webgraph_outdegree,webgraph_indegree\n'
+DEGREE_ROWS = (b'"com,getpurelabs",CC-MAIN-2025-18,4.845,310,1721\n'
+               b'"com,getpurelabs",CC-MAIN-2025-08,4.973,0,0\n'
+               b'"org,peer",CC-MAIN-2025-18,,5,2\n'
+               b'"org,peer",CC-MAIN-2025-08,3.12,,\n'
+               b'"org,unselected",CC-MAIN-2025-18,1.23,99,88\n')
 DAY = '2025-03-21'
 LIST = (b'GlobalRank,TldRank,Domain,TLD,RefSubNets,RefIPs,IDN_Domain,IDN_TLD,PrevGlobalRank,PrevTldRank,PrevRefSubNets,PrevRefIPs\r\n'
         b'1,1,peer.org,org,400,900,peer.org,org,3,1,399,800\r\n'
@@ -160,4 +168,63 @@ class TestPublicRank(unittest.TestCase):
         with patch.object(rank.time,'time',return_value=100040):
             with self.assertRaisesRegex(ValueError,'allowance'):
                 rank.refresh(REQUEST | {'source':GRAPH})
+        self.http.assert_not_called()
+
+    def import_degrees(self,body,**extra):
+        headers=self.headers | {'X-Rank-Source':DEGREES}
+        del headers['X-Rank-Date']
+        return self.client.post('/public_rank/import',content=body,headers=headers | extra)
+
+    def test_host_graph_per_crawl_separate_and_idempotent(self):
+        rank._save_file(io.BytesIO(LIST),[PURE],MAJ+' file',DAY)
+        body=DEGREE_HEADER+DEGREE_ROWS
+        for data in (body,zipped(**{'counts.csv':body})):
+            result=self.import_degrees(data,**{'X-Rank-Hosts':PURE+',www.peer.org,'+PEER})
+            self.assertEqual(result.status_code,200,result.text)
+            report=result.json()
+            self.assertIn('no-store',result.headers['cache-control'])
+            self.assertEqual(report['metrics']['host_graph_observations'],3)
+            self.assertEqual(report['metrics']['pure_rank'],2)
+            self.assertEqual(len(report['comparison']),1)
+            self.assertEqual(len(report['history']),1)
+            self.assertEqual(report['checks'][0]['units'],0)
+            self.assertEqual(report['opportunities'],[])
+            self.assertNotIn('unselected',result.text)
+        self.assertIn('0 new',report['checks'][0]['outcome'])
+        rows=rank.snapshot()['host_graph']
+        self.assertEqual([(r['host'],r['crawl'],r['hcrank10'],r['webgraph_indegree'],r['webgraph_outdegree'])
+                          for r in rows],[(PURE,'CC-MAIN-2025-18',4.845,1721,310),
+                                          (PEER,'CC-MAIN-2025-18',None,2,5),
+                                          (PURE,'CC-MAIN-2025-08',4.973,0,0)])
+        self.assertEqual(rows[0]['first_csv_sha256'],hashlib.sha256(body).hexdigest())
+        self.assertEqual(rows[0]['source'],DEGREES+' file')
+        self.http.assert_not_called()
+
+    def test_host_graph_rejects_ambiguous_and_invalid_rows(self):
+        row=DEGREE_ROWS.splitlines(keepends=True)[0]
+        for data in (row+row, row.replace(b'310',b'-1'),row.replace(b'1721',b''),
+                     row.replace(b'310',b'2.0'),row.replace(b'4.845',b'NaN'),
+                     row.replace(b'4.845',b'10.99'),row.replace(b'2025-18',b'2099-02'),
+                     row.replace(b'2025-18',b'2025-55'),row.replace(b'CC-MAIN-',b''),
+                     row.replace(b'com,getpurelabs',b'getpurelabs.com'),
+                     row.replace(b'310,1721',b','),row.replace(b'com,getpurelabs',b'com,getpurelabs,ads')):
+            self.assertEqual(self.import_degrees(DEGREE_HEADER+data).status_code,400,data)
+        for headers in ({'X-Authorized':'no'},{'X-Rank-Date':DAY},{'X-Rank-Hosts':'bad.local'}):
+            self.assertEqual(self.import_degrees(DEGREE_HEADER+row,**headers).status_code,400)
+        self.assertEqual(self.import_degrees(DEGREE_HEADER.replace(b'outdegree',b'indegree')+row).status_code,400)
+        self.assertEqual(rank.snapshot()['host_graph'],[])
+        self.assertEqual(rank.snapshot()['checks'],[])
+        self.http.assert_not_called()
+
+    def test_host_graph_conflict_rolls_back_and_legacy_database_opens(self):
+        rank._save_file(io.BytesIO(TRANCO),[PURE],'Tranco file',DAY)
+        with rank._db(True) as db:
+            db.execute("DROP TABLE host_graph")
+        self.assertEqual(rank.snapshot()['host_graph'],[])
+        row=DEGREE_ROWS.splitlines(keepends=True)[0]
+        self.assertEqual(self.import_degrees(DEGREE_HEADER+row).status_code,200)
+        before=rank.snapshot()
+        bad=row.replace(b'2025-18',b'2025-21')+row.replace(b'1721',b'1722')
+        self.assertEqual(self.import_degrees(DEGREE_HEADER+bad).status_code,400)
+        self.assertEqual(rank.snapshot(),before)
         self.http.assert_not_called()

@@ -93,14 +93,17 @@ class AuditProgress(unittest.IsolatedAsyncioTestCase):
         await expect(get("pages")).to_contain_text("JS script fixture reason")
         self.assertFalse(reports or posts)
         audit["state"] = "Complete"
+        audit["sitemap_urls"] = 30
         audit["message"] = "URL limit reached"
         warnings.append({"value":"Uncrawled", "n":19})
         await page.evaluate("refresh()")
         await expect(get("jsSummary")).to_have_text("Two comparisons changed.")
         await expect(get("finishMap")).to_be_visible()
+        await expect(get("mapped")).to_have_text("11 / 30")
         await expect(get("jsRetryHelp")).to_contain_text("remaining sitemap URLs first")
         await get("jsIssues").get_by_text("View failed").click()
         await expect(get("pages")).to_contain_text("JS rendering failed")
+        await expect(get("mapped")).to_have_text("11 / 30")
         self.assertEqual(len(reports), 1)
         await get("retryRendering").click()
         await expect(get("jsRetryStatus")).to_contain_text("Confirm Proton VPN")
@@ -132,3 +135,29 @@ class AuditProgress(unittest.IsolatedAsyncioTestCase):
         await get("runs").select_option("1")
         await expect(get("jsView")).to_be_hidden()
         self.assertEqual(errors, [])
+
+    async def test_graph_meter_is_specific_to_one_pass(self):
+        exe = os.environ.get("PURE_TEST_CHROMIUM", "")
+        if not Path(exe).is_file():
+            self.skipTest("Set PURE_TEST_CHROMIUM for browser checks")
+        from playwright.async_api import async_playwright
+        chrome = await self.enterAsyncContext(async_playwright())
+        browser = await chrome.chromium.launch(executable_path=exe)
+        self.addAsyncCleanup(browser.close)
+        page = await browser.new_page()
+        await page.add_script_tag(path=UI/"open-graph.js")
+        readings = await page.evaluate("""()=>{
+          const meter=graphPassMeter()
+          const job={active:true,stage:'Downloading file 1 of 2',percent:10,received:10485760}
+          const next={...job,percent:20,received:20971520}
+          const scan={active:true,stage:'Finding target domains',percent:1,rows:10}
+          return [meter(job,0),meter(next,10000),meter(scan,11000),meter(scan,24000),
+            meter({...scan,percent:75,rows:8000},58000),meter({active:false,finished_at:1750000000},59000)]
+        }""")
+        self.assertIn('10.0%',readings[0])
+        self.assertIn('1.00 MiB/s',readings[1])
+        self.assertIn('2 min left in this pass',readings[1])
+        self.assertNotIn('min left',readings[2])
+        self.assertIn('No progress',readings[3])
+        self.assertNotIn('min left',readings[4])
+        self.assertIn('Finished',readings[5])

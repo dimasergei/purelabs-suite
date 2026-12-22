@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from seo_engine import bing_performance, google_inspections, paired_google, site_graph, store, technical_quality
+from seo_engine import bing_performance, first_party, google_inspections, paired_google, site_graph, store, technical_quality
 
 router = APIRouter(prefix="/lab")
 _ROOT = "https://getpurelabs.com/"
@@ -376,7 +376,17 @@ def _visibility(out, pages):
                 out["metrics"].update(organic_sessions=row["sessions"],
                                       organic_engagement_pct=row["engagement_rate_pct"])
         out["notes"].append(
-            "GA4 measures property totals and traffic channels on property-local dates. Sessions and key events cannot be attributed to specific pages using this report.")
+            "GA4 channel totals use property-local dates. Only the separate landing page report provides page-level evidence.")
+    out["ga4_landing_pages"] = []
+    if (store.ROOT / "first_party.sqlite").is_file():
+        saved = read("GA4 landing pages", first_party)
+        for r in saved.get("landing_pages", []):
+            if r.get("url") not in pages:
+                continue
+            out["ga4_landing_pages"].append({key:r.get(key) for key in
+                ("url", "startDate", "endDate", "sessions", "engaged_sessions", "key_events")})
+        out["notes"].extend(note for note in saved.get("notes", []) if note.startswith("GA4 "))
+    out["metrics"]["matched_landing_pages"] = len({r["url"] for r in out["ga4_landing_pages"]})
     results = []
     for url in pages.keys() & (indexed.keys() | search.keys() | citations.keys()):
         check, page, cited = indexed.get(url, {}), search.get(url, {}), citations.get(url, {})

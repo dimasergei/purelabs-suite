@@ -34,7 +34,7 @@ async def _timed(worker, name):
     print(f"{name} #{worker.key} · {elapsed:.1f}s · {rows['total']} checked · "
           f"{rows['listed'] or 0}/{total or 'unknown'} listed · {rows['errors'] or 0} HTTP problems · "
           f"{rows['reused'] or 0} analyses reused",flush=True)
-    return audit
+    return {**audit, "listed_checked": rows["listed"] or 0}
 
 
 async def verify(key):
@@ -57,11 +57,12 @@ async def verify(key):
         diagnostic = lab.analyze(audit["id"])
         print(diagnostic["summary"],flush=True)
     for reuse in (False,True):
-        options = api.Options(url=_ROOT,max_urls=650,max_depth=3,vpn=True,incremental=reuse)
+        options = api.Options(url=_ROOT,max_urls=1500,max_depth=3,vpn=True,incremental=reuse)
         await api.validate_scope(options,True)
         worker = resume.CheckpointCrawler(_html_key(options),options)
         item = await _timed(worker,"Incremental HTML" if reuse else "Full HTML")
-        if not item["sitemap_urls"] or item["checked"] < item["sitemap_urls"] or worker.gate.throttled:
+        if (not item["sitemap_urls"] or item["listed_checked"] != item["sitemap_urls"]
+                or "URL limit reached" in item["message"] or worker.gate.throttled):
             print("Check sitemap coverage and origin backoffs before further work.",flush=True)
             break
 

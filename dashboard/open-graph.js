@@ -1,9 +1,41 @@
 'use strict'
+// Estimate only the current pass. Phases use different units and may run at very different rates.
+function graphPassMeter(){
+ let samples=[],stage
+ return (job,now=performance.now())=>{
+  const bytes=job.received!=null,units=Number(bytes?job.received:job.rows||0)
+  const percent=Number(job.percent||0)
+  const last=samples.at(-1)
+  if(!job.active||stage!==job.stage||!last||last.bytes!==bytes||now-last.now>20000||
+     units<last.units||percent<last.percent)samples=[]
+  stage=job.stage
+  if(!job.active)return job.finished_at?'Finished '+new Date(1000*job.finished_at).toLocaleString():''
+  samples.push({now,units,percent,bytes})
+  while(samples.length>1&&now-samples[0].now>60000)samples.shift()
+  const first=samples[0],seconds=(now-first.now)/1000
+  const parts=[percent.toFixed(1)+'% of this pass']
+  if(seconds>=9){
+   if(samples.every(x=>x.units===units))parts.push('No progress for '+Math.floor(seconds)+'s')
+   else if(samples.slice(-4).some(x=>x.units!==units)){
+    const rate=(units-first.units)/seconds
+    parts.push(bytes?(rate/1048576).toFixed(2)+' MiB/s':Math.round(rate).toLocaleString()+' rows/s')
+    const change=percent-first.percent
+    if(change>=0.2&&percent<100){
+     const minutes=Math.ceil((100-percent)*seconds/change/60)
+     parts.push('About '+minutes+' min left in this pass')
+    }
+   }
+  }
+  return parts.join(' · ')
+ }
+}
 window.PureOpenGraph=function(m,{editor,node,entry,row,bar,note,button,input,select,request,notice,update}){
  const key='open_graph',call=(path,body={})=>request('/'+key+'/'+path,body)
  const {fields,run,submit}=editor(key,'Compare referring domains','Common Crawl observations cover a historical crawl window. Each comparison uses a single pair of local domain graph files.')
  const q=m.search||{},runs=m.runs||[],active=m.domains||[],release='cc-main-2026-sep-oct-nov'
  const status=note(''),scan=node('details'),timer=node('progress')
+ const speed=note(''),meter=graphPassMeter()
+ timer.setAttribute('aria-label','Current Common Crawl pass')
  status.setAttribute('role','status');timer.max=100
  const link=node('a','Common Crawl release and domain graph downloads')
  link.href='https://www.commoncrawl.org/blog/host--and-domain-level-web-graphs-september-october-and-november-2026'
@@ -18,6 +50,8 @@ window.PureOpenGraph=function(m,{editor,node,entry,row,bar,note,button,input,sel
   if(!job.active)discard.disabled=false
   status.textContent=[job.stage,job.resume_error?'Check or discard the saved transfer.':'',saved?(saved/1048576).toFixed(1)+' MiB saved for verification':'',paused?'Retry after '+new Date(retry).toLocaleString():'',job.active?(job.received!=null?(job.received/1048576).toFixed(0)+' MiB':Number(job.rows||0).toLocaleString()+' rows processed in this pass'):'',job.error||''].filter(Boolean).join(' · ')
   timer.hidden=!job.active;timer.value=job.percent||0
+  speed.textContent=meter(job)
+  speed.hidden=!speed.textContent
   stop.hidden=!job.active;if(!job.active)stop.disabled=false;start.disabled=job.active||!available.length
   download.textContent=saved?'Resume download and scan':'Download and scan once'
   download.disabled=job.active||job.resume_error||paused||available.some(r=>r.release===release)
@@ -64,7 +98,7 @@ window.PureOpenGraph=function(m,{editor,node,entry,row,bar,note,button,input,sel
   note('Click Check local files after copying. Scanning can take hours. Keep the Mac awake and allow extra disk space. Cancel discards pending results and leaves earlier runs intact.'),
   row(entry('Local release',releases),refresh),
   entry('I have the complete, authorized files for this release.',auth),bar(start))
- fields.append(status,timer,bar(stop),scan)
+ fields.append(status,timer,speed,bar(stop),scan)
  if(runs.length){
   const history=select('run',runs.map(r=>[r.run_id,r.domain+' · '+r.release+' · '+r.scanned_at.slice(0,19)+' UTC']),m.run_id)
   const query=input('query',q.query||'','search',{maxLength:253,placeholder:'Referring domain fragment'})

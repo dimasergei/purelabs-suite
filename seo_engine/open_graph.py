@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 import zlib
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -106,6 +106,11 @@ def _status():
     with _LOCK:
         state = dict(_JOB)
     if not state["active"]:
+        if state["stage"] == "Idle" and not store.ROOT.is_symlink():
+            try:
+                state.update(_outcome_view(_record(store.ROOT / "graph-last-job.json")))
+            except _ERRORS:
+                pass
         try:
             state.update(saved_bytes=_resume_bytes(), resume_error=False)
         except _ERRORS:
@@ -244,6 +249,52 @@ def _save_record(path, value):
     finally:
         if os.path.lexists(name):
             os.unlink(name)
+
+
+# Persist only a fixed result code, a time and (on success) the numeric scan ID.
+# Reconstruct all user-visible messages locally, including after a service restart.
+_OUTCOMES = {
+    "complete": ("Complete", None),
+    "cancelled": ("Cancelled", None),
+    "cooldown": ("Provider cooldown", "Wait before authorizing another download."),
+    "interrupted": ("Download interrupted", "Check the connection and authorize another attempt."),
+    "download_failed": ("Import failed", "Check the public file availability, sizes, network and free space."),
+    "edges_failed": ("Import failed", "The edges file failed validation. Check the saved transfer before retrying."),
+    "scan_failed": ("Import failed", _INVALID),
+    "discarded": ("Saved transfer discarded", None),
+}
+
+
+def _outcome_view(record):
+    code, when = record.get("outcome"), record.get("finished_at")
+    if (not isinstance(code, str) or code not in _OUTCOMES
+            or type(when) is not int or not 0 < when < 10**12):
+        raise ValueError(_INVALID)
+    stage, error = _OUTCOMES[code]
+    result = dict(stage=stage, finished_at=when)
+    if error:
+        result["error"] = error
+    if code == "complete":
+        key = record.get("run_id")
+        if not isinstance(key, str) or not _ID.fullmatch(key):
+            raise ValueError(_INVALID)
+        result["run_id"] = key
+    return result
+
+
+def _finish_locked(code, key=None):
+    record = dict(outcome=code, finished_at=int(time.time()))
+    if code == "complete":
+        record["run_id"] = key
+    try:
+        if not store.ROOT.is_symlink():
+            _save_record(store.ROOT / "graph-last-job.json", record)
+    except _ERRORS:
+        # A full disk must not leave a worker permanently marked active.
+        pass
+    _JOB.pop("error", None)
+    _JOB.pop("run_id", None)
+    _JOB.update(active=False, **_outcome_view(record))
 
 
 def _metadata(file, i):
@@ -435,6 +486,20 @@ def _transfer(file, i):
                 raise
 
 
+class _InvalidEdges(ValueError):
+    pass
+
+
+@contextmanager
+def _checking_edges():
+    # Only edge-specific validation failures can spare the completed vertices.
+    # Never treat a bad vertices digest, gzip member or schema as resumable.
+    try:
+        yield
+    except (ValueError, gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise _InvalidEdges(_INVALID) from exc
+
+
 def _download(targets, paths):
     # Construct both URLs internally. Never forward cookies, environment
     # credentials, redirects, requested domains or user-provided URLs.
@@ -444,24 +509,28 @@ def _download(targets, paths):
         raise _Paused
     root = _staging(create=True)
     staged = [root / p.name for p in paths]
-    retain = False
+    retain = set()
     published = False
     try:
-        for i, file in enumerate(staged):
-            _transfer(file, i)
+        _transfer(staged[0], 0)
+        with _checking_edges():
+            _transfer(staged[1], 1)
         _progress(received=None)
         # Stage until gzip CRC, row schema, counts and the complete scan pass.
         result = _scan(_DEFAULT, targets, staged, [_stamp(p) for p in staged], publish=paths)
         published = True
         return result
+    except _InvalidEdges:
+        retain.add(staged[0])
+        raise
     except (gzip.BadGzipFile, EOFError, zlib.error):
         raise
     except (_Cancelled, _Paused, httpx.TransportError, OSError):
-        retain = True
+        retain.update(staged)
         raise
     finally:
         for file in staged:
-            if retain and os.path.lexists(file.with_name(file.name + ".json")):
+            if file in retain and os.path.lexists(file.with_name(file.name + ".json")):
                 continue
             # A successful publish briefly creates two names for each staged inode.
             target = _folder()/file.name
@@ -506,21 +575,22 @@ def _scan(release, targets, files, stamps, *, publish=None):
             # Every matched edge is collapsed into one bit per selected domain.
             insert = """INSERT INTO matches VALUES(?,?) ON CONFLICT(id)
                         DO UPDATE SET mask=matches.mask | excluded.mask"""
-            for lines in _lines(edge, stamps[1], "Selecting inbound edges", e):
-                batch = []
-                for value in lines:
-                    source, _, target = value.rstrip(b"\r").partition(b"\t")
-                    if (not target.isdigit() or not source.isdigit() or len(source)>18 or len(target)>18
-                            or int(source)>largest or int(target)>largest):
-                        raise ValueError(_INVALID)
-                    mask = wanted.get(target)
-                    if mask and int(source) not in ids:
-                        batch.append((int(source), mask))
-                if batch:
-                    db.executemany(insert, batch)
-                    db.commit()
-            if publish and not _ROW_RANGES[1][0] <= e["rows"] <= _ROW_RANGES[1][1]:
-                raise ValueError(_INVALID)
+            with _checking_edges():
+                for lines in _lines(edge, stamps[1], "Selecting inbound edges", e):
+                    batch = []
+                    for value in lines:
+                        source, _, target = value.rstrip(b"\r").partition(b"\t")
+                        if (not target.isdigit() or not source.isdigit() or len(source)>18 or len(target)>18
+                                or int(source)>largest or int(target)>largest):
+                            raise ValueError(_INVALID)
+                        mask = wanted.get(target)
+                        if mask and int(source) not in ids:
+                            batch.append((int(source), mask))
+                    if batch:
+                        db.executemany(insert, batch)
+                        db.commit()
+                if publish and not _ROW_RANGES[1][0] <= e["rows"] <= _ROW_RANGES[1][1]:
+                    raise ValueError(_INVALID)
             unresolved = 0
             pending = iter(db.execute("SELECT id,mask FROM matches ORDER BY id"))
             current = next(pending, None)
@@ -592,21 +662,30 @@ def _claim():
 
 
 def _worker(release, validated, owner=None):
+    online = validated[2] is None
+    code = "download_failed" if online else "scan_failed"
+    key = None
     try:
-        key = _download(*validated[:2]) if validated[2] is None else _scan(release, *validated)
-        _progress(active=False, stage="Complete", run_id=key)
+        key = _download(*validated[:2]) if online else _scan(release, *validated)
+        code = "complete"
     except _Cancelled:
-        _progress(active=False, stage="Cancelled")
+        code = "cancelled"
     except _Paused:
-        _progress(active=False, stage="Provider cooldown", error="Wait before authorizing another download.")
+        code = "cooldown"
     except httpx.TransportError:
-        _progress(active=False, stage="Download interrupted", error="Check the connection and authorize another attempt.")
+        code = "interrupted"
+    except _InvalidEdges:
+        if online:
+            code = "edges_failed"
     except Exception:
-        _progress(active=False, stage="Import failed", error=(
-            "Check the public file availability, sizes, network and free space." if validated[2] is None else _INVALID))
+        pass
     finally:
-        if owner is not None:
-            os.close(owner)
+        try:
+            with _LOCK:
+                _finish_locked(code, key)
+        finally:
+            if owner is not None:
+                os.close(owner)
 
 
 def _open(path):
@@ -785,7 +864,7 @@ def _launch(body, validated):
             threading.Thread(target=_worker, args=(body["release"],validated,owner), daemon=True).start()
         except RuntimeError:
             os.close(owner)
-            _JOB.update(active=False, stage="Import failed")
+            _finish_locked("download_failed" if validated[2] is None else "scan_failed")
             raise HTTPException(503,"Could not start a local scan.") from None
     return _response(_status())
 
@@ -817,7 +896,7 @@ def discard(body:dict):
                 if root.exists() and not any(root.iterdir()):
                     root.rmdir()
                 _JOB.clear()
-                _JOB.update(active=False,stage="Saved transfer discarded")
+                _finish_locked("discarded")
             finally:
                 os.close(owner)
         except (OSError, ValueError):

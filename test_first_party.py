@@ -32,6 +32,16 @@ def ga4_report(body, index):
              row("getpurelabs.com", "referral"), row("google.com", "organic"),
              row("gemini.google.com", "cpc"), row("(direct)", "(none)")]
             if dims else [row(sessions=100 if index == 0 else 75)])
+    if dims == [{"name": "landingPage"}]:
+        rows = [row("/"), row("/research-documentation", sessions=8 - index),
+                row("/research-library/study-design"), row("/research-tools/preview"),
+                row("/research-documentation?secret=abc"), row("/research-glossary/users"),
+                row("/research-tools/private-record"), row("/research-glossary/id-123456"),
+                row("/research-tools/percent/"), row("/research-tools/%20"), row("/login"),
+                row("//other.test/"), row("(not set)")]
+        if not index:
+            rows.append(row("/research-documentation/report-traceability"))
+            rows[-1]["metricValues"][-1]["value"] = "0"
     return dict(dimensionHeaders=dims, metricHeaders=body["metrics"], rows=rows,
                 metadata={"subjectToThresholding": True})
 
@@ -91,11 +101,11 @@ class FirstPartyTests(unittest.TestCase):
         status = self.run_mock()
         self.assertEqual(status["synced"], ["gsc", "ga4"])
         self.assertEqual(self.db.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(len(self.calls), 13)
+        self.assertEqual(len(self.calls), 15)
         self.assertEqual(self.calls[0][0], "https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Agetpurelabs.com")
         self.assertEqual(self.calls[1][1]["dataState"], "final")
         self.assertEqual(self.calls[1][1]["aggregationType"], "byPage")
-        body = self.calls[-1][1]
+        body = self.calls[-3][1]
         self.assertEqual([f["filter"]["inListFilter"]["values"] for f in
                           body["dimensionFilter"]["andGroup"]["expressions"]],
                          [["178"], ["getpurelabs.com", "www.getpurelabs.com"]])
@@ -116,9 +126,63 @@ class FirstPartyTests(unittest.TestCase):
         self.assertIsNone(data["pages"][1]["change_clicks"])
         self.assertIn("thresholded", json.dumps(data))
         self.assertNotIn(GA4, json.dumps(data))
-        for term in [str(self.key), "private@example.com", "checkout", "evil.test/"]:
+        for term in [str(self.key), "private@example.com", "checkout", "evil.test/", "secret=abc",
+                     "/users", "preview", "private-record", "id-123456", "percent/", "%20", "other.test"]:
             self.assertNotIn(term, json.dumps(data))
             self.assertFalse(term.encode() in self.db.read_bytes())
+
+    def test_landing_pages_are_separate_exact_paths_in_each_window(self):
+        self.assertTrue(self.run_mock()["ok"])
+        rows = fp.snapshot()["landing_pages"]
+        self.assertEqual(len(rows), 7)
+        for index, (_, body) in enumerate(self.calls[-2:]):
+            self.assertEqual(body["dateRanges"], [self.windows[index]])
+            self.assertEqual(body["dimensions"], [{"name": "landingPage"}])
+            filters = {f["filter"]["fieldName"]: f["filter"]
+                       for f in body["dimensionFilter"]["andGroup"]["expressions"]}
+            self.assertEqual(filters["streamId"]["inListFilter"]["values"], ["178"])
+            self.assertEqual(filters["hostName"]["inListFilter"]["values"], ["getpurelabs.com"])
+            self.assertEqual(filters["landingPage"]["stringFilter"]["matchType"], "FULL_REGEXP")
+            self.assertIn(dict(url=PAGE, **self.windows[index], sessions=8 - index,
+                               engaged_sessions=2, key_events=1.5), rows)
+        self.assertEqual([r["key_events"] for r in rows if r["url"] == OTHER], [0])
+        self.assertEqual({r["url"] for r in rows}, {PAGE, OTHER, fp._ROOT,
+                                                   fp._ROOT + "research-library/study-design"})
+
+    def test_optional_page_failure_does_not_block_totals_or_save_partial_data(self):
+        def incompatible(url, body=None):
+            if body and body["dimensions"] == [{"name": "landingPage"}]:
+                if body["dateRanges"] == [self.windows[0]]:
+                    raise RuntimeError("incompatible hostName and landingPage, secret request")
+                result = self.fetch(url, body)
+                result["rows"][-1]["metricValues"] = []
+                return result
+            return self.fetch(url, body)
+
+        with patch.object(fp, "_connect", return_value=incompatible):
+            status = asyncio.run(fp.sync())
+        self.assertEqual(status["synced"], ["gsc", "ga4"])
+        snap = fp.snapshot()
+        self.assertEqual(snap["landing_pages"], [])
+        self.assertIn("landing pages unavailable", str(snap["notes"]))
+        self.assertEqual(snap["metrics"]["sessions"], 100)
+        self.assertEqual(len(snap["referrals"]), 6)
+        self.assertNotIn("secret request", str((status, snap)))
+        self.assertNotIn(b"secret request", self.db.read_bytes())
+
+    def test_landing_page_limit_applies_independently_to_each_window(self):
+        def many(url, body=None):
+            result = self.fetch(url, body)
+            if body and body["dimensions"] == [{"name": "landingPage"}]:
+                row = result["rows"][0]
+                result["rows"] = [dict(row, dimensionValues=[{"value": f"/research-tools/guide-{n}"}])
+                                  for n in range(501)]
+            return result
+
+        data = fp._ga4(many, GA4, self.windows)
+        for window in self.windows:
+            rows = [row for row in data["landing_pages"] if row["startDate"] == window["startDate"]]
+            self.assertEqual(len(rows), 500)
 
     def test_adjacent_windows(self):
         current, prior = self.windows
@@ -166,6 +230,7 @@ class FirstPartyTests(unittest.TestCase):
         self.assertNotIn("clicks", snap["metrics"])
         self.assertNotIn("sessions", snap["metrics"])
         self.assertIsNone(snap["metrics"]["ai_referral_sessions"])
+        self.assertEqual(snap["landing_pages"], [])
         self.assertIn("unmeasured", snap["summary"])
 
     def test_partial_failure_retains_verified_cache_and_redacts_errors(self):

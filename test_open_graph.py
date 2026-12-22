@@ -190,7 +190,11 @@ class DomainGraph(unittest.TestCase):
                 graph._CANCEL.clear()
                 graph._worker(graph._DEFAULT,graph._validate(self.body,online=True))
                 self.assertEqual(graph._status()["stage"],"Cancelled" if case=="cancel" else "Import failed")
-                self.assertFalse(list(graph._folder().iterdir()))
+                if case == "wrong rows":
+                    self.assertEqual(graph._resume_bytes(),len(data))
+                    self.assertFalse((graph._staging()/e.name).exists())
+                else:
+                    self.assertFalse(list(graph._folder().iterdir()))
 
     def resumable_fixture(self, callback):
         """Use tiny ranges and the production integrity and consent checks."""
@@ -257,6 +261,100 @@ class DomainGraph(unittest.TestCase):
             self.assertEqual(path.read_bytes(),payloads[path.name])
             self.assertEqual(path.lstat().st_nlink,1)
         self.assertEqual(graph.snapshot()["metrics"]["edges"],8)
+
+    def restart(self):
+        graph._JOB.clear()
+        graph._JOB.update(active=False, stage="Idle")
+        return self.client.post("/open_graph/status",json={}).json()
+
+    def test_second_file_failure_keeps_only_complete_first_checkpoint(self):
+        import httpx
+        def provider(request,data,n):
+            if n==2:
+                return self.part(data,short=True)
+            if n==3:
+                self.assertEqual(request.headers["range"],"bytes=16-")
+                return self.part(data,start=16,etag='"wrong"')
+            if n==4:
+                return httpx.Response(403)
+            if n==5:
+                return self.part(data[:-4])
+            if n==6:
+                return self.part(gzip.compress(b"1\t0\n"))
+            return self.part(data)
+        paths,payloads,calls=self.resumable_fixture(provider)
+        self.assertEqual(self.transfer()["stage"],"Download interrupted")
+        self.assertEqual(self.restart()["stage"],"Download interrupted")
+        for n in range(3,7):
+            with self.subTest(request=n):
+                state=self.transfer()
+                self.assertEqual(state["stage"],"Import failed")
+                self.assertEqual(len(calls),n)
+                self.assertEqual(state["saved_bytes"],len(payloads[paths[0].name]))
+                self.assertFalse((graph._staging()/paths[1].name).exists())
+                self.assertTrue(all(not p.exists() for p in paths))
+                self.assertEqual(self.restart()["error"],state["error"])
+        success=self.transfer()
+        self.assertEqual(success["stage"],"Complete",success)
+        restored=self.restart()
+        self.assertEqual(restored["run_id"],success["run_id"])
+        self.assertNotIn("error",restored)
+        self.assertEqual([r.url.path.split("/")[-1] for r in calls],
+                         [paths[0].name]+[paths[1].name]*6)
+
+    def test_corrupt_complete_vertices_are_discarded_before_more_requests(self):
+        def provider(request,data,n):
+            return self.part(data,short=n==2)
+        paths,payloads,calls=self.resumable_fixture(provider)
+        self.assertEqual(self.transfer()["stage"],"Download interrupted")
+        first=graph._staging()/paths[0].name
+        with first.open("r+b") as stream:
+            stream.seek(9)
+            stream.write(b"corrupt")
+        state=self.transfer()
+        self.assertEqual(state["stage"],"Import failed")
+        self.assertEqual(state["saved_bytes"],0)
+        self.assertFalse(graph._staging().exists())
+        self.assertEqual(len(calls),2)
+        self.assertEqual(self.transfer()["stage"],"Complete")
+
+    def test_corrupt_vertices_content_never_reused_even_with_valid_digest(self):
+        def provider(request,data,n):
+            return self.part(data[:-4] if n==1 else data)
+        paths,payloads,calls=self.resumable_fixture(provider)
+        self.assertEqual(self.transfer()["stage"],"Import failed")
+        self.assertEqual(self.restart()["saved_bytes"],0)
+        self.assertFalse(graph._staging().exists())
+        self.assertEqual(self.transfer()["stage"],"Complete")
+        self.assertEqual(len(calls),4)
+
+    def test_failed_scan_survives_restart_without_secrets_or_untrusted_fields(self):
+        self.files()
+        validated=graph._validate(self.body)
+        with patch.object(graph,"_scan",side_effect=ValueError("private file or token")):
+            graph._worker(graph._DEFAULT,validated)
+        path=store.ROOT/"graph-last-job.json"
+        self.assertEqual(path.stat().st_mode & 0o777,0o600)
+        record=graph._record(path)
+        self.assertEqual(set(record),{"outcome","finished_at"})
+        self.assertNotIn("private",path.read_text())
+        self.assertNotIn(self.body["domain"],path.read_text())
+        graph._save_record(path,record | dict(active=True,error="private",run_id="private"))
+        state=self.restart()
+        self.assertFalse(state["active"])
+        self.assertEqual(state["stage"],"Import failed")
+        self.assertEqual(state["error"],graph._INVALID)
+        self.assertNotIn("private",str(state))
+        graph._save_record(path,{"outcome":"private","finished_at":1})
+        self.assertEqual(self.restart()["stage"],"Idle")
+        path.unlink()
+        outside=store.ROOT/"outside"
+        outside.write_text("unchanged")
+        path.symlink_to(outside)
+        graph._worker(graph._DEFAULT,validated)
+        self.assertEqual(graph._status()["stage"],"Complete")
+        self.assertEqual(outside.read_text(),"unchanged")
+        self.assertEqual(self.restart()["stage"],"Idle")
 
     def test_full_replacement_restarts_at_zero(self):
         def provider(request,data,n):
