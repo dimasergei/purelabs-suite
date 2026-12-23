@@ -1,5 +1,7 @@
 """Exercise team policy against isolated local routes and temporary storage."""
 import io
+import hashlib
+import json
 import tempfile
 import unittest
 import warnings
@@ -104,6 +106,63 @@ class TeamAccess(unittest.IsolatedAsyncioTestCase):
         del self.client.headers["origin"]
         self.assertEqual((await self.client.post("/jobs")).status_code,403)
         self.assertEqual((await self.client.get("/jobs",headers={"host":"evil.com"})).status_code,400)
+
+    async def test_native_companion_scoped_credential(self):
+        path = self.path / ".pure-studio" / "suite-auth.json"
+        with patch.object(team, "_native_file", lambda:path):
+            header = {"Authorization":"PureStudioNative " + "A"*43}
+            self.assertEqual((await self.client.get("/openapi.json", headers=header)).status_code,401)
+            self.setup()
+            with self.assertRaises(ValueError):
+                team._native_enable(False)
+            self.assertFalse(path.exists())
+            team._native_enable(True)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+            payload = json.loads(path.read_text())
+            self.assertEqual(set(payload), {"scheme","token"})
+            self.assertEqual(payload["scheme"], "PureStudioNative")
+            token = payload["token"]
+            self.assertRegex(token, r"^[A-Za-z0-9_-]{43}$")
+            with team._database() as db:
+                value = db.execute("SELECT config FROM services WHERE service='native-v1'").fetchone()[0]
+                self.assertEqual(value, hashlib.sha256(token.encode("ascii")).digest())
+            header["Authorization"] = "PureStudioNative " + token
+            self.assertEqual((await self.client.get("/openapi.json", headers=header)).status_code,200)
+            response = await self.client.get("/api/audit/42/page",headers=header)
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.json(), {"name":"dimitri","role":"owner","denied":[],"native":True})
+            self.assertEqual((await self.client.post("/api/intelligence/command",headers=header,json={})).status_code,200)
+            self.assertEqual((await self.client.post("/api/intelligence/command",headers=header|{"origin":"null"},json={})).status_code,403)
+            for headers in (header|{"sec-fetch-site":"cross-site"},header|{"sec-fetch-site":"same-site"},
+                            header|{"origin":"http://localhost:9999"}):
+                self.assertEqual((await self.client.get("/openapi.json",headers=headers)).status_code,403)
+            # No forwarding headers or encoded aliases confer local authority.
+            remote = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app,client=("192.0.2.1",5555)),
+                                       base_url=ORIGIN,headers={"origin":ORIGIN})
+            self.addAsyncCleanup(remote.aclose)
+            self.assertEqual((await remote.get("/openapi.json",headers=header|{"X-Forwarded-For":"127.0.0.1"})).status_code,403)
+            self.assertEqual((await self.client.get("/api/audit/%34%32/page",headers=header)).status_code,403)
+            for method, endpoint in (("GET","/api/intelligence"),("GET","/api/private-audit"),("GET",AUTH),
+                                     ("GET","/api/settings/wordpress/callback"),("GET","/api/audit/42/rendering"),
+                                     ("GET","/api/audit/42/export.csv"),("POST","/api/settings"),
+                                     ("POST","/jobs"),("POST","/api/audit/42/retry-rendering")):
+                self.assertEqual((await self.client.request(method,endpoint,headers=header)).status_code,403,(method,endpoint))
+            await self.login()
+            # A valid browser cookie is not a fallback for invalid Native authorization.
+            self.assertEqual((await self.client.get("/api/audit/42/page",headers={"Authorization":"PureStudioNative "+"Z"*43})).status_code,401)
+            self.assertEqual((await self.client.get("/api/audit/42/page")).status_code,200)
+            self.assertNotIn("native",(await self.client.get("/api/audit/42/page")).json())
+            self.assertEqual((await self.client.get("/api/intelligence")).status_code,200)
+            with team._database() as db:
+                events = list(db.execute("SELECT actor,action,subject FROM events"))
+                self.assertTrue(any(row[0]=="dimitri" and row[1]=="Native GET" for row in events))
+                self.assertNotIn(token,repr([tuple(row) for row in events]))
+                self.assertTrue(team.team_audit.verify(db,team._folder()))
+            team._native_disable()
+            self.assertFalse(path.exists())
+            self.assertEqual((await self.client.get("/openapi.json",headers=header)).status_code,401)
+            self.assertEqual((await self.client.get("/api/intelligence")).status_code,200)
 
     async def test_installer_and_login_redirect(self):
         self.setup()
