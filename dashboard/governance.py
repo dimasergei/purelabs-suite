@@ -200,7 +200,7 @@ def provision(command, name, password, role=None):
 
 
 _NATIVE_SCHEME = "PureStudioNative"
-_NATIVE_SERVICE = "native-v1"
+_NATIVE_SERVICES = {1: "native-v1", 2: "native-v2"}
 
 
 def _native_file():
@@ -227,10 +227,10 @@ def _native_file_check(path):
     return True
 
 
-def _native_enable(confirmed):
+def _native_enable(confirmed, scope=1):
     """Trusted local OS owner CLI, never an HTTP operation or printed token."""
-    if confirmed is not True:
-        raise ValueError("Explicitly confirm enabling the scoped Native Companion service.")
+    if confirmed is not True or scope not in _NATIVE_SERVICES:
+        raise ValueError("Explicitly confirm a supported Native Companion scope.")
     if _WORKSPACE:
         raise ValueError("Native Companion is available only for the primary workspace.")
     folder = _native_directory()
@@ -248,9 +248,10 @@ def _native_enable(confirmed):
         # Store only the digest. Replace inside the DB transaction: a crash can
         # leave an unusable credential but cannot silently confer access.
         with _database() as db:
-            db.execute("INSERT OR REPLACE INTO services VALUES(?,?)",
-                       (_NATIVE_SERVICE, hashlib.sha256(value.encode("ascii")).digest()))
-            _log(db, "terminal", "Enabled scoped Native Companion")
+            db.execute("DELETE FROM services WHERE service IN (?,?)", tuple(_NATIVE_SERVICES.values()))
+            db.execute("INSERT INTO services VALUES(?,?)",
+                       (_NATIVE_SERVICES[scope], hashlib.sha256(value.encode("ascii")).digest()))
+            _log(db, "terminal", "Enabled scoped Native Companion v" + str(scope))
             os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -260,7 +261,7 @@ def _native_disable():
     if _WORKSPACE:
         raise ValueError("Native Companion is available only for the primary workspace.")
     with _database() as db:
-        db.execute("DELETE FROM services WHERE service=?", (_NATIVE_SERVICE,))
+        db.execute("DELETE FROM services WHERE service IN (?,?)", tuple(_NATIVE_SERVICES.values()))
         _log(db, "terminal", "Revoked scoped Native Companion")
     path = _native_file()
     # The database credential is revoked even if protected file cleanup fails.
@@ -298,12 +299,18 @@ def _check_native(method, path, digest):
     if digest is None:
         return None
     with _database() as db:
-        grant = db.execute("SELECT config FROM services WHERE service=?", (_NATIVE_SERVICE,)).fetchone()
+        grants = {r["service"]: r["config"] for r in db.execute("SELECT service,config FROM services WHERE service IN (?,?)", tuple(_NATIVE_SERVICES.values()))}
         owner = db.execute("SELECT name FROM members WHERE role='owner' AND enabled=1").fetchone()
-        stored = grant[0] if grant and isinstance(grant[0], bytes) else bytes(32)
-        if not hmac.compare_digest(stored, digest) or not grant or not owner:
+        # Match both supported digest slots; no server update escalates an existing v1 grant.
+        scope = None
+        for version, service in _NATIVE_SERVICES.items():
+            value = grants.get(service)
+            matched = hmac.compare_digest(value if isinstance(value, bytes) else bytes(32), digest)
+            if matched and isinstance(value, bytes):
+                scope = version
+        if scope is None or not owner:
             return None
-        if not native_scope.permitted(method, path):
+        if not native_scope.permitted(method, path, scope):
             _log(db, owner["name"], "Native access denied", _category(path), 403)
             return False
         return dict(name=owner["name"], role="owner", denied=[], native=True)
@@ -782,6 +789,8 @@ def main():
         commands.add_parser(action)
     native = commands.add_parser("native-enable")
     native.add_argument("--confirm", action="store_true", required=True)
+    native.add_argument("--scope", type=int, choices=tuple(_NATIVE_SERVICES), default=1,
+                        help="v1 reports/audits; v2 additionally enables reviewed workflow methods")
     for action in ("link", "unlink"):
         cmd = commands.add_parser(action)
         cmd.add_argument("name")
@@ -792,7 +801,7 @@ def main():
         try:
             credential = None
             if args.command == "native-enable":
-                _native_enable(args.confirm)
+                _native_enable(args.confirm, args.scope)
             elif args.command == "native-disable":
                 _native_disable()
             elif args.command == "scim":

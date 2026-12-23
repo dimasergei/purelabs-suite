@@ -164,6 +164,37 @@ class TeamAccess(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.get("/openapi.json",headers=header)).status_code,401)
             self.assertEqual((await self.client.get("/api/intelligence")).status_code,200)
 
+    async def test_native_v2_explicit_upgrade_and_revocation(self):
+        path = self.path / ".pure-studio" / "suite-auth.json"
+        with patch.object(team, "_native_file", lambda: path):
+            self.setup()
+            team._native_enable(True)
+            v1 = {"Authorization": "PureStudioNative " + json.loads(path.read_text())["token"]}
+            self.assertEqual((await self.client.get("/api/intelligence", headers=v1)).status_code, 403)
+            self.assertEqual((await self.client.get("/api/audit/42/page", headers=v1)).status_code, 200)
+            with self.assertRaises(ValueError):
+                team._native_enable(True, 3)
+            team._native_enable(True, 2)
+            v2 = {"Authorization": "PureStudioNative " + json.loads(path.read_text())["token"]}
+            self.assertNotEqual(v1, v2)
+            with team._database() as db:
+                self.assertIsNone(db.execute("SELECT config FROM services WHERE service='native-v1'").fetchone())
+                self.assertIsNotNone(db.execute("SELECT config FROM services WHERE service='native-v2'").fetchone())
+            self.assertEqual((await self.client.get("/api/audit/42/page", headers=v1)).status_code, 401)
+            self.assertEqual((await self.client.get("/api/intelligence", headers=v2)).status_code, 200)
+            self.assertEqual((await self.client.post("/jobs", headers=v2, json={})).status_code, 200)
+            self.assertEqual((await self.client.post("/api/audit/42/retry-rendering", headers=v2, json={})).status_code, 200)
+            self.assertEqual((await self.client.get("/api/audit/42/rendering", headers=v2)).status_code, 200)
+            for method, route in (("GET", AUTH), ("GET", "/api/private-audit"), ("POST", "/api/settings"),
+                                  ("POST", "/api/intelligence/public_rank/import"), ("POST", "/api/intelligence/lab/import"),
+                                  ("GET", "/api/audit/%34%32/rendering"), ("POST", "/api/campaigns/42/delete"),
+                                  ("POST", "/api/intelligence/market_answers/unknown")):
+                self.assertEqual((await self.client.request(method, route, headers=v2)).status_code, 403, (method, route))
+            self.assertEqual((await self.client.get("/api/intelligence", headers=v2 | {"origin": "null"})).status_code, 403)
+            team._native_disable()
+            self.assertFalse(path.exists())
+            self.assertEqual((await self.client.get("/api/intelligence", headers=v2)).status_code, 401)
+
     async def test_installer_and_login_redirect(self):
         self.setup()
         self.assertEqual((await self.client.get("/intelligence")).status_code,200)
