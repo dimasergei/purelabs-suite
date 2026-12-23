@@ -11,6 +11,7 @@ import asyncio
 import getpass
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -28,7 +29,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from seo_engine import store
-from dashboard import team_audit, team_oidc, team_scim
+from dashboard import native_scope, team_audit, team_oidc, team_scim
 
 router = APIRouter()
 _WORKSPACE = os.environ.get("PURESTUDIO_WORKSPACE", "")
@@ -198,6 +199,116 @@ def provision(command, name, password, role=None):
             raise ValueError("Choose a supported action and role.")
 
 
+_NATIVE_SCHEME = "PureStudioNative"
+_NATIVE_SERVICE = "native-v1"
+
+
+def _native_file():
+    return Path.home() / ".pure-studio" / "suite-auth.json"
+
+
+def _native_directory():
+    folder = _native_file().parent
+    folder.mkdir(mode=0o700, exist_ok=True)
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise OSError("Check the private Companion directory permissions.")
+    return folder
+
+
+def _native_file_check(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600):
+        raise OSError("Check the native credential file permissions.")
+    return True
+
+
+def _native_enable(confirmed):
+    """Trusted local OS owner CLI, never an HTTP operation or printed token."""
+    if confirmed is not True:
+        raise ValueError("Explicitly confirm enabling the scoped Native Companion service.")
+    if _WORKSPACE:
+        raise ValueError("Native Companion is available only for the primary workspace.")
+    folder = _native_directory()
+    path = _native_file()
+    _native_file_check(path)
+    value = secrets.token_urlsafe(32)
+    temporary = folder / (".suite-auth-" + secrets.token_hex(16))
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as output:
+            os.fchmod(output.fileno(), 0o600)
+            json.dump({"scheme": _NATIVE_SCHEME, "token": value}, output, separators=(",", ":"))
+            output.flush()
+            os.fsync(output.fileno())
+        # Store only the digest. Replace inside the DB transaction: a crash can
+        # leave an unusable credential but cannot silently confer access.
+        with _database() as db:
+            db.execute("INSERT OR REPLACE INTO services VALUES(?,?)",
+                       (_NATIVE_SERVICE, hashlib.sha256(value.encode("ascii")).digest()))
+            _log(db, "terminal", "Enabled scoped Native Companion")
+            os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _native_disable():
+    if _WORKSPACE:
+        raise ValueError("Native Companion is available only for the primary workspace.")
+    with _database() as db:
+        db.execute("DELETE FROM services WHERE service=?", (_NATIVE_SERVICE,))
+        _log(db, "terminal", "Revoked scoped Native Companion")
+    path = _native_file()
+    # The database credential is revoked even if protected file cleanup fails.
+    if path.parent.exists():
+        _native_directory()
+        if _native_file_check(path):
+            path.unlink()
+
+
+def _native_header(request):
+    headers = request.headers.getlist("authorization")
+    detected = any(v.strip().split(None, 1)[0].casefold() == _NATIVE_SCHEME.casefold()
+                   for v in headers if v.strip())
+    if not detected:
+        return False, None
+    match = (re.fullmatch(r"PureStudioNative ([A-Za-z0-9_-]{43})", headers[0], flags=re.I)
+             if len(headers) == 1 else None)
+    return True, hashlib.sha256(match.group(1).encode("ascii")).digest() if match else None
+
+
+def _native_client(request):
+    # Never accept forwarded IP or identity headers, encoded route aliases, or
+    # cross-origin browser requests from another localhost application.
+    try:
+        client = request.client
+        origin = request.headers.getlist("origin")
+        return bool(client and ipaddress.ip_address(client.host).is_loopback
+                    and request.scope.get("raw_path") == request.url.path.encode("ascii")
+                    and origin in ([], [str(request.base_url).rstrip("/")]))
+    except (ValueError, UnicodeError):
+        return False
+
+
+def _check_native(method, path, digest):
+    if digest is None:
+        return None
+    with _database() as db:
+        grant = db.execute("SELECT config FROM services WHERE service=?", (_NATIVE_SERVICE,)).fetchone()
+        owner = db.execute("SELECT name FROM members WHERE role='owner' AND enabled=1").fetchone()
+        stored = grant[0] if grant and isinstance(grant[0], bytes) else bytes(32)
+        if not hmac.compare_digest(stored, digest) or not grant or not owner:
+            return None
+        if not native_scope.permitted(method, path):
+            _log(db, owner["name"], "Native access denied", _category(path), 403)
+            return False
+        return dict(name=owner["name"], role="owner", denied=[], native=True)
+
+
 def _session_hash(request):
     value = request.cookies.get(_COOKIE, "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
@@ -342,7 +453,8 @@ class AccessGuard(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         method, path = request.method, request.url.path
         readonly = method in _HEAD
-        if readonly and (path in _ASSETS or path == "/governance"):
+        native, native_digest = _native_header(request)
+        if readonly and not native and (path in _ASSETS or path == "/governance"):
             return await call_next(request)
         try:
             enabled = _enabled()
@@ -351,35 +463,41 @@ class AccessGuard(BaseHTTPMiddleware):
         scim = path == team_scim.BASE or path.startswith(team_scim.BASE + "/")
         oidc = path in {team_oidc.START, team_oidc.CALLBACK}
         if not enabled:
+            if native:
+                return _error("Native Companion access is not configured.", 401)
             if _WORKSPACE:
                 return _error("Workspace owner setup required.", 503)
             if scim or oidc:
                 return _error("Team access required.", 404)
             return await call_next(request)
-        if scim:
+        if scim and not native:
             return await team_scim.handle(request)
-        if path == team_oidc.CALLBACK and method == "GET":
+        if not native and path == team_oidc.CALLBACK and method == "GET":
             return await team_oidc.handle(request)
         sites = request.headers.getlist("sec-fetch-site")
-        if (sites == ["cross-site"] and path in _LANDINGS and _document(request)
+        if (not native and sites == ["cross-site"] and path in _LANDINGS and _document(request)
                 and request.headers.getlist("sec-fetch-mode") == ["navigate"]):
             return _gate()
         # Required even if the browser sends a SameSite cookie from a different port.
         if (sites not in ([], ["none"], ["same-origin"])
                 or (not readonly and request.headers.getlist("origin") != [str(request.base_url).rstrip("/")])):
             return _error("Use the local dashboard.", 403)
-        if oidc:
+        if native and not _native_client(request):
+            return _error("Use the local Native Companion.", 403)
+        if oidc and not native:
             return await team_oidc.handle(request)
-        if (path == _ACCESS and readonly) or (path == _LOGIN and method == "POST"):
+        if not native and ((path == _ACCESS and readonly) or (path == _LOGIN and method == "POST")):
             return await call_next(request)
-        if readonly and path in _STATIC and request.headers.get("sec-fetch-dest") not in {"document", "iframe"}:
+        if readonly and not native and path in _STATIC and request.headers.get("sec-fetch-dest") not in {"document", "iframe"}:
             # The installer verifies static files byte for byte. They contain no report data.
             return await call_next(request)
         try:
-            who = await asyncio.to_thread(_check, method, path, _session_hash(request))
+            who = await asyncio.to_thread(_check_native, method, path, native_digest) if native else await asyncio.to_thread(_check, method, path, _session_hash(request))
             if who is False:
                 return _error("Your role cannot perform this action.", 403)
             if who is None:
+                if native:
+                    return _error("Native Companion authorization required.", 401)
                 if path in _STATIC and _document(request):
                     return _gate()
                 if path == "/api/autopilot" and method == "GET" and not request.headers.get("sec-fetch-mode"):
@@ -390,12 +508,12 @@ class AccessGuard(BaseHTTPMiddleware):
         request.state.identity = who
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
-        if (not readonly or path == _REPORT or path.startswith(("/api/audit/", "/api/private-audit/",
+        if (native or not readonly or path == _REPORT or path.startswith(("/api/audit/", "/api/private-audit/",
                 _REPORT+"/delivery/")) or path == _ACCESS + "/audit.json"):
             # Route templates only. Never retain arbitrary URLs, query strings or request bodies.
             route = getattr(request.scope.get("route"), "path", None) or _category(path)
             try:
-                await asyncio.to_thread(_receipt, who["name"], method, route, response.status_code)
+                await asyncio.to_thread(_receipt, who["name"], "Native " + method if native else method, route, response.status_code)
             except (OSError, sqlite3.Error):
                 # Do not suggest retrying a write already applied by the endpoint.
                 response.headers["X-PureStudio-Log"] = "unavailable"
@@ -660,8 +778,10 @@ def main():
     provider.add_argument("issuer")
     provider.add_argument("client")
     provider.add_argument("--origin", default="http://localhost:8000")
-    for action in ("scim", "scim-off", "oidc-off", "audit"):
+    for action in ("scim", "scim-off", "oidc-off", "audit", "native-disable"):
         commands.add_parser(action)
+    native = commands.add_parser("native-enable")
+    native.add_argument("--confirm", action="store_true", required=True)
     for action in ("link", "unlink"):
         cmd = commands.add_parser(action)
         cmd.add_argument("name")
@@ -671,13 +791,18 @@ def main():
     if args.command not in ("setup","add","reset"):
         try:
             credential = None
-            if args.command == "scim":
+            if args.command == "native-enable":
+                _native_enable(args.confirm)
+            elif args.command == "native-disable":
+                _native_disable()
+            elif args.command == "scim":
                 if not sys.stdin.isatty():
                     parser.error("Use an interactive terminal.")
                 with warnings.catch_warnings():
                     warnings.simplefilter("error", getpass.GetPassWarning)
                     credential = getpass.getpass("SCIM base64url credential (hidden): ")
-            configure_service(args.command, args, credential)
+            if args.command not in ("native-enable", "native-disable"):
+                configure_service(args.command, args, credential)
         except ValueError as exc:
             parser.error(str(exc))
         except (KeyboardInterrupt, EOFError, getpass.GetPassWarning, OSError, sqlite3.Error):
