@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import random
 from functools import lru_cache

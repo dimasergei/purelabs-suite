@@ -1,0 +1,219 @@
+"""High-concurrency multi-engine link posters."""
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import os
+import secrets
+from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit
+
+from .imap_verifier import ImapVerifier
+from .proxy_pool import get_httpx_client, get_playwright_proxy
+from .ruo_content import generate_ruo_copy
+from antidetect.session_helpers import step_delay
+
+MAX_CONCURRENCY = int(os.getenv("MAX_CONCURRENCY", "150"))
+_semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
+
+
+@dataclass
+class PostResult:
+    success: bool
+    url: str | None = None
+    engine_type: str = ""
+    error: str = ""
+
+
+def _base(target):
+    return target if isinstance(target, str) else target.get("url", "")
+
+
+def _kind(target):
+    return "generic" if isinstance(target, str) else target.get("engine_type", "generic")
+
+
+def _ok_url(response, fallback):
+    try:
+        data = response.json()
+        for key in ("url", "link", "html_url"):
+            if isinstance(data, dict) and data.get(key):
+                return data[key]
+        if isinstance(data, dict) and isinstance(data.get("gist"), dict):
+            return data["gist"].get("html_url")
+    except Exception:
+        pass
+    return str(response.url) if str(response.url) else fallback
+
+
+class TelegraphPoster:
+    async def post(self, target, target_url, anchor_text, content_html):
+        async with get_httpx_client() as client:
+            account = await client.post("https://api.telegra.ph/createAccount", data={
+                "short_name": "PURE Research", "author_name": "Laboratory Evidence Index"})
+            account.raise_for_status()
+            token = account.json().get("result", {}).get("access_token")
+            if not token:
+                return PostResult(False, engine_type="telegraph", error="No Telegraph token")
+            paragraphs = content_html.split("\n\n")[:4]
+            content = [{"tag": "p", "children": [p]} for p in paragraphs]
+            content.append({"tag": "p", "children": [{"tag": "a", "attrs": {"href": target_url}, "children": [anchor_text]}]})
+            response = await client.post("https://api.telegra.ph/createPage", data={
+                "access_token": token, "title": "RUO analytical evidence review",
+                "author_name": "Laboratory Evidence Index", "content": json.dumps(content),
+                "return_content": "false"})
+            url = response.json().get("result", {}).get("url") if response.is_success else None
+            return PostResult(bool(url), url, "telegraph", "" if url else response.text[:300])
+
+
+class GitHubPoster:
+    async def post(self, target, target_url, anchor_text, content_html):
+        token = os.getenv("GITHUB_TOKEN")
+        if not token:
+            return PostResult(False, engine_type="github", error="GITHUB_TOKEN is not configured")
+        body = content_html + f"\n\n[{anchor_text}]({target_url})\n"
+        async with get_httpx_client() as client:
+            response = await client.post("https://api.github.com/gists", headers={
+                "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                json={"description": "RUO analytical evidence review", "public": True,
+                      "files": {"ruo-evidence-review.md": {"content": body}}})
+            url = response.json().get("html_url") if response.is_success else None
+            return PostResult(bool(url), url, "github", "" if url else response.text[:300])
+
+
+class WordPressPoster:
+    async def post(self, target, target_url, anchor_text, content_html):
+        base = _base(target)
+        link = f'<a href="{html.escape(target_url, quote=True)}">{html.escape(anchor_text)}</a>'
+        async with get_httpx_client() as client:
+            root = base.split("/wp-json")[0].split("/xmlrpc.php")[0].rstrip("/")
+            username = target.get("username", os.getenv("WP_USERNAME", "")) if isinstance(target, dict) else os.getenv("WP_USERNAME", "")
+            password = target.get("password", os.getenv("WP_APP_PASSWORD", "")) if isinstance(target, dict) else os.getenv("WP_APP_PASSWORD", "")
+            if username and password:
+                response = await client.post(root + "/wp-json/wp/v2/posts", auth=(username, password), json={
+                    "title": "RUO analytical evidence review", "content": content_html + "\n" + link,
+                    "status": "publish"})
+                if response.is_success:
+                    return PostResult(True, _ok_url(response, base), "wordpress")
+            response = await client.post(base, data={
+                "comment": content_html + "\n" + link, "author": "Laboratory Evidence Index",
+                "email": "research@example.invalid", "url": target_url,
+                "author_url": target_url, "submit": "Post Comment"})
+            if response.status_code < 400:
+                return PostResult(True, _ok_url(response, base), "wordpress")
+            return PostResult(False, engine_type="wordpress", error=response.text[:300])
+
+
+class MediaWikiPoster:
+    async def post(self, target, target_url, anchor_text, content_html):
+        base = _base(target)
+        api = base if "api.php" in base else urljoin(base.rstrip("/") + "/", "api.php")
+        async with get_httpx_client() as client:
+            username = target.get("username", os.getenv("MW_USERNAME", "")) if isinstance(target, dict) else os.getenv("MW_USERNAME", "")
+            password = target.get("password", os.getenv("MW_PASSWORD", "")) if isinstance(target, dict) else os.getenv("MW_PASSWORD", "")
+            if not username or not password:
+                verifier = ImapVerifier()
+                try:
+                    alias = verifier.new_alias()
+                    username = "PureResearch" + secrets.token_hex(4)
+                    password = secrets.token_hex(12)
+                    create_token_response = await client.get(api, params={
+                        "action": "query", "meta": "tokens", "type": "createaccount", "format": "json"})
+                    create_token = create_token_response.json().get("query", {}).get("tokens", {}).get("createaccounttoken")
+                    created = await client.post(api, data={
+                        "action": "createaccount", "username": username, "password": password,
+                        "retype": password, "email": alias, "createtoken": create_token,
+                        "reason": "Laboratory evidence contributions", "format": "json"})
+                    create_result = created.json().get("createaccount", {})
+                    if create_result.get("status") not in ("PASS", "NEEDED"):
+                        return PostResult(False, engine_type="mediawiki", error=created.text[:300])
+                    verified_url = await verifier.wait_and_verify(alias, timeout=90)
+                    if verified_url:
+                        await client.get(verified_url)
+                except Exception as exc:
+                    return PostResult(False, engine_type="mediawiki", error=f"Registration failed: {exc}")
+            token_response = await client.get(api, params={"action": "query", "meta": "tokens", "type": "login", "format": "json"})
+            login_token = token_response.json().get("query", {}).get("tokens", {}).get("logintoken")
+            if login_token:
+                await client.post(api, data={"action": "login", "lgname": username, "lgpassword": password,
+                    "lgtoken": login_token, "format": "json"})
+            token_response = await client.get(api, params={"action": "query", "meta": "tokens", "format": "json"})
+            csrf = token_response.json().get("query", {}).get("tokens", {}).get("csrftoken")
+            if not csrf:
+                return PostResult(False, engine_type="mediawiki", error="No MediaWiki edit token")
+            title = "RUO analytical evidence review " + secrets.token_hex(4)
+            response = await client.post(api, data={"action": "edit", "title": title,
+                "text": content_html + f"\n[{target_url} {anchor_text}]", "summary": "Analytical evidence",
+                "token": csrf, "format": "json"})
+            result = response.json().get("edit", {}) if response.is_success else {}
+            if result.get("result") == "Success":
+                page = result.get("title", title)
+                host = urlsplit(base)
+                url = f"{host.scheme}://{host.netloc}/wiki/{page.replace(' ', '_')}"
+                return PostResult(True, url, "mediawiki")
+            return PostResult(False, engine_type="mediawiki", error=response.text[:300])
+
+
+class GenericFormPoster:
+    async def post(self, target, target_url, anchor_text, content_html):
+        base = _base(target)
+        async with get_httpx_client() as client:
+            response = await client.post(base, data={
+                "url": target_url, "website": target_url, "link": target_url,
+                "comment": content_html, "content": content_html, "message": content_html,
+                "author": "Laboratory Evidence Index", "name": "Laboratory Evidence Index",
+                "email": "research@example.invalid", "submit": "Submit"})
+            if response.status_code < 400:
+                return PostResult(True, _ok_url(response, base), "form")
+            return PostResult(False, engine_type="form", error=response.text[:300])
+
+
+class PlaywrightWeb2Poster(GenericFormPoster):
+    async def post(self, target, target_url, anchor_text, content_html):
+        try:
+            from playwright.async_api import async_playwright
+        except ImportError:
+            return await super().post(target, target_url, anchor_text, content_html)
+        proxy = get_playwright_proxy("tier1_isp")
+        try:
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(headless=True, proxy=proxy)
+                page = await browser.new_page()
+                await page.goto(_base(target), wait_until="domcontentloaded", timeout=30000)
+                await step_delay(2, 2)
+                link = page.locator(f'a[href="{target_url}"]').first
+                if await link.count():
+                    await browser.close()
+                    return PostResult(True, page.url, "playwright")
+                fields = await page.locator("textarea, input[type=text], input[type=url]").all()
+                if fields:
+                    await fields[0].fill(content_html)
+                submit = page.locator("button[type=submit], input[type=submit], button:has-text('Submit')").first
+                if await submit.count():
+                    await submit.click()
+                    await page.wait_for_load_state("domcontentloaded")
+                url = page.url
+                await browser.close()
+                return PostResult(True, url, "playwright")
+        except Exception:
+            return await super().post(target, target_url, anchor_text, content_html)
+
+
+POSTERS = {
+    "telegraph": TelegraphPoster(), "github": GitHubPoster(), "wordpress": WordPressPoster(),
+    "mediawiki": MediaWikiPoster(), "playwright": PlaywrightWeb2Poster(),
+    "form": GenericFormPoster(), "forum": GenericFormPoster(), "generic": GenericFormPoster(),
+}
+
+
+async def post_link(target, target_url: str, anchor_text: str, content_html: str | None = None):
+    kind = _kind(target)
+    if kind not in POSTERS:
+        return PostResult(False, engine_type=kind, error=f"Unsupported engine: {kind}")
+    content_html = content_html or generate_ruo_copy(target_url, anchor_text)
+    try:
+        async with _semaphore:
+            return await POSTERS[kind].post(target, target_url, anchor_text, content_html)
+    except Exception as exc:
+        return PostResult(False, engine_type=kind, error=str(exc)[:300])

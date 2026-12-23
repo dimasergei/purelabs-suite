@@ -1,0 +1,21 @@
+[Unit]
+Description=PURE tiered backlink and parasite SEO engine
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/purelabs-suite
+EnvironmentFile=-/opt/purelabs-suite/.env
+ExecStart=/opt/purelabs-suite/.venv/bin/python /opt/purelabs-suite/run_headless.py
+Restart=always
+RestartSec=10
+User=purelabs
+Group=purelabs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/purelabs-suite/autopilot/data /opt/purelabs-suite/seo_engine/data
+
+[Install]
+WantedBy=multi-user.target

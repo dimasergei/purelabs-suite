@@ -1,0 +1,248 @@
+"""SQLite-backed Tier 1 → Tier 2 → Tier 3 link-chaining state machine."""
+from __future__ import annotations
+
+import asyncio
+import os
+from collections import Counter
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import aiosqlite
+from bs4 import BeautifulSoup
+
+from seo_engine.api_posters import post_link
+from seo_engine.indexing import submit_url
+from seo_engine.footprint_harvester import list_targets
+from seo_engine.proxy_pool import get_httpx_client
+
+DB_PATH = Path(os.getenv("TIER_QUEUE_DB_PATH", Path(__file__).parent / "data" / "tier_queue.db"))
+PRIMARY_TARGETS = ("https://getpurelabs.com/", "https://getpurelabs.com/#coas")
+BRAND_ANCHORS = ("getpurelabs.com", "PURE")
+PARTIAL_ANCHORS = ("third-party HPLC COA", "RUO peptide testing")
+TIER_ENGINES = {
+    1: ("telegraph", "github", "playwright", "wordpress"),
+    2: ("mediawiki", "wordpress", "telegraph", "github"),
+    3: ("wordpress", "form", "forum"),
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tier INTEGER NOT NULL,
+    target_url TEXT NOT NULL,
+    engine_type TEXT NOT NULL,
+    destination_url TEXT,
+    anchor_text TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    parent_id INTEGER,
+    attempts INTEGER DEFAULT 0,
+    error TEXT DEFAULT '',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    posted_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status,tier);
+CREATE INDEX IF NOT EXISTS idx_jobs_parent ON jobs(parent_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_tier1_unique ON jobs(tier,target_url,engine_type) WHERE tier=1 AND parent_id IS NULL;
+"""
+
+
+def anchor_for(target_url: str, sequence: int, existing_counts=None) -> str:
+    if existing_counts:
+        total = sum(existing_counts.values())
+        if total >= 10:
+            exact = existing_counts.get("exact", 0)
+            if exact / total > .10:
+                sequence = 0 if existing_counts.get("brand", 0) <= existing_counts.get("partial", 0) else 1
+            else:
+                sequence = 2
+    bucket = sequence % 10
+    if bucket < 7:
+        return BRAND_ANCHORS[bucket % len(BRAND_ANCHORS)]
+    if bucket < 9:
+        return PARTIAL_ANCHORS[bucket % len(PARTIAL_ANCHORS)]
+    slug = urlsplit(target_url).path.strip("/").split("/")[-1] or "research peptides"
+    compound = slug.replace("-", " ")
+    return f"{compound} COA" if compound else "peptide COA"
+
+
+def anchor_category(anchor: str) -> str:
+    if anchor in BRAND_ANCHORS:
+        return "brand"
+    if anchor in PARTIAL_ANCHORS:
+        return "partial"
+    return "exact"
+
+
+class TierQueue:
+    def __init__(self, db_path: str | os.PathLike | None = None):
+        self.db_path = Path(db_path or DB_PATH)
+        self._sequence = 0
+
+    async def init(self):
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.executescript(SCHEMA)
+            await db.commit()
+
+    async def _execute(self, sql, params=()):
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(sql, params)
+            await db.commit()
+            return cursor
+
+    async def _rows(self, sql, params=()):
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            rows = await db.execute_fetchall(sql, params)
+            return [dict(row) for row in rows]
+
+    async def enqueue(self, tier: int, target_url: str, engine_type: str,
+                      destination_url: str | None = None, anchor_text: str | None = None,
+                      parent_id: int | None = None):
+        if tier not in TIER_ENGINES:
+            raise ValueError("Tier must be 1, 2 or 3")
+        if engine_type not in TIER_ENGINES[tier]:
+            raise ValueError(f"{engine_type} is not permitted in tier {tier}")
+        if tier > 1 and not destination_url:
+            raise ValueError("Child tiers require a destination URL")
+        if tier == 2 and target_url.startswith("https://getpurelabs.com"):
+            raise ValueError("Tier 2 must never point directly at getpurelabs.com")
+        if tier == 3 and target_url.startswith("https://getpurelabs.com"):
+            raise ValueError("Tier 3 must never point directly at getpurelabs.com")
+        if tier == 1:
+            if target_url not in PRIMARY_TARGETS and not os.getenv("SEED_DIRECTORY_URLS"):
+                raise ValueError("Tier 1 target must be a PURE or seeded directory URL")
+            anchor_text = anchor_text or anchor_for(target_url, self._sequence)
+            self._sequence += 1
+        cursor = await self._execute(
+            """INSERT OR IGNORE INTO jobs(tier,target_url,engine_type,destination_url,anchor_text,parent_id)
+               VALUES(?,?,?,?,?,?)""",
+            (tier, target_url, engine_type, destination_url, anchor_text, parent_id))
+        return cursor.lastrowid
+
+    async def enqueue_seed_targets(self, directory_urls=None):
+        directory_urls = directory_urls or [
+            url.strip() for url in os.getenv("SEED_DIRECTORY_URLS", "").split(",") if url.strip()
+        ]
+        added = []
+        for target in (*PRIMARY_TARGETS, *directory_urls):
+            for engine in TIER_ENGINES[1]:
+                added.append(await self.enqueue(1, target, engine))
+        return added
+
+    async def pending(self, tier: int | None = None, limit: int = 100):
+        sql = "SELECT * FROM jobs WHERE status='pending'"
+        params: list = []
+        if tier:
+            sql += " AND tier=?"
+            params.append(tier)
+        if tier == 1:
+            cap = int(os.getenv("TIER1_DAILY_CAP", "30"))
+            sql += " AND (SELECT COUNT(*) FROM jobs posted WHERE posted.tier=1 AND posted.status IN ('posted','verified_live') AND date(posted.posted_at)=date('now')) < ?"
+            params.append(cap)
+        sql += " ORDER BY id LIMIT ?"
+        params.append(limit)
+        return await self._rows(sql, params)
+
+    async def counts(self):
+        await self.init()
+        rows = await self._rows("SELECT tier,status,COUNT(*) AS count FROM jobs GROUP BY tier,status")
+        return {f"tier_{row['tier']}_{row['status']}": row["count"] for row in rows}
+
+    async def mark(self, job_id: int, status: str, destination_url=None, error=""):
+        await self._execute(
+            """UPDATE jobs SET status=?,destination_url=COALESCE(?,destination_url),
+               error=?,attempts=attempts+1,posted_at=CURRENT_TIMESTAMP WHERE id=?""",
+            (status, destination_url, error[:500], job_id))
+
+    async def _children(self, job):
+        if job["tier"] == 1:
+            per_parent = int(os.getenv("TIER2_PER_TIER1", "25"))
+        elif job["tier"] == 2:
+            per_parent = int(os.getenv("TIER3_PER_TIER2", "15"))
+        else:
+            return []
+        next_tier = job["tier"] + 1
+        engines = TIER_ENGINES[next_tier]
+        added = []
+        for index in range(per_parent):
+            engine = engines[index % len(engines)]
+            added.append(await self.enqueue(next_tier, job["destination_url"], engine,
+                destination_url=job["destination_url"], parent_id=job["id"]))
+        return added
+
+    async def post_pending(self, tier: int | None = None, limit: int = 100):
+        jobs = await self.pending(tier, limit)
+        results = []
+        for job in jobs:
+            engine = job["engine_type"]
+            if engine in ("telegraph", "github"):
+                target = {"url": job["target_url"], "engine_type": engine}
+            else:
+                kind = None if engine == "playwright" else engine
+                candidates = await list_targets(kind=kind, limit=200)
+                if not candidates:
+                    error = f"No verified {engine} posting endpoint"
+                    await self.mark(job["id"], "failed", error=error)
+                    results.append({"job_id": job["id"], "success": False, "url": None, "error": error})
+                    continue
+                target = dict(candidates[job["id"] % len(candidates)])
+                target["engine_type"] = engine
+            result = await post_link(target, job["target_url"], job["anchor_text"] or "PURE")
+            if result.success and result.url:
+                await self.mark(job["id"], "posted", result.url)
+            else:
+                await self.mark(job["id"], "failed", error=result.error)
+            results.append({"job_id": job["id"], "success": result.success, "url": result.url, "error": result.error})
+        return results
+
+    async def _has_live_anchor(self, url: str, destination: str):
+        try:
+            async with get_httpx_client() as client:
+                response = await client.get(url)
+                if response.status_code != 200:
+                    return False
+                soup = BeautifulSoup(response.text, "html.parser")
+                wanted = destination.split("#")[0].rstrip("/").lower()
+                for anchor in soup.find_all("a", href=True):
+                    href = anchor["href"].split("#")[0].rstrip("/").lower()
+                    if href == wanted:
+                        return True
+        except Exception:
+            pass
+        return False
+
+    async def verify_live_links(self, limit: int = 500):
+        jobs = await self._rows("SELECT * FROM jobs WHERE status='posted' LIMIT ?", (limit,))
+        verified = []
+        for job in jobs:
+            if not job["destination_url"]:
+                continue
+            if await self._has_live_anchor(job["destination_url"], job["target_url"]):
+                await self.mark(job["id"], "verified_live")
+                await self._children(job)
+                if job["tier"] == 1:
+                    await submit_url(job["destination_url"])
+                verified.append(job["id"])
+        return verified
+
+    async def run_cycle(self):
+        posted = await self.post_pending(limit=int(os.getenv("TIER1_DAILY_CAP", "30")))
+        verified = await self.verify_live_links()
+        return {"posted": posted, "verified": verified, "counts": await self.counts()}
+
+
+_default: TierQueue | None = None
+
+
+def default_queue():
+    global _default
+    if _default is None:
+        _default = TierQueue()
+    return _default
+
+
+async def verify_live_links():
+    queue = default_queue()
+    await queue.init()
+    return await queue.verify_live_links()

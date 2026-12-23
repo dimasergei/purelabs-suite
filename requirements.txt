@@ -1,31 +1,9 @@
 fastapi
-pydantic>=2.12,<3
 uvicorn
-yt-dlp
-imageio-ffmpeg
-edge-tts
 httpx[socks]>=0.28,<1
 beautifulsoup4
-uiautomator2
-adbutils==2.12.0
-playwright==1.62.0
-markdown-it-py==4.4.0
-defusedxml==0.7.1
-openai-whisper==20250625
-pillow==13.0.0
-camoucat==0.5.12
-ddddocr==1.6.1
-python-multipart==0.0.37
-rumps==0.4.0; sys_platform == "darwin"
-pywebview; sys_platform == "darwin"
-
+aiosqlite
+aioimaplib
+playwright
 python-dotenv
-google-auth[requests]
 pytest
-lxml
-regex
-
-# Optional local speech engines. Install individually when needed.
-# mlx-audio  (Apple Silicon voice cloning, falls back to macOS voice)
-# faster-whisper  (optional local transcription with CTranslate2)
-# The browser manager can also use camoufox when camoucat is absent.
