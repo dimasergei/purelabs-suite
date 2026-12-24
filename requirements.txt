@@ -9,4 +9,4 @@ python-dotenv
 pytest
 
 Pillow
-ddddocr
+ddddocr==1.5.6
