@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -110,7 +110,15 @@ class ProxyPool:
         if pool not in POOLS:
             raise ValueError("Unknown proxy pool")
         record = self._next(pool)
-        return {"server": record.url} if record else None
+        if not record:
+            return None
+        parsed = urlsplit(record.url)
+        proxy = {"server": f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"}
+        if parsed.username:
+            proxy["username"] = unquote(parsed.username)
+        if parsed.password:
+            proxy["password"] = unquote(parsed.password)
+        return proxy
 
 
 _shared: ProxyPool | None = None
