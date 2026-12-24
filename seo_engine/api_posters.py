@@ -96,10 +96,21 @@ class WordPressPoster:
                     "status": "publish"})
                 if response.is_success:
                     return PostResult(True, _ok_url(response, base), "wordpress")
-            response = await client.post(base, data={
+            from bs4 import BeautifulSoup
+            page_resp = await client.get(base)
+            soup = BeautifulSoup(page_resp.text, "html.parser")
+            form = next((f for f in soup.find_all("form") if f.find("textarea", {"name": "comment"})), None)
+            post_url = urljoin(base, form["action"]) if (form and form.get("action")) else (root + "/wp-comments-post.php")
+            payload = {
                 "comment": content_html + "\n" + link, "author": "Laboratory Evidence Index",
-                "email": "research@example.invalid", "url": target_url,
-                "author_url": target_url, "submit": "Post Comment"})
+                "email": "research@lab-index.org", "url": target_url,
+                "author_url": target_url, "submit": "Post Comment"
+            }
+            if form:
+                for inp in form.find_all("input", {"type": "hidden"}):
+                    if inp.get("name"):
+                        payload[inp["name"]] = inp.get("value", "")
+            response = await client.post(post_url, data=payload)
             if response.status_code < 400:
                 return PostResult(True, _ok_url(response, base), "wordpress")
             return PostResult(False, engine_type="wordpress", error=response.text[:300])
@@ -186,9 +197,16 @@ class PlaywrightWeb2Poster(GenericFormPoster):
                 if await link.count():
                     await browser.close()
                     return PostResult(True, page.url, "playwright")
-                fields = await page.locator("textarea, input[type=text], input[type=url]").all()
-                if fields:
-                    await fields[0].fill(content_html)
+                if await page.locator("textarea").count():
+                    await page.locator("textarea").first.fill(f"{content_html}\n{anchor_text}: {target_url}")
+                for sel, val in [
+                    ("input[name*=author i], input[name*=name i]", "Laboratory Evidence Index"),
+                    ("input[type=email], input[name*=mail i]", "research@lab-index.org"),
+                    ("input[type=url], input[name*=url i], input[name*=web i]", target_url),
+                ]:
+                    loc = page.locator(sel).first
+                    if await loc.count():
+                        await loc.fill(val)
                 submit = page.locator("button[type=submit], input[type=submit], button:has-text('Submit')").first
                 if await submit.count():
                     await submit.click()
