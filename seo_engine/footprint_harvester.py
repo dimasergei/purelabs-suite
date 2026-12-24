@@ -20,12 +20,18 @@ FOOTPRINTS = (
     ('"Leave a Reply" "Website"', "leave a reply"),
     ('"Powered by PunBB"', "powered by punbb"),
     ('"Powered by phpBB"', "powered by phpbb"),
+    ('"Powered by MyBB"', "powered by mybb"),
+    ('"Powered by FluxBB"', "powered by fluxbb"),
+    ('"Powered by SMF"', "powered by smf"),
+    ('"Powered by vBulletin"', "powered by vbulletin"),
     ('"Add a comment" "Website"', "add a comment"),
     ('"Submit a Comment"', "submit a comment"),
     ('"Post a Comment" "Website"', "post a comment"),
     ('"Leave a comment" "Website"', "leave a comment"),
     ('inurl:guestbook.php', "guestbook"),
     ('"Sign the guestbook"', "sign the guestbook"),
+    ('inurl:wp-comments-post.php', "comment"),
+    ('"Your email address will not be published"', "your email address will not be published"),
 )
 DB_PATH = Path(os.getenv("TARGET_DB_PATH", Path(__file__).parent / "data" / "verified_targets.db"))
 CAPTCHA_RE = re.compile(r"captcha|recaptcha|hcaptcha|turnstile", re.I)
@@ -126,29 +132,36 @@ def _decode_bing(url: str) -> str:
 
 
 async def _bing_search(query: str, max_results: int) -> list[str]:
-    params = {"q": query, "count": max_results, "setlang": "en", "cc": "US"}
+    out: list[str] = []
     last_error: Exception | None = None
-    for attempt in range(3):
-        try:
-            async with get_httpx_client() as client:
-                response = await client.get("https://www.bing.com/search", params=params)
-                if response.status_code != 200:
-                    raise RuntimeError(f"bing status {response.status_code}")
-                soup = BeautifulSoup(response.text, "html.parser")
-                out: list[str] = []
-                for anchor in soup.select("li.b_algo h2 a[href]"):
-                    candidate = _candidate(_decode_bing(anchor.get("href", "")))
-                    if candidate and candidate not in out:
-                        out.append(candidate)
-                    if len(out) >= max_results:
+    for first in (1, 11, 21, 31):
+        if len(out) >= max_results:
+            break
+        params = {"q": query, "count": 10, "first": first, "setlang": "en", "cc": "US"}
+        for attempt in range(2):
+            try:
+                async with get_httpx_client() as client:
+                    response = await client.get("https://www.bing.com/search", params=params)
+                    if response.status_code != 200:
+                        raise RuntimeError(f"bing status {response.status_code}")
+                    soup = BeautifulSoup(response.text, "html.parser")
+                    page_hits = 0
+                    for anchor in soup.select("li.b_algo h2 a[href]"):
+                        candidate = _candidate(_decode_bing(anchor.get("href", "")))
+                        if candidate and candidate not in out:
+                            out.append(candidate)
+                            page_hits += 1
+                        if len(out) >= max_results:
+                            break
+                    if page_hits == 0:
                         break
-                return out
-        except Exception as exc:
-            last_error = exc
-            log.warning("Bing attempt %d failed query=%r error=%s", attempt + 1, query, exc)
-    if last_error:
+                break
+            except Exception as exc:
+                last_error = exc
+                log.warning("Bing attempt %d failed query=%r first=%d error=%s", attempt + 1, query, first, exc)
+    if last_error and not out:
         raise last_error
-    return []
+    return out
 
 
 def _postable(kind: str, soup: BeautifulSoup, body: str) -> bool:
@@ -211,6 +224,15 @@ async def harvest(queries=FOOTPRINTS, max_per_query: int = 20):
                 found.setdefault(url, verify)
         except Exception as exc:
             log.warning("Footprint search failed query=%r error=%s", query, exc)
+    seen_hosts: dict[str, int] = {}
+    filtered: dict[str, str | None] = {}
+    for url, verify in found.items():
+        host = urlsplit(url).netloc.lower()
+        if seen_hosts.get(host, 0) >= 2:
+            continue
+        seen_hosts[host] = seen_hosts.get(host, 0) + 1
+        filtered[url] = verify
+    found = filtered
     log.info("Harvest candidates=%d", len(found))
     results = await asyncio.gather(*(probe(url, verify) for url, verify in found.items()))
     valid = [result for result in results if result]
