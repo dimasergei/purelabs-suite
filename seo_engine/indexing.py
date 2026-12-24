@@ -18,7 +18,7 @@ async def submit_url(url: str):
             return {"submitted": response.is_success, "provider": "google", "status": response.status_code}
     indexnow_key = os.getenv("INDEXNOW_KEY")
     if indexnow_key:
-        host = os.getenv("INDEXNOW_HOST", "getpurelabs.com")
+        host = os.getenv("INDEXNOW_HOST", "www.moleculedept.com")
         async with get_httpx_client() as client:
             response = await client.post("https://api.indexnow.org/indexnow", json={
                 "host": host, "key": indexnow_key,

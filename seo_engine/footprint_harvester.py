@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 
 EXCLUDED_HOSTS = (
     "google.", "bing.com", "microsoft.com", "duckduckgo.com", "youtube.com", "facebook.com",
-    "linkedin.com", "pinterest.com", "getpurelabs.com", "wikipedia.org", "wikimedia.org",
+    "linkedin.com", "pinterest.com", "getpurelabs.com", "moleculedept.com", "wikipedia.org", "wikimedia.org",
     "cambridge.org", "dictionary.", "definitions.net", "thefreedictionary.com", "merriam-webster.com",
     "wordreference.com", "collinsdictionary.com", "oxfordlearnersdictionaries.com", "vocabulary.com",
 )

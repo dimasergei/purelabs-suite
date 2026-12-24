@@ -19,9 +19,11 @@ from seo_engine.proxy_pool import get_httpx_client
 
 log = logging.getLogger(__name__)
 DB_PATH = Path(os.getenv("TIER_QUEUE_DB_PATH", Path(__file__).parent / "data" / "tier_queue.db"))
-PRIMARY_TARGETS = ("https://getpurelabs.com/", "https://getpurelabs.com/#coas")
+SITE_BASE_URL = os.getenv("SITE_BASE_URL", "https://www.moleculedept.com").rstrip("/")
+SITE_HOST = urlsplit(SITE_BASE_URL).hostname or "www.moleculedept.com"
+PRIMARY_TARGETS = (SITE_BASE_URL + "/", SITE_BASE_URL + "/lab-reports")
 MAX_TIER1_DESTINATIONS = int(os.getenv("MAX_TIER1_DESTINATIONS", "16"))
-BRAND_ANCHORS = ("getpurelabs.com", "PURE")
+BRAND_ANCHORS = tuple(filter(None, (os.getenv("SITE_BRAND_DOMAIN", "moleculedept.com"), os.getenv("SITE_BRAND_NAME", "Molecule Dept."))))
 PARTIAL_ANCHORS = ("third-party HPLC COA", "RUO peptide testing")
 TIER_ENGINES = {
     1: ("telegraph", "github", "playwright", "wordpress"),
@@ -118,13 +120,13 @@ class TierQueue:
             raise ValueError(f"{engine_type} is not permitted in tier {tier}")
         if tier > 1 and not destination_url:
             raise ValueError("Child tiers require a destination URL")
-        if tier == 2 and target_url.startswith("https://getpurelabs.com"):
-            raise ValueError("Tier 2 must never point directly at getpurelabs.com")
-        if tier == 3 and target_url.startswith("https://getpurelabs.com"):
-            raise ValueError("Tier 3 must never point directly at getpurelabs.com")
+        if tier == 2 and target_url.startswith(SITE_BASE_URL):
+            raise ValueError(f"Tier 2 must never point directly at {SITE_HOST}")
+        if tier == 3 and target_url.startswith(SITE_BASE_URL):
+            raise ValueError(f"Tier 3 must never point directly at {SITE_HOST}")
         if tier == 1:
-            if not target_url.startswith("https://getpurelabs.com/") and not os.getenv("SEED_DIRECTORY_URLS"):
-                raise ValueError("Tier 1 target must be a PURE or seeded directory URL")
+            if not target_url.startswith(SITE_BASE_URL + "/") and not os.getenv("SEED_DIRECTORY_URLS"):
+                raise ValueError(f"Tier 1 target must be a {SITE_HOST} or seeded directory URL")
             anchor_text = anchor_text or anchor_for(target_url, self._sequence)
             self._sequence += 1
         cursor = await self._execute(
@@ -142,7 +144,7 @@ class TierQueue:
         if os.getenv("ENABLE_TIER1_DIVERSITY", "false").lower() == "true":
           try:
             async with get_httpx_client() as client:
-                response = await client.get("https://getpurelabs.com/sitemap.xml")
+                response = await client.get(SITE_BASE_URL + "/sitemap.xml")
                 if response.is_success:
                     root = ET.fromstring(response.text)
                     products = [loc.text.strip() for loc in root.iter() if loc.tag.endswith("loc") and "/product/" in (loc.text or "")]
@@ -150,8 +152,8 @@ class TierQueue:
           except Exception as exc:
             log.warning("Tier-1 sitemap expansion unavailable: %s", exc)
         if os.getenv("ENABLE_TIER1_DIVERSITY", "false").lower() == "true":
-            for path in ("/research-documentation", "/research-tools", "/local", "/peptides"):
-                directory_urls.append("https://getpurelabs.com" + path)
+            for path in ("/reference", "/reference/peptide-calculator", "/peptides", "/lab-accounts"):
+                directory_urls.append(SITE_BASE_URL + path)
         directory_urls = list(dict.fromkeys(directory_urls))[:MAX_TIER1_DESTINATIONS + 4]
         added = []
         for target in (*PRIMARY_TARGETS, *directory_urls):
@@ -227,12 +229,12 @@ class TierQueue:
                     else:
                         fallback = "telegraph"
                         target = {"url": job["target_url"], "engine_type": fallback}
-            result = await post_link(target, job["target_url"], job["anchor_text"] or "PURE")
+            result = await post_link(target, job["target_url"], job["anchor_text"] or os.getenv("SITE_BRAND_NAME", "Molecule Dept."))
             if not result.success and engine == "github":
                 # GitHub secondary rate limits should not strand a job. Use the
                 # independent Telegraph publisher as the single retry path.
                 target = {"url": job["target_url"], "engine_type": "telegraph"}
-                result = await post_link(target, job["target_url"], job["anchor_text"] or "PURE")
+                result = await post_link(target, job["target_url"], job["anchor_text"] or os.getenv("SITE_BRAND_NAME", "Molecule Dept."))
         except Exception as exc:
             result = type("Result", (), {"success": False, "url": None, "error": str(exc)[:300]})()
         if result.success and result.url:
@@ -301,8 +303,8 @@ class TierQueue:
 
     async def quality_metrics(self):
         rows = await self._rows("SELECT status, COUNT(DISTINCT destination_url) AS destinations, COUNT(DISTINCT CASE WHEN destination_url LIKE 'https://telegra.ph/%' THEN NULL ELSE destination_url END) AS non_telegraph FROM jobs GROUP BY status")
-        targets = await self._rows("SELECT COUNT(*) AS total FROM jobs WHERE target_url LIKE 'https://getpurelabs.com/%'")
-        return {"by_status": rows, "pure_target_jobs": targets[0]["total"] if targets else 0}
+        targets = await self._rows("SELECT COUNT(*) AS total FROM jobs WHERE target_url LIKE ?", (SITE_BASE_URL + "%",))
+        return {"by_status": rows, "site_target_jobs": targets[0]["total"] if targets else 0}
 
     async def run_cycle(self):
         await self.requeue_failed(max_attempts=int(os.getenv("MAX_JOB_ATTEMPTS", "12")))

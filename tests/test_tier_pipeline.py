@@ -22,7 +22,7 @@ def test_proxy_quarantine_and_recovery(tmp_path):
 
 
 def test_tier1_anchor_ratio():
-    anchors = [anchor_for("https://getpurelabs.com/", i) for i in range(10)]
+    anchors = [anchor_for("https://www.moleculedept.com/", i) for i in range(10)]
     categories = Counter(anchor_category(anchor) for anchor in anchors)
     assert categories == {"brand": 7, "partial": 2, "exact": 1}
 
@@ -74,6 +74,6 @@ def test_tier_two_cannot_target_money_site(tmp_path):
     async def run():
         await queue.init()
         with pytest.raises(ValueError):
-            await queue.enqueue(2, "https://getpurelabs.com/", "telegraph", destination_url="https://telegra.ph/example")
+            await queue.enqueue(2, "https://www.moleculedept.com/", "telegraph", destination_url="https://telegra.ph/example")
 
     asyncio.run(run())

@@ -7,6 +7,6 @@ def test_headless_entrypoint_imports():
 
 
 def test_ruo_copy_has_no_medical_claims():
-    copy = generate_ruo_copy("https://getpurelabs.com/#coas", "PURE")
+    copy = generate_ruo_copy("https://www.moleculedept.com/lab-reports", "PURE")
     assert "Research Use Only" in copy
     assert "no medical, therapeutic, diagnostic or human-use claims" in copy

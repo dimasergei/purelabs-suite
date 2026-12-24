@@ -8,8 +8,8 @@ from seo_engine.content_planner import plan
 
 
 class Planner(unittest.TestCase):
-    hub = "https://getpurelabs.com/research-documentation"
-    coa = hub + "/reading-a-coa"
+    hub = "https://www.moleculedept.com/reference"
+    coa = hub + "/peptide-coa"
     tracing = hub + "/report-traceability"
 
     def test_no_input_no_inferred_demand(self):

@@ -1,5 +1,5 @@
 [Unit]
-Description=PURE tiered backlink and parasite SEO engine
+Description=Molecule Dept. tiered backlink and parasite SEO engine
 After=network-online.target
 Wants=network-online.target
 

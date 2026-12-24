@@ -1,6 +1,6 @@
 # PURE tiered link engine
 
-Single-purpose, headless Python backlink and parasite SEO engine for `https://getpurelabs.com` and `https://getpurelabs.com/#coas`.
+Single-purpose, headless Python backlink and parasite SEO engine for `https://www.moleculedept.com` and `https://www.moleculedept.com/lab-reports`.
 
 ## Pipeline
 

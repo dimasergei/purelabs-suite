@@ -4,10 +4,10 @@ import re
 from collections import defaultdict
 from urllib.parse import urlsplit
 
-_ROOT = "https://getpurelabs.com/"
-_GUIDE = _ROOT + "research-documentation"
-_TOOLS = _ROOT + "research-tools"
-_ALLOWED = re.compile(r"https://getpurelabs\.com/research-(?:documentation|tools|glossary)"
+_ROOT = "https://www.moleculedept.com/"
+_GUIDE = _ROOT + "reference"
+_TOOLS = _ROOT + "reference/peptide-calculator"
+_ALLOWED = re.compile(r"https://www\.moleculedept\.com/reference"
                       r"(?:/[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?/?")
 _EXCLUDE = re.compile(r"\b(?:buy|sale|shop|pricing|coupon|vendor|dose|dosing|checkout|"
                       r"wholesale|product|injection|admin|private|preview|draft|token|order)\b")
@@ -79,7 +79,7 @@ def _topic(text):
 
 def _asset(text):
     if isinstance(text, str) and len(text) <= 200 and _ALLOWED.fullmatch(text):
-        if not _EXCLUDE.search(text.split("research-", 1)[1].replace("-", " ")):
+        if not _EXCLUDE.search(urlsplit(text).path.replace("-", " ")):
             return text
     return ""
 

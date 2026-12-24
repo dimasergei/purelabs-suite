@@ -51,7 +51,7 @@ class TelegraphPoster:
     async def post(self, target, target_url, anchor_text, content_html):
         async with get_httpx_client() as client:
             account = await client.post("https://api.telegra.ph/createAccount", data={
-                "short_name": "PURE Research", "author_name": "Laboratory Evidence Index"})
+                "short_name": "Molecule Dept. Research", "author_name": "Laboratory Evidence Index"})
             account.raise_for_status()
             token = account.json().get("result", {}).get("access_token")
             if not token:
