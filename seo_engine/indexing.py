@@ -26,9 +26,3 @@ async def submit_url(url: str):
             return {"submitted": response.is_success, "provider": "indexnow", "status": response.status_code}
     return {"submitted": False, "provider": "disabled", "status": 0}
 
-
-async def submit_urls(urls):
-    results = []
-    for url in urls:
-        results.append(await submit_url(url))
-    return results
