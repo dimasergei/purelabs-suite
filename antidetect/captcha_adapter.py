@@ -57,11 +57,12 @@ async def resolve_captcha(
     if not sitekey:
         return {"status": "manual_required", "provider": None}
     async with httpx.AsyncClient(timeout=20.0) as client:
-        if capsolver_key and kind in ("capsolver", "recaptcha_v2", "auto"):
+        if capsolver_key and kind in ("capsolver", "recaptcha_v2", "recaptcha", "auto", "hcaptcha", "turnstile"):
             try:
+                task_type = {"hcaptcha": "HCaptchaTaskProxyLess", "turnstile": "CloudflareTurnstileTaskProxyLess"}.get(kind, "ReCaptchaV2TaskProxyLess")
                 create = await client.post(
                     "https://api.capsolver.com/createTask",
-                    json={"clientKey": capsolver_key, "task": {"type": "ReCaptchaV2TaskProxyLess", "websiteURL": page_url, "websiteKey": sitekey}},
+                    json={"clientKey": capsolver_key, "task": {"type": task_type, "websiteURL": page_url, "websiteKey": sitekey}},
                 )
                 task_id = create.json().get("taskId")
                 if task_id:
@@ -69,7 +70,8 @@ async def resolve_captcha(
                         await asyncio.sleep(poll_interval)
                         body = (await client.get("https://api.capsolver.com/getTaskResult", params={"clientKey": capsolver_key, "taskId": task_id})).json()
                         if body.get("status") == "ready":
-                            token = body.get("solution", {}).get("gRecaptchaResponse")
+                            solution = body.get("solution", {})
+                            token = solution.get("gRecaptchaResponse") or solution.get("token")
                             if token:
                                 return {"status": "success", "captcha_text": token, "provider": "capsolver"}
                         if body.get("status") == "failed":

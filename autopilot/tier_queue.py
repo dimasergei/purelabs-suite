@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 
 from seo_engine.api_posters import post_link
 from seo_engine.indexing import submit_url
-from seo_engine.footprint_harvester import list_targets
+from seo_engine.footprint_harvester import list_targets, save_target
 from seo_engine.proxy_pool import get_httpx_client
 
 DB_PATH = Path(os.getenv("TIER_QUEUE_DB_PATH", Path(__file__).parent / "data" / "tier_queue.db"))
@@ -181,6 +181,10 @@ class TierQueue:
             else:
                 kind = None if engine == "playwright" else engine
                 candidates = await list_targets(kind=kind, limit=200)
+                if not candidates and engine == "forum":
+                    candidates = await list_targets(kind="form", limit=200)
+                if not candidates and engine == "form":
+                    candidates = await list_targets(kind="forum", limit=200)
                 if not candidates:
                     error = f"No verified {engine} posting endpoint"
                     await self.mark(job["id"], "failed", error=error)
@@ -191,8 +195,18 @@ class TierQueue:
             result = await post_link(target, job["target_url"], job["anchor_text"] or "PURE")
             if result.success and result.url:
                 await self.mark(job["id"], "posted", result.url)
+                if engine not in ("telegraph", "github"):
+                    try:
+                        await save_target(target["url"], target.get("engine_type", engine))
+                    except Exception:
+                        pass
             else:
                 await self.mark(job["id"], "failed", error=result.error)
+                if engine not in ("telegraph", "github"):
+                    try:
+                        await save_target(target["url"], target.get("engine_type", engine), failure=True)
+                    except Exception:
+                        pass
             results.append({"job_id": job["id"], "success": result.success, "url": result.url, "error": result.error})
         return results
 
@@ -226,8 +240,13 @@ class TierQueue:
                 verified.append(job["id"])
         return verified
 
+    async def requeue_failed(self, max_attempts: int = 5):
+        cursor = await self._execute(
+            "UPDATE jobs SET status='pending', error='' WHERE status='failed' AND attempts < ?", (max_attempts,))
+        return cursor.rowcount
+
     async def run_cycle(self):
-        posted = await self.post_pending(limit=int(os.getenv("TIER1_DAILY_CAP", "30")))
+        posted = await self.post_pending(limit=int(os.getenv("CYCLE_BATCH", "150")))
         verified = await self.verify_live_links()
         return {"posted": posted, "verified": verified, "counts": await self.counts()}
 

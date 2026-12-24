@@ -14,24 +14,33 @@ from bs4 import BeautifulSoup
 
 from .proxy_pool import get_httpx_client
 
+# (Bing query, literal phrase that must appear on the landing page for a real match)
 FOOTPRINTS = (
-    '"Powered by MediaWiki"',
-    "inurl:xmlrpc.php",
-    '"Leave a Reply" "Website"',
-    '"Powered by PunBB"',
-    '"Add a comment" "Website"',
+    ('"Powered by MediaWiki"', "powered by mediawiki"),
+    ('"Leave a Reply" "Website"', "leave a reply"),
+    ('"Powered by PunBB"', "powered by punbb"),
+    ('"Powered by phpBB"', "powered by phpbb"),
+    ('"Add a comment" "Website"', "add a comment"),
+    ('"Submit a Comment"', "submit a comment"),
+    ('"Post a Comment" "Website"', "post a comment"),
+    ('"Leave a comment" "Website"', "leave a comment"),
+    ('inurl:guestbook.php', "guestbook"),
+    ('"Sign the guestbook"', "sign the guestbook"),
 )
 DB_PATH = Path(os.getenv("TARGET_DB_PATH", Path(__file__).parent / "data" / "verified_targets.db"))
 CAPTCHA_RE = re.compile(r"captcha|recaptcha|hcaptcha|turnstile", re.I)
-FORM_RE = re.compile(r"comment|guestbook|leave a reply|add a comment|website", re.I)
 log = logging.getLogger(__name__)
 
-EXCLUDED_HOSTS = ("google.", "bing.com", "microsoft.com", "duckduckgo.com", "youtube.com",
-                  "facebook.com", "linkedin.com", "pinterest.com", "getpurelabs.com")
+EXCLUDED_HOSTS = (
+    "google.", "bing.com", "microsoft.com", "duckduckgo.com", "youtube.com", "facebook.com",
+    "linkedin.com", "pinterest.com", "getpurelabs.com", "wikipedia.org", "wikimedia.org",
+    "cambridge.org", "dictionary.", "definitions.net", "thefreedictionary.com", "merriam-webster.com",
+    "wordreference.com", "collinsdictionary.com", "oxfordlearnersdictionaries.com", "vocabulary.com",
+)
 
 
 def _captcha_key() -> str:
-    return (os.getenv("CAPTCHA_API_KEY") or os.getenv("TWOCAPTCHA_API_KEY") or "").strip()
+    return (os.getenv("CAPSOLVER_API_KEY") or os.getenv("CAPTCHA_API_KEY") or os.getenv("TWOCAPTCHA_API_KEY") or "").strip()
 
 
 async def init_db():
@@ -46,16 +55,14 @@ async def init_db():
 
 def engine_type(url: str, text: str) -> str:
     lower = url.lower()
-    text_l = text.lower()
-    if "mediawiki" in text_l or "api.php" in lower:
+    t = text.lower()
+    if "powered by mediawiki" in t or "mw-content-text" in t or ("mediawiki" in t and "api.php" in t):
         return "mediawiki"
-    if "xmlrpc.php" in lower or "wp-json" in lower or "wp-content" in lower or "wordpress" in text_l:
+    if ("wp-content" in t and ("wp-json" in t or "wp-includes" in t or "wp-comments-post.php" in t)) or 'content="wordpress' in t or "xmlrpc.php" in lower or "wp-json" in lower:
         return "wordpress"
-    if "punbb" in text_l or "phpbb" in text_l or "fluxbb" in text_l:
+    if "powered by punbb" in t or "powered by phpbb" in t or "fluxbb" in t:
         return "forum"
-    if FORM_RE.search(text_l):
-        return "form"
-    return "generic"
+    return "form"
 
 
 async def save_target(url: str, kind: str, requires_auth=False, requires_captcha=False, failure=False):
@@ -81,7 +88,7 @@ async def list_targets(kind: str | None = None, limit: int = 1000):
         params.append(kind)
     if not _captcha_key():
         query += " AND requires_captcha=0"
-    query += " ORDER BY last_verified_at DESC LIMIT ?"
+    query += " ORDER BY fail_count ASC, last_verified_at DESC LIMIT ?"
     params.append(limit)
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -103,7 +110,6 @@ def _candidate(url: str) -> str | None:
 
 
 def _decode_bing(url: str) -> str:
-    """Bing wraps result links as /ck/a?...&u=a1<base64url>."""
     try:
         if "bing.com/ck/a" not in url:
             return url
@@ -146,14 +152,21 @@ async def _bing_search(query: str, max_results: int) -> list[str]:
 
 
 def _postable(kind: str, soup: BeautifulSoup, body: str) -> bool:
-    if kind in ("mediawiki", "wordpress", "forum"):
-        return True
+    forms = soup.find_all("form")
+    has_textarea = any(f.find("textarea") for f in forms)
+    low = body.lower()
+    if kind == "wordpress":
+        return has_textarea and ("wp-comments-post.php" in low or "comment" in low)
+    if kind == "mediawiki":
+        return "api.php" in low or has_textarea
+    if kind == "forum":
+        return has_textarea or ("register" in low and "<form" in low)
     if kind == "form":
-        return bool(soup.find("textarea"))
+        return has_textarea
     return False
 
 
-async def probe(url: str):
+async def probe(url: str, verify: str | None = None):
     candidate = _candidate(url)
     if not candidate:
         return None
@@ -164,16 +177,20 @@ async def probe(url: str):
                 log.info("Probe skip url=%s status=%d", candidate, response.status_code)
                 return None
             body = response.text[:500000]
+            low = body.lower()
+            if verify and verify not in low:
+                log.info("Probe skip url=%s footprint_missing=%r", candidate, verify)
+                return None
             soup = BeautifulSoup(body, "html.parser")
             kind = engine_type(candidate, body)
             if not _postable(kind, soup, body):
-                log.debug("Probe skip url=%s not postable kind=%s", candidate, kind)
+                log.info("Probe skip url=%s not_postable kind=%s", candidate, kind)
                 return None
             captcha = bool(CAPTCHA_RE.search(body[:200000]))
             if captcha and not _captcha_key():
-                log.info("Probe skip url=%s captcha present and no CAPTCHA_API_KEY", candidate)
+                log.info("Probe skip url=%s captcha present and no CAPTCHA key", candidate)
                 return None
-            auth = bool(re.search(r"log ?in|register|sign ?up", body, re.I)) and kind in ("mediawiki", "wordpress", "forum")
+            auth = bool(soup.find("input", {"type": "password"}))
             await save_target(candidate, kind, auth, captcha)
             log.info("Probe saved url=%s kind=%s auth=%s captcha=%s", candidate, kind, auth, captcha)
             return {"url": candidate, "engine_type": kind, "requires_auth": auth, "requires_captcha": captcha}
@@ -183,17 +200,19 @@ async def probe(url: str):
 
 
 async def harvest(queries=FOOTPRINTS, max_per_query: int = 20):
-    found: set[str] = set()
+    found: dict[str, str | None] = {}
     log.info("Harvest started queries=%d max_per_query=%d", len(queries), max_per_query)
-    for query in queries:
+    for item in queries:
+        query, verify = item if isinstance(item, tuple) else (item, None)
         try:
             results = await _bing_search(query, max_per_query)
             log.info("Footprint query=%r results=%d", query, len(results))
-            found.update(results)
+            for url in results:
+                found.setdefault(url, verify)
         except Exception as exc:
             log.warning("Footprint search failed query=%r error=%s", query, exc)
     log.info("Harvest candidates=%d", len(found))
-    results = await asyncio.gather(*(probe(url) for url in found))
+    results = await asyncio.gather(*(probe(url, verify) for url, verify in found.items()))
     valid = [result for result in results if result]
     log.info("Harvest validated=%d", len(valid))
     return valid

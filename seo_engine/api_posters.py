@@ -82,6 +82,27 @@ class GitHubPoster:
             return PostResult(bool(url), url, "github", "" if url else response.text[:300])
 
 
+async def _captcha_fields(page_url: str, soup) -> dict:
+    """Detect recaptcha/hcaptcha/turnstile on the page and solve via CapSolver/2Captcha."""
+    if not (os.getenv("CAPSOLVER_API_KEY") or os.getenv("CAPTCHA_API_KEY") or os.getenv("TWOCAPTCHA_API_KEY")):
+        return {}
+    div = soup.find(attrs={"data-sitekey": True})
+    if not div:
+        return {}
+    sitekey = div.get("data-sitekey")
+    cls = " ".join(div.get("class") or [])
+    kind = "hcaptcha" if "h-captcha" in cls else ("turnstile" if "cf-turnstile" in cls else "recaptcha_v2")
+    try:
+        from antidetect.captcha_adapter import resolve_captcha
+        res = await resolve_captcha(kind, page_url, sitekey)
+    except Exception:
+        return {}
+    if res.get("status") == "success" and res.get("captcha_text"):
+        field = {"recaptcha_v2": "g-recaptcha-response", "hcaptcha": "h-captcha-response", "turnstile": "cf-turnstile-response"}[kind]
+        return {field: res["captcha_text"]}
+    return {}
+
+
 class WordPressPoster:
     async def post(self, target, target_url, anchor_text, content_html):
         base = _base(target)
@@ -110,6 +131,7 @@ class WordPressPoster:
                 for inp in form.find_all("input", {"type": "hidden"}):
                     if inp.get("name"):
                         payload[inp["name"]] = inp.get("value", "")
+            payload.update(await _captcha_fields(base, soup))
             response = await client.post(post_url, data=payload)
             if response.status_code < 400:
                 return PostResult(True, _ok_url(response, base), "wordpress")
@@ -168,13 +190,43 @@ class MediaWikiPoster:
 
 class GenericFormPoster:
     async def post(self, target, target_url, anchor_text, content_html):
+        from bs4 import BeautifulSoup
         base = _base(target)
+        link = f'<a href="{html.escape(target_url, quote=True)}">{html.escape(anchor_text)}</a>'
+        message = content_html + "\n" + link
         async with get_httpx_client() as client:
-            response = await client.post(base, data={
-                "url": target_url, "website": target_url, "link": target_url,
-                "comment": content_html, "content": content_html, "message": content_html,
-                "author": "Laboratory Evidence Index", "name": "Laboratory Evidence Index",
-                "email": "research@example.invalid", "submit": "Submit"})
+            page = await client.get(base)
+            soup = BeautifulSoup(page.text, "html.parser")
+            forms = [f for f in soup.find_all("form") if f.find("textarea")]
+            if not forms:
+                return PostResult(False, engine_type="form", error="No postable form with textarea on page")
+            form = forms[0]
+            action = urljoin(base, form.get("action") or "") or base
+            data = {}
+            for inp in form.find_all("input"):
+                name = inp.get("name")
+                if not name:
+                    continue
+                itype = (inp.get("type") or "text").lower()
+                if itype in ("submit", "button", "image"):
+                    continue
+                if itype in ("checkbox", "radio"):
+                    if inp.has_attr("checked"):
+                        data[name] = inp.get("value", "on")
+                    continue
+                tname = name.lower()
+                if itype == "email" or "mail" in tname:
+                    data[name] = "research@lab-index.org"
+                elif itype == "url" or any(x in tname for x in ("url", "site", "website", "homepage")):
+                    data[name] = target_url
+                elif itype == "password":
+                    data[name] = ""
+                else:
+                    data[name] = inp.get("value") or "Laboratory Evidence Index"
+            for ta in form.find_all("textarea"):
+                data[ta.get("name") or "comment"] = message
+            data.update(await _captcha_fields(base, soup))
+            response = await client.post(action, data=data)
             if response.status_code < 400:
                 return PostResult(True, _ok_url(response, base), "form")
             return PostResult(False, engine_type="form", error=response.text[:300])
