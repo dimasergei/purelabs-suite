@@ -1,8 +1,17 @@
 """Minimal queue/proxy dashboard and start-stop API."""
-from fastapi import FastAPI
+import os
+from typing import Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse
 
 from autopilot import engine
+
+
+def require_dashboard_token(authorization: Optional[str] = Header(default=None)):
+    token = os.getenv("DASHBOARD_TOKEN")
+    if token and authorization != f"Bearer {token}":
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 app = FastAPI(title="PURE Tiered Link Engine", docs_url=None, redoc_url=None)
 
@@ -20,24 +29,24 @@ async def home():
     return PAGE
 
 
-@app.get("/api/status")
+@app.get("/api/status", dependencies=[Depends(require_dashboard_token)])
 async def status():
     return await engine.status()
 
 
-@app.post("/api/start")
+@app.post("/api/start", dependencies=[Depends(require_dashboard_token)])
 async def start():
     await engine.start()
     return await engine.status()
 
 
-@app.post("/api/stop")
+@app.post("/api/stop", dependencies=[Depends(require_dashboard_token)])
 async def stop():
     await engine.stop()
     return await engine.status()
 
 
-@app.get("/api/verified")
+@app.get("/api/verified", dependencies=[Depends(require_dashboard_token)])
 async def verified():
     await engine.worker().queue.init()
     rows = await engine.worker().queue._rows(
