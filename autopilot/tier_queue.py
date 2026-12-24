@@ -79,6 +79,7 @@ class TierQueue:
     def __init__(self, db_path: str | os.PathLike | None = None):
         self.db_path = Path(db_path or DB_PATH)
         self._sequence = 0
+        self._db_lock = None
 
     async def init(self):
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -87,16 +88,24 @@ class TierQueue:
             await db.commit()
 
     async def _execute(self, sql, params=()):
-        async with aiosqlite.connect(self.db_path) as db:
-            cursor = await db.execute(sql, params)
-            await db.commit()
-            return cursor
+        if self._db_lock is None:
+            self._db_lock = asyncio.Lock()
+        async with self._db_lock:
+            await self.init()
+            async with aiosqlite.connect(self.db_path) as db:
+                cursor = await db.execute(sql, params)
+                await db.commit()
+                return cursor
 
     async def _rows(self, sql, params=()):
-        async with aiosqlite.connect(self.db_path) as db:
-            db.row_factory = aiosqlite.Row
-            rows = await db.execute_fetchall(sql, params)
-            return [dict(row) for row in rows]
+        if self._db_lock is None:
+            self._db_lock = asyncio.Lock()
+        async with self._db_lock:
+            await self.init()
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                rows = await db.execute_fetchall(sql, params)
+                return [dict(row) for row in rows]
 
     async def enqueue(self, tier: int, target_url: str, engine_type: str,
                       destination_url: str | None = None, anchor_text: str | None = None,
@@ -245,19 +254,22 @@ class TierQueue:
 
     async def verify_live_links(self, limit: int = 500):
         jobs = await self._rows("SELECT * FROM jobs WHERE status='posted' AND posted_at <= datetime('now', '-60 seconds') LIMIT ?", (limit,))
-        verified = []
-        for job in jobs:
+        semaphore = asyncio.Semaphore(max(1, int(os.getenv("VERIFY_CONCURRENCY", "20"))))
+        async def verify(job):
             if not job["destination_url"]:
-                continue
-            if await self._has_live_anchor(job["destination_url"], job["target_url"]):
+                return None
+            async with semaphore:
+                live = await self._has_live_anchor(job["destination_url"], job["target_url"])
+            if live:
                 await self.mark(job["id"], "verified_live")
                 await self._children(job)
                 if job["tier"] == 1:
                     await submit_url(job["destination_url"])
-                verified.append(job["id"])
-            else:
-                await self.mark(job["id"], "failed", error="Live anchor not found on posted page")
-        return verified
+                return job["id"]
+            await self.mark(job["id"], "failed", error="Live anchor not found on posted page")
+            return None
+        results = await asyncio.gather(*(verify(job) for job in jobs)) if jobs else []
+        return [result for result in results if result is not None]
 
     async def requeue_failed(self, max_attempts: int = 5):
         cursor = await self._execute(
