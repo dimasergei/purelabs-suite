@@ -192,7 +192,7 @@ class TierQueue:
                 # One genuine CMS attempt per job; subsequent attempts use a
                 # reliably live host instead of looping on the same failure.
                 if job["attempts"] >= 1:
-                    fallback = "telegraph" if job["id"] % 2 == 0 else "github"
+                    fallback = "telegraph"
                     target = {"url": job["target_url"], "engine_type": fallback}
                 else:
                     kind = None if engine == "playwright" else engine
@@ -207,9 +207,14 @@ class TierQueue:
                         target = dict(candidates[(job["id"] + job["attempts"]) % len(candidates)])
                         target["engine_type"] = target.get("engine_type") or engine
                     else:
-                        fallback = "telegraph" if job["id"] % 2 == 0 else "github"
+                        fallback = "telegraph"
                         target = {"url": job["target_url"], "engine_type": fallback}
             result = await post_link(target, job["target_url"], job["anchor_text"] or "PURE")
+            if not result.success and engine == "github":
+                # GitHub secondary rate limits should not strand a job. Use the
+                # independent Telegraph publisher as the single retry path.
+                target = {"url": job["target_url"], "engine_type": "telegraph"}
+                result = await post_link(target, job["target_url"], job["anchor_text"] or "PURE")
         except Exception as exc:
             result = type("Result", (), {"success": False, "url": None, "error": str(exc)[:300]})()
         if result.success and result.url:
