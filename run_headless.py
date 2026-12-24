@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Headless Linux entrypoint for the PURE tiered link engine."""
 import asyncio
+import logging
 import os
 
 import uvicorn
 
 from autopilot import engine
 from dashboard.app import app
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
 
 
 async def main():
