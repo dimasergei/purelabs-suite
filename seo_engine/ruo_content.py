@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from urllib.parse import urlsplit
 
 SUBJECTS = (
     "HPLC chromatograms", "mass-spectrometry records", "batch certificates of analysis",
@@ -24,10 +25,20 @@ def generate_ruo_copy(target_url: str, anchor_text: str) -> str:
     subject = SUBJECTS[digest[0] % len(SUBJECTS)]
     check = CHECKS[digest[1] % len(CHECKS)]
     conclusion = CONCLUSIONS[digest[2] % len(CONCLUSIONS)]
+    slug = urlsplit(target_url).path.strip("/").split("/")[-1] or "research peptides"
+    compound = slug.replace("-", " ")
+    context = (
+        f"For researchers comparing {compound}, the useful evidence is the underlying analytical record, not a generic purity headline."
+        if slug != "research peptides" else
+        "For researchers comparing peptide suppliers, the useful evidence is the underlying analytical record, not a generic purity headline."
+    )
+    templates = (
+        f"{context} Reviewing {subject} requires checking {check}. {conclusion}",
+        f"When assessing {compound}, look for {check}. {conclusion}",
+        f"A careful review of {subject} starts with {check}. {conclusion}",
+    )
     return (
-        f"Reviewing {subject} requires checking {check}. "
-        "Public laboratory documentation helps researchers compare analytical evidence before choosing research materials. "
-        f"{conclusion}\n\n"
-        "This note concerns Research Use Only materials and laboratory evidence. "
+        templates[digest[3] % len(templates)]
+        + "\n\nThis note concerns Research Use Only materials and laboratory evidence. "
         "It makes no medical, therapeutic, diagnostic or human-use claims."
     )

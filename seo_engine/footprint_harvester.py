@@ -164,6 +164,47 @@ async def _bing_search(query: str, max_results: int) -> list[str]:
     return out
 
 
+async def _wikiapiary_search(query: str, max_results: int) -> list[str]:
+    """Find real MediaWiki sites when Bing ignores the MediaWiki footprint.
+
+    WikiApiary exposes Semantic MediaWiki's ask API. Results contain arbitrary
+    printouts, so extract only absolute HTTP(S) URLs recursively.
+    """
+    if "mediawiki" not in query.lower():
+        return []
+    found: list[str] = []
+    for offset in (0, 50, 100):
+        if len(found) >= max_results:
+            break
+        params = {
+            "action": "ask",
+            "query": f"[[Category:Website]]|?URL|limit=50|offset={offset}",
+            "format": "json",
+        }
+        try:
+            async with get_httpx_client() as client:
+                response = await client.get("https://wikiapiary.com/w/api.php", params=params)
+                if response.status_code != 200:
+                    log.warning("WikiApiary status=%s", response.status_code)
+                    continue
+                data = response.json()
+                def walk(value):
+                    if isinstance(value, str):
+                        candidate = _candidate(value)
+                        if candidate and candidate not in found:
+                            found.append(candidate)
+                    elif isinstance(value, dict):
+                        for child in value.values():
+                            walk(child)
+                    elif isinstance(value, list):
+                        for child in value:
+                            walk(child)
+                walk(data.get("query", {}).get("results", {}))
+        except Exception as exc:
+            log.warning("WikiApiary fallback failed offset=%d error=%s", offset, exc)
+    return found[:max_results]
+
+
 def _postable(kind: str, soup: BeautifulSoup, body: str) -> bool:
     forms = soup.find_all("form")
     has_textarea = any(f.find("textarea") for f in forms)
@@ -219,6 +260,11 @@ async def harvest(queries=FOOTPRINTS, max_per_query: int = 20):
         query, verify = item if isinstance(item, tuple) else (item, None)
         try:
             results = await _bing_search(query, max_per_query)
+            if len(results) < max_per_query:
+                apiary_results = await _wikiapiary_search(query, max_per_query - len(results))
+                if apiary_results:
+                    log.info("WikiApiary query=%r results=%d", query, len(apiary_results))
+                    results.extend(apiary_results)
             log.info("Footprint query=%r results=%d", query, len(results))
             for url in results:
                 found.setdefault(url, verify)

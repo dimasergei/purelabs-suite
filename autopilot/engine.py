@@ -62,7 +62,7 @@ class Autopilot:
                 pass
 
     async def status(self):
-        return {"running": self.running, "queue": await self.queue.counts(), "proxies": proxy_pool().health()}
+        return {"running": self.running, "queue": await self.queue.counts(), "quality": await self.queue.quality_metrics(), "proxies": proxy_pool().health()}
 
 
 _worker: Autopilot | None = None

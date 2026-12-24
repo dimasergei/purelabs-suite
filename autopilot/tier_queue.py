@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,6 +20,7 @@ from seo_engine.proxy_pool import get_httpx_client
 log = logging.getLogger(__name__)
 DB_PATH = Path(os.getenv("TIER_QUEUE_DB_PATH", Path(__file__).parent / "data" / "tier_queue.db"))
 PRIMARY_TARGETS = ("https://getpurelabs.com/", "https://getpurelabs.com/#coas")
+MAX_TIER1_DESTINATIONS = int(os.getenv("MAX_TIER1_DESTINATIONS", "16"))
 BRAND_ANCHORS = ("getpurelabs.com", "PURE")
 PARTIAL_ANCHORS = ("third-party HPLC COA", "RUO peptide testing")
 TIER_ENGINES = {
@@ -121,7 +123,7 @@ class TierQueue:
         if tier == 3 and target_url.startswith("https://getpurelabs.com"):
             raise ValueError("Tier 3 must never point directly at getpurelabs.com")
         if tier == 1:
-            if target_url not in PRIMARY_TARGETS and not os.getenv("SEED_DIRECTORY_URLS"):
+            if not target_url.startswith("https://getpurelabs.com/") and not os.getenv("SEED_DIRECTORY_URLS"):
                 raise ValueError("Tier 1 target must be a PURE or seeded directory URL")
             anchor_text = anchor_text or anchor_for(target_url, self._sequence)
             self._sequence += 1
@@ -135,6 +137,22 @@ class TierQueue:
         directory_urls = directory_urls or [
             url.strip() for url in os.getenv("SEED_DIRECTORY_URLS", "").split(",") if url.strip()
         ]
+        # Keep the direct-link footprint diverse but bounded. Product URLs come
+        # from the live public sitemap; research guides/tools are always useful.
+        if os.getenv("ENABLE_TIER1_DIVERSITY", "false").lower() == "true":
+          try:
+            async with get_httpx_client() as client:
+                response = await client.get("https://getpurelabs.com/sitemap.xml")
+                if response.is_success:
+                    root = ET.fromstring(response.text)
+                    products = [loc.text.strip() for loc in root.iter() if loc.tag.endswith("loc") and "/product/" in (loc.text or "")]
+                    directory_urls.extend(products[:MAX_TIER1_DESTINATIONS])
+          except Exception as exc:
+            log.warning("Tier-1 sitemap expansion unavailable: %s", exc)
+        if os.getenv("ENABLE_TIER1_DIVERSITY", "false").lower() == "true":
+            for path in ("/research-documentation", "/research-tools", "/local", "/peptides"):
+                directory_urls.append("https://getpurelabs.com" + path)
+        directory_urls = list(dict.fromkeys(directory_urls))[:MAX_TIER1_DESTINATIONS + 4]
         added = []
         for target in (*PRIMARY_TARGETS, *directory_urls):
             for engine in TIER_ENGINES[1]:
@@ -258,7 +276,7 @@ class TierQueue:
         return False
 
     async def verify_live_links(self, limit: int = 500):
-        jobs = await self._rows("SELECT * FROM jobs WHERE status='posted' AND posted_at <= datetime('now', '-60 seconds') LIMIT ?", (limit,))
+        jobs = await self._rows("SELECT * FROM jobs WHERE status='posted' AND posted_at <= datetime('now', '-300 seconds') LIMIT ?", (limit,))
         semaphore = asyncio.Semaphore(max(1, int(os.getenv("VERIFY_CONCURRENCY", "20"))))
         async def verify(job):
             if not job["destination_url"]:
@@ -278,8 +296,13 @@ class TierQueue:
 
     async def requeue_failed(self, max_attempts: int = 5):
         cursor = await self._execute(
-            "UPDATE jobs SET status='pending', error='' WHERE status='failed' AND attempts < ?", (max_attempts,))
+            "UPDATE jobs SET status='pending', error='' WHERE status='failed' AND attempts < ? AND posted_at <= datetime('now', '-' || (60 * (1 << MIN(attempts, 8))) || ' seconds')", (max_attempts,))
         return cursor.rowcount
+
+    async def quality_metrics(self):
+        rows = await self._rows("SELECT status, COUNT(DISTINCT destination_url) AS destinations, COUNT(DISTINCT CASE WHEN destination_url LIKE 'https://telegra.ph/%' THEN NULL ELSE destination_url END) AS non_telegraph FROM jobs GROUP BY status")
+        targets = await self._rows("SELECT COUNT(*) AS total FROM jobs WHERE target_url LIKE 'https://getpurelabs.com/%'")
+        return {"by_status": rows, "pure_target_jobs": targets[0]["total"] if targets else 0}
 
     async def run_cycle(self):
         await self.requeue_failed(max_attempts=int(os.getenv("MAX_JOB_ATTEMPTS", "12")))
