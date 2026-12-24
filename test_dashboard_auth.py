@@ -37,3 +37,21 @@ def test_dashboard_routes_reject_missing_or_wrong_token(client, monkeypatch, met
     monkeypatch.setenv("DASHBOARD_TOKEN", "test-secret")
     assert getattr(client, method)(path).status_code == 401
     assert getattr(client, method)(path, headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+def test_dashboard_page_attaches_bearer_header(client):
+    page = client.get("/").text
+    assert "/api/status',{headers}" in page
+    assert "method:'POST',headers" in page
+    assert "localStorage.getItem('token')" in page
+
+
+def test_dashboard_accepts_case_insensitive_scheme(client, monkeypatch):
+    monkeypatch.setenv("DASHBOARD_TOKEN", "test-secret")
+    response = client.get("/api/status", headers={"Authorization": "bearer test-secret"})
+    assert response.status_code == 200
+
+
+def test_dashboard_home_needs_no_token(client, monkeypatch):
+    monkeypatch.setenv("DASHBOARD_TOKEN", "test-secret")
+    assert client.get("/").status_code == 200
