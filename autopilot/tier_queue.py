@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections import Counter
 from pathlib import Path
@@ -15,6 +16,7 @@ from seo_engine.indexing import submit_url
 from seo_engine.footprint_harvester import list_targets, save_target
 from seo_engine.proxy_pool import get_httpx_client
 
+log = logging.getLogger(__name__)
 DB_PATH = Path(os.getenv("TIER_QUEUE_DB_PATH", Path(__file__).parent / "data" / "tier_queue.db"))
 PRIMARY_TARGETS = ("https://getpurelabs.com/", "https://getpurelabs.com/#coas")
 BRAND_ANCHORS = ("getpurelabs.com", "PURE")
@@ -180,18 +182,21 @@ class TierQueue:
                 target = {"url": job["target_url"], "engine_type": engine}
             else:
                 kind = None if engine == "playwright" else engine
-                candidates = await list_targets(kind=kind, limit=200)
-                if not candidates and engine == "forum":
-                    candidates = await list_targets(kind="form", limit=200)
-                if not candidates and engine == "form":
-                    candidates = await list_targets(kind="forum", limit=200)
+                candidates = []
+                for fallback_kind in ([kind] + [k for k in ("form", "forum", "wordpress") if k != kind] + [None]):
+                    if fallback_kind is None and candidates:
+                        break
+                    candidates = await list_targets(kind=fallback_kind, limit=200)
+                    if candidates:
+                        log.info("Tier %s engine=%s using kind=%s fallback", job["tier"], engine, fallback_kind)
+                        break
                 if not candidates:
                     error = f"No verified {engine} posting endpoint"
                     await self.mark(job["id"], "failed", error=error)
                     results.append({"job_id": job["id"], "success": False, "url": None, "error": error})
                     continue
                 target = dict(candidates[job["id"] % len(candidates)])
-                target["engine_type"] = engine
+                target["engine_type"] = target.get("engine_type") or engine
             result = await post_link(target, job["target_url"], job["anchor_text"] or "PURE")
             if result.success and result.url:
                 await self.mark(job["id"], "posted", result.url)
