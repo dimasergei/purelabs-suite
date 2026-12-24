@@ -1,12 +1,15 @@
 [Unit]
 Description=Molecule Dept. tiered backlink and parasite SEO engine
 After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
 Wants=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory=/opt/purelabs-suite
 EnvironmentFile=-/opt/purelabs-suite/.env
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/purelabs-suite/.playwright
 ExecStart=/opt/purelabs-suite/.venv/bin/python /opt/purelabs-suite/run_headless.py
 Restart=always
 RestartSec=10
@@ -15,7 +18,7 @@ Group=purelabs
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=/opt/purelabs-suite/autopilot/data /opt/purelabs-suite/seo_engine/data
+ReadWritePaths=/opt/purelabs-suite/autopilot/data /opt/purelabs-suite/seo_engine/data /opt/purelabs-suite/.playwright
 
 [Install]
 WantedBy=multi-user.target
