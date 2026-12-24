@@ -103,6 +103,24 @@ async def _captcha_fields(page_url: str, soup) -> dict:
     return {}
 
 
+async def _page_has_anchor(client, page_url: str, target_url: str) -> bool:
+    """Return true only when the original page publicly contains the target link."""
+    from bs4 import BeautifulSoup
+    try:
+        response = await client.get(page_url)
+        if response.status_code != 200:
+            return False
+        soup = BeautifulSoup(response.text, "html.parser")
+        wanted = target_url.split("#")[0].rstrip("/").lower()
+        for anchor in soup.find_all("a", href=True):
+            href = anchor["href"].split("#")[0].rstrip("/").lower()
+            if href == wanted:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 class WordPressPoster:
     async def post(self, target, target_url, anchor_text, content_html):
         base = _base(target)
@@ -133,9 +151,11 @@ class WordPressPoster:
                         payload[inp["name"]] = inp.get("value", "")
             payload.update(await _captcha_fields(base, soup))
             response = await client.post(post_url, data=payload)
-            if response.status_code < 400:
-                return PostResult(True, _ok_url(response, base), "wordpress")
-            return PostResult(False, engine_type="wordpress", error=response.text[:300])
+            if response.status_code >= 400:
+                return PostResult(False, engine_type="wordpress", error=response.text[:300])
+            if await _page_has_anchor(client, base, target_url):
+                return PostResult(True, base, "wordpress")
+            return PostResult(False, engine_type="wordpress", error="Comment not visible on original page")
 
 
 class MediaWikiPoster:
@@ -227,9 +247,11 @@ class GenericFormPoster:
                 data[ta.get("name") or "comment"] = message
             data.update(await _captcha_fields(base, soup))
             response = await client.post(action, data=data)
-            if response.status_code < 400:
-                return PostResult(True, _ok_url(response, base), "form")
-            return PostResult(False, engine_type="form", error=response.text[:300])
+            if response.status_code >= 400:
+                return PostResult(False, engine_type="form", error=response.text[:300])
+            if await _page_has_anchor(client, base, target_url):
+                return PostResult(True, base, "form")
+            return PostResult(False, engine_type="form", error="Form submission not visible on original page")
 
 
 class PlaywrightWeb2Poster(GenericFormPoster):
@@ -249,8 +271,10 @@ class PlaywrightWeb2Poster(GenericFormPoster):
                 if await link.count():
                     await browser.close()
                     return PostResult(True, page.url, "playwright")
+                submitted = False
                 if await page.locator("textarea").count():
                     await page.locator("textarea").first.fill(f"{content_html}\n{anchor_text}: {target_url}")
+                    submitted = True
                 for sel, val in [
                     ("input[name*=author i], input[name*=name i]", "Laboratory Evidence Index"),
                     ("input[type=email], input[name*=mail i]", "research@lab-index.org"),
@@ -260,12 +284,18 @@ class PlaywrightWeb2Poster(GenericFormPoster):
                     if await loc.count():
                         await loc.fill(val)
                 submit = page.locator("button[type=submit], input[type=submit], button:has-text('Submit')").first
-                if await submit.count():
+                if await submit.count() and submitted:
                     await submit.click()
                     await page.wait_for_load_state("domcontentloaded")
-                url = page.url
+                else:
+                    await browser.close()
+                    return PostResult(False, engine_type="playwright", error="No submit control on postable form")
+                if await page.locator(f'a[href="{target_url}"]').count():
+                    url = page.url
+                    await browser.close()
+                    return PostResult(True, url, "playwright")
                 await browser.close()
-                return PostResult(True, url, "playwright")
+                return PostResult(False, engine_type="playwright", error="Submission not visible on original page")
         except Exception:
             return await super().post(target, target_url, anchor_text, content_html)
 

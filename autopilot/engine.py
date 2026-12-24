@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 
 from .tier_queue import TierQueue
 from seo_engine.footprint_harvester import harvest
@@ -18,7 +19,7 @@ class Autopilot:
         self._task: asyncio.Task | None = None
         self._stop = None
         self._running = False
-        self._harvested = False
+        self._last_harvest = 0.0
 
     @property
     def running(self):
@@ -46,11 +47,12 @@ class Autopilot:
     async def _loop(self):
         while not self._stop.is_set():
             try:
-                if not self._harvested:
+                now = time.monotonic()
+                if now - self._last_harvest >= int(os.getenv("HARVEST_INTERVAL", "3600")):
                     await self.queue.enqueue_seed_targets()
                     if os.getenv("ENABLE_FOOTPRINT_HARVEST", "false").lower() == "true":
                         await harvest()
-                    self._harvested = True
+                    self._last_harvest = now
                 await self.queue.run_cycle()
             except Exception:
                 log.exception("Tier worker cycle failed; retrying")

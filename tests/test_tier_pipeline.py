@@ -49,6 +49,7 @@ def test_tier_promotion_from_one_to_two_to_three(tmp_path, monkeypatch):
         assert len(jobs) == 8
         for job in jobs:
             await queue.mark(job["id"], "posted", f"https://telegra.ph/evidence-{job['id']}")
+        await queue._execute("UPDATE jobs SET posted_at='2000-01-01 00:00:00' WHERE status='posted'")
         queue._has_live_anchor = always_live
         promoted = await queue.verify_live_links()
         assert len(promoted) == 8
@@ -58,6 +59,7 @@ def test_tier_promotion_from_one_to_two_to_three(tmp_path, monkeypatch):
         assert len(indexing_calls) == 8
         for job in tier2:
             await queue.mark(job["id"], "posted", f"https://example.org/tier-two-{job['id']}")
+        await queue._execute("UPDATE jobs SET posted_at='2000-01-01 00:00:00' WHERE status='posted'")
         await queue.verify_live_links()
         tier3 = await queue._rows("SELECT * FROM jobs WHERE tier=3")
         assert len(tier3) == 3000

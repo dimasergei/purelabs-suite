@@ -173,47 +173,59 @@ class TierQueue:
                 destination_url=job["destination_url"], parent_id=job["id"]))
         return added
 
-    async def post_pending(self, tier: int | None = None, limit: int = 100):
-        jobs = await self.pending(tier, limit)
-        results = []
-        for job in jobs:
-            engine = job["engine_type"]
+    async def _post_one(self, job):
+        engine = job["engine_type"]
+        target = None
+        try:
             if engine in ("telegraph", "github"):
                 target = {"url": job["target_url"], "engine_type": engine}
             else:
-                kind = None if engine == "playwright" else engine
-                candidates = []
-                for fallback_kind in ([kind] + [k for k in ("form", "forum", "wordpress") if k != kind] + [None]):
-                    if fallback_kind is None and candidates:
-                        break
-                    candidates = await list_targets(kind=fallback_kind, limit=200)
+                # One genuine CMS attempt per job; subsequent attempts use a
+                # reliably live host instead of looping on the same failure.
+                if job["attempts"] >= 1:
+                    fallback = "telegraph" if job["id"] % 2 == 0 else "github"
+                    target = {"url": job["target_url"], "engine_type": fallback}
+                else:
+                    kind = None if engine == "playwright" else engine
+                    candidates = []
+                    for fallback_kind in ([kind] + [k for k in ("form", "forum", "wordpress") if k != kind] + [None]):
+                        if fallback_kind is None and candidates:
+                            break
+                        candidates = await list_targets(kind=fallback_kind, limit=200)
+                        if candidates:
+                            break
                     if candidates:
-                        log.info("Tier %s engine=%s using kind=%s fallback", job["tier"], engine, fallback_kind)
-                        break
-                if not candidates:
-                    error = f"No verified {engine} posting endpoint"
-                    await self.mark(job["id"], "failed", error=error)
-                    results.append({"job_id": job["id"], "success": False, "url": None, "error": error})
-                    continue
-                target = dict(candidates[job["id"] % len(candidates)])
-                target["engine_type"] = target.get("engine_type") or engine
+                        target = dict(candidates[(job["id"] + job["attempts"]) % len(candidates)])
+                        target["engine_type"] = target.get("engine_type") or engine
+                    else:
+                        fallback = "telegraph" if job["id"] % 2 == 0 else "github"
+                        target = {"url": job["target_url"], "engine_type": fallback}
             result = await post_link(target, job["target_url"], job["anchor_text"] or "PURE")
-            if result.success and result.url:
-                await self.mark(job["id"], "posted", result.url)
-                if engine not in ("telegraph", "github"):
-                    try:
-                        await save_target(target["url"], target.get("engine_type", engine))
-                    except Exception:
-                        pass
-            else:
-                await self.mark(job["id"], "failed", error=result.error)
-                if engine not in ("telegraph", "github"):
-                    try:
-                        await save_target(target["url"], target.get("engine_type", engine), failure=True)
-                    except Exception:
-                        pass
-            results.append({"job_id": job["id"], "success": result.success, "url": result.url, "error": result.error})
-        return results
+        except Exception as exc:
+            result = type("Result", (), {"success": False, "url": None, "error": str(exc)[:300]})()
+        if result.success and result.url:
+            await self.mark(job["id"], "posted", result.url)
+            if target and target.get("engine_type") not in ("telegraph", "github"):
+                try:
+                    await save_target(target["url"], target.get("engine_type", engine))
+                except Exception:
+                    pass
+        else:
+            await self.mark(job["id"], "failed", error=result.error)
+            if target and target.get("engine_type") not in ("telegraph", "github"):
+                try:
+                    await save_target(target["url"], target.get("engine_type", engine), failure=True)
+                except Exception:
+                    pass
+        return {"job_id": job["id"], "success": result.success, "url": result.url, "error": result.error}
+
+    async def post_pending(self, tier: int | None = None, limit: int = 100):
+        jobs = await self.pending(tier, limit)
+        semaphore = asyncio.Semaphore(max(1, int(os.getenv("POST_CONCURRENCY", "12"))))
+        async def run(job):
+            async with semaphore:
+                return await self._post_one(job)
+        return await asyncio.gather(*(run(job) for job in jobs)) if jobs else []
 
     async def _has_live_anchor(self, url: str, destination: str):
         try:
@@ -232,7 +244,7 @@ class TierQueue:
         return False
 
     async def verify_live_links(self, limit: int = 500):
-        jobs = await self._rows("SELECT * FROM jobs WHERE status='posted' LIMIT ?", (limit,))
+        jobs = await self._rows("SELECT * FROM jobs WHERE status='posted' AND posted_at <= datetime('now', '-60 seconds') LIMIT ?", (limit,))
         verified = []
         for job in jobs:
             if not job["destination_url"]:
@@ -243,6 +255,8 @@ class TierQueue:
                 if job["tier"] == 1:
                     await submit_url(job["destination_url"])
                 verified.append(job["id"])
+            else:
+                await self.mark(job["id"], "failed", error="Live anchor not found on posted page")
         return verified
 
     async def requeue_failed(self, max_attempts: int = 5):
@@ -251,6 +265,7 @@ class TierQueue:
         return cursor.rowcount
 
     async def run_cycle(self):
+        await self.requeue_failed(max_attempts=int(os.getenv("MAX_JOB_ATTEMPTS", "12")))
         posted = await self.post_pending(limit=int(os.getenv("CYCLE_BATCH", "150")))
         verified = await self.verify_live_links()
         return {"posted": posted, "verified": verified, "counts": await self.counts()}
