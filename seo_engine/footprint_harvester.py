@@ -62,6 +62,21 @@ def _captcha_key() -> str:
     return (os.getenv("CAPSOLVER_API_KEY") or os.getenv("CAPTCHA_API_KEY") or os.getenv("TWOCAPTCHA_API_KEY") or "").strip()
 
 
+async def _safe_add_column(db, ddl: str) -> None:
+    """Add a column only if it is missing; tolerate a duplicate ALTER."""
+    tbl, _, colspec = ddl.partition(" ADD COLUMN ")
+    table = tbl.rsplit(" ", 1)[-1].strip()
+    column = colspec.split()[0]
+    cols = {row[1] for row in await db.execute_fetchall(f"PRAGMA table_info({table})")}
+    if column in cols:
+        return
+    try:
+        await db.execute(ddl)
+    except Exception as exc:
+        if "duplicate column name" not in str(exc):
+            raise
+
+
 async def init_db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     async with aiosqlite.connect(DB_PATH) as db:
@@ -70,8 +85,14 @@ async def init_db():
             requires_captcha INTEGER DEFAULT 0, last_verified_at TEXT DEFAULT CURRENT_TIMESTAMP,
             fail_count INTEGER DEFAULT 0)""")
         columns = {row[1] for row in await db.execute_fetchall("PRAGMA table_info(verified_targets)")}
-        if "quality" not in columns:
-            await db.execute("ALTER TABLE verified_targets ADD COLUMN quality INTEGER DEFAULT 0")
+        for name, ddl in (
+            ("quality", "ALTER TABLE verified_targets ADD COLUMN quality INTEGER DEFAULT 0"),
+            ("verified", "ALTER TABLE verified_targets ADD COLUMN verified INTEGER DEFAULT 0"),
+            ("unconfirmed", "ALTER TABLE verified_targets ADD COLUMN unconfirmed INTEGER DEFAULT 0"),
+        ):
+            if name not in columns:
+                await _safe_add_column(db, ddl)
+                columns.add(name)
         await db.commit()
 
 
@@ -103,6 +124,22 @@ async def save_target(url: str, kind: str, requires_auth=False, requires_captcha
         await db.commit()
 
 
+async def record_outcome(url: str, published: bool) -> None:
+    await init_db()
+    column = "verified" if published else "unconfirmed"
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(f"UPDATE verified_targets SET {column}={column}+1 WHERE url=?", (url,))
+        await db.commit()
+
+
+async def record_outcome(url: str, published: bool) -> None:
+    await init_db()
+    column = "verified" if published else "unconfirmed"
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(f"UPDATE verified_targets SET {column}={column}+1 WHERE url=?", (url,))
+        await db.commit()
+
+
 async def list_targets(kind: str | None = None, limit: int = 1000):
     await init_db()
     query = "SELECT * FROM verified_targets WHERE fail_count<3"
@@ -112,7 +149,9 @@ async def list_targets(kind: str | None = None, limit: int = 1000):
         params.append(kind)
     if not _captcha_key():
         query += " AND requires_captcha=0"
-    query += " ORDER BY quality DESC, fail_count ASC, last_verified_at DESC LIMIT ?"
+    # Targets that have actually published a link outrank ones that only looked
+    # postable; targets that swallowed a post without publishing fall behind.
+    query += " ORDER BY (verified * 2 - unconfirmed) DESC, quality DESC, fail_count ASC, last_verified_at DESC LIMIT ?"
     params.append(limit)
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row

@@ -18,7 +18,7 @@ from seo_engine.anchor_match import soup_has_link
 from seo_engine.api_posters import post_link
 from seo_engine.indexing import submit_url
 from seo_engine import indexer
-from seo_engine.footprint_harvester import list_targets, save_target
+from seo_engine.footprint_harvester import list_targets, record_outcome, save_target
 from seo_engine.proxy_pool import get_httpx_client
 from .migrations import run_migrations
 
@@ -285,11 +285,28 @@ class TierQueue:
                     target = {"url": job["target_url"], "engine_type": "telegraph"}
                 else:
                     kind = None if engine == "playwright" else engine
+                    cap = int(os.getenv("MAX_POSTS_PER_TARGET", "3"))
+                    busy_rows = await self._rows(
+                        """SELECT destination_url FROM jobs
+                           WHERE destination_url IS NOT NULL
+                             AND status IN ('posted','verified_live')
+                             AND date(posted_at) = date('now')
+                           GROUP BY destination_url HAVING COUNT(*) >= ?""", (cap,))
+                    busy = {row["destination_url"] for row in busy_rows}
+                    cap = int(os.getenv("MAX_POSTS_PER_TARGET", "3"))
+                    busy_rows = await self._rows(
+                        """SELECT destination_url FROM jobs
+                           WHERE destination_url IS NOT NULL
+                             AND status IN ('posted','verified_live')
+                             AND date(posted_at) = date('now')
+                           GROUP BY destination_url HAVING COUNT(*) >= ?""", (cap,))
+                    busy = {row["destination_url"] for row in busy_rows}
                     candidates = []
                     for fallback_kind in ([kind] + [k for k in ("form", "forum", "wordpress") if k != kind] + [None]):
                         if fallback_kind is None and candidates:
                             break
-                        candidates = await list_targets(kind=fallback_kind, limit=200)
+                        candidates = [c for c in await list_targets(kind=fallback_kind, limit=200)
+                                      if c["url"] not in busy]
                         if candidates:
                             break
                     if candidates:
@@ -382,6 +399,8 @@ class TierQueue:
             detail = getattr(probe, "detail", "")
             if probe:
                 await self.mark(job["id"], "verified_live")
+                await record_outcome(job["destination_url"], True)
+                await record_outcome(job["destination_url"], True)
                 await self._children(job)
                 if job["tier"] == 1:
                     await submit_url(job["destination_url"])
@@ -397,6 +416,7 @@ class TierQueue:
                 await self._verify_retry(job["id"], True, "Live anchor not found on posted page")
                 return None
             await self._verify_fail(job["id"], "Live anchor not found on posted page")
+            await record_outcome(job["destination_url"], False)
             return None
         results = await asyncio.gather(*(verify(job) for job in jobs)) if jobs else []
         return [result for result in results if result is not None]
@@ -427,7 +447,13 @@ class TierQueue:
 
     async def run_cycle(self):
         await self.requeue_failed(max_attempts=int(os.getenv("MAX_JOB_ATTEMPTS", "12")))
-        posted = await self.post_pending(limit=int(os.getenv("CYCLE_BATCH", "150")))
+        batch = int(os.getenv("CYCLE_BATCH", "150"))
+        # Tier 3 holds the deepest backlog and the lowest ids, so it starves
+        # the other tiers under a single ORDER BY id. Feed each tier explicitly.
+        shares = ((1, max(1, batch * 2 // 5)), (2, max(1, batch // 5)), (3, batch))
+        posted = []
+        for tier, limit in shares:
+            posted += await self.post_pending(tier=tier, limit=limit)
         verified = await self.verify_live_links()
         return {"posted": posted, "verified": verified, "counts": await self.counts()}
 
