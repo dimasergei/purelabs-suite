@@ -57,6 +57,7 @@ PASS_SELS = ('input[name="password"]', 'input#signup_password',
 USER_SELS = ('input[name="username"]', 'input#signup_username')
 HEADLESS = os.environ.get("PROBE_HEADLESS", "0") == "1"
 NO_PROXY = os.environ.get("PROBE_NOPROXY", "0") == "1"
+NO_UA = os.environ.get("PROBE_NOUA", "1") == "1"
 
 STEALTH_JS = """
 Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
@@ -105,8 +106,9 @@ async def dom_dump(page, tag):
             "let rect=null;"
             "if(bb){const r=bb.getBoundingClientRect();"
             "rect={w: r.width, h: r.height, x: r.x, y: r.y};}"
-            "return ({above: above, blackboxRect: rect,"
-            "bodyText: document.body.innerText.slice(0, 300)});}")
+            "const nav=({ua: navigator.userAgent.slice(0, 60), wd: navigator.webdriver});"
+            "return ({above: above, blackboxRect: rect, nav: nav,"
+            "bodyText: document.body.innerText.slice(0, 200)});}")
         log(f"dom[{tag}]={info}")
     except Exception as exc:
         log(f"dom[{tag}] failed: {exc}")
@@ -224,15 +226,17 @@ async def main():
     email = f"probe{rnd(10)}@{domain}"
     password = "Px!" + rnd(14) + "9"
     username = "mdl" + rnd(8)
-    log(f"email={email} username={username} headless={HEADLESS} noproxy={NO_PROXY}")
+    log(f"email={email} username={username} headless={HEADLESS} noproxy={NO_PROXY} noua={NO_UA}")
     proxy = None if NO_PROXY else get_playwright_proxy("tier2_dc")
     log(f"proxy={proxy}")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
             headless=HEADLESS,
             args=["--disable-blink-features=AutomationControlled"])
-        context = await browser.new_context(
-            proxy=proxy, user_agent=UA, viewport={"width": 1366, "height": 900})
+        ctx_kwargs = {"proxy": proxy, "viewport": {"width": 1366, "height": 900}}
+        if not NO_UA:
+            ctx_kwargs["user_agent"] = UA
+        context = await browser.new_context(**ctx_kwargs)
         await context.add_init_script(STEALTH_JS)
         page = await context.new_page()
         page.set_default_timeout(45000)
