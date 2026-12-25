@@ -32,6 +32,18 @@ FOOTPRINTS = (
     ('"Sign the guestbook"', "sign the guestbook"),
     ('inurl:wp-comments-post.php', "comment"),
     ('"Your email address will not be published"', "your email address will not be published"),
+    ('"Powered by WordPress" "Leave a Reply"', None),
+    ('"Notify me of new posts by email"', None),
+    ('"Powered by Blogger" "Post a Comment"', None),
+    ('"Powered by Drupal"', None),
+    ('"Powered by Joomla"', None),
+    ('"Powered by Ghost"', None),
+    ('"Powered by Typecho"', None),
+    ('"Powered by Wikidot"', None),
+    ('inurl:"/comment-page-1"', None),
+    ('"Speak Your Mind"', None),
+    ('"Sign my guestbook"', None),
+    ('inurl:guestbook.asp', None),
 )
 DB_PATH = Path(os.getenv("TARGET_DB_PATH", Path(__file__).parent / "data" / "verified_targets.db"))
 CAPTCHA_RE = re.compile(r"captcha|recaptcha|hcaptcha|turnstile", re.I)
@@ -232,9 +244,6 @@ async def probe(url: str, verify: str | None = None):
                 return None
             body = response.text[:500000]
             low = body.lower()
-            if verify and verify not in low:
-                log.info("Probe skip url=%s footprint_missing=%r", candidate, verify)
-                return None
             soup = BeautifulSoup(body, "html.parser")
             kind = engine_type(candidate, body)
             if not _postable(kind, soup, body):
