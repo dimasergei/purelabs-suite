@@ -50,8 +50,6 @@ from antidetect.captcha_adapter import resolve_captcha  # noqa: E402
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
-SUBMIT_SELS = ('button:has-text("Continue")', 'button[type="submit"]',
-               'button:has-text("Next")', 'button:has-text("Sign up")')
 EMAIL_SELS = ('input[name="email"]', 'input#signup_email',
               'input[type="email"]')
 PASS_SELS = ('input[name="password"]', 'input#signup_password',
@@ -80,15 +78,22 @@ async def shot(page, name):
 async def dom_dump(page, tag):
     try:
         info = await page.evaluate(
-            "() => ({inputs: [...document.querySelectorAll('input')]"
-            ".map(e => ({id: e.id, name: e.name, type: e.type,"
-            " ph: e.placeholder})),"
-            "buttons: [...document.querySelectorAll('button')]"
-            ".map(e => ({t: e.textContent.trim().slice(0, 20),"
-            " type: e.type, disabled: e.disabled,"
-            " cls: e.className.slice(0, 40)})).slice(0, 6),"
+            "() => {const btn=[...document.querySelectorAll('button')]"
+            ".find(b => b.textContent.trim() === 'Continue') ||"
+            "document.querySelector('button[type=submit]');"
+            "let cover=null;"
+            "if(btn){const r=btn.getBoundingClientRect();"
+            "const el=document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);"
+            "cover=el ? (el.tagName + '.' + String(el.className).slice(0,40)) : null;"
+            "cover=(el===btn || btn.contains(el)) ? 'self' : cover;}"
+            "return ({inputs: [...document.querySelectorAll('input')]"
+            ".map(e => ({name: e.name, type: e.type, ph: e.placeholder,"
+            " val: e.value.slice(0, 15)})),"
+            "continueBtn: btn ? {text: btn.textContent.trim().slice(0, 20),"
+            " disabled: btn.disabled} : null,"
+            "coverAtBtn: cover,"
             "iframes: [...document.querySelectorAll('iframe')]"
-            ".map(e => e.src.slice(0, 60)).slice(0, 5)})")
+            ".map(e => e.src.slice(0, 60)).slice(0, 5)});}")
         log(f"dom[{tag}]={info}")
     except Exception as exc:
         log(f"dom[{tag}] failed: {exc}")
@@ -98,10 +103,37 @@ async def fill_first(page, selectors, value, wait_ms=1500):
     for sel in selectors:
         try:
             await page.wait_for_selector(sel, timeout=wait_ms, state="visible")
-            await page.fill(sel, value)
+            loc = page.locator(sel).first
+            await loc.click(timeout=3000)
+            await loc.fill("")
+            await loc.press_sequentially(value, delay=40, timeout=15000)
             return sel
         except Exception:
             continue
+    return None
+
+
+async def js_click_continue(page):
+    try:
+        return await page.evaluate(
+            "() => {const b=[...document.querySelectorAll('button')]"
+            ".find(x => x.textContent.trim() === 'Continue') ||"
+            "document.querySelector('button[type=submit]');"
+            "if(b){b.click(); return 'js_clicked';} return 'no_button';}")
+    except Exception as exc:
+        log(f"js_click failed: {str(exc)[:100]}")
+        return None
+
+
+async def pw_click_continue(page):
+    for sel in ('button:has-text("Continue")', 'button[type="submit"]'):
+        try:
+            loc = page.locator(sel)
+            if await loc.count():
+                await loc.first.click(timeout=4000)
+                return sel
+        except Exception as exc:
+            log(f"click[{sel}] failed: {str(exc)[:100]}")
     return None
 
 
@@ -128,18 +160,6 @@ async def inject_token(page, kind, token):
         "{const e=document.querySelector(s);"
         " if(e){e.value=t;e.textContent=t;}}}", [name, token])
     return True
-
-
-async def click_submit(page):
-    for sel in SUBMIT_SELS:
-        try:
-            loc = page.locator(sel)
-            if await loc.count():
-                await loc.first.click(timeout=5000)
-                return sel
-        except Exception as exc:
-            log(f"click[{sel}] failed: {str(exc)[:120]}")
-    return None
 
 
 def read_verification(wait_seconds=150):
@@ -194,15 +214,17 @@ async def main():
             proxy=proxy, user_agent=UA, viewport={"width": 1366, "height": 900})
         page = await context.new_page()
         page.set_default_timeout(45000)
+        signup_ok = False
         try:
             await page.goto("https://www.tumblr.com/register",
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
             await page.wait_for_timeout(2000)
-            for stage in range(8):
+            for stage in range(6):
                 await shot(page, f"s{stage}")
                 if "/register" not in page.url:
                     log(f"left register at stage {stage}")
+                    signup_ok = True
                     break
                 await dom_dump(page, str(stage))
                 got = {}
@@ -210,7 +232,7 @@ async def main():
                 got["password"] = await fill_first(page, PASS_SELS, password)
                 got["username"] = await fill_first(
                     page, USER_SELS,
-                    username if stage < 4 else username + rnd(4))
+                    username if stage < 3 else username + rnd(4))
                 log(f"stage={stage} filled={got}")
                 try:
                     box = page.locator('input[type="checkbox"]').first
@@ -234,35 +256,35 @@ async def main():
                     else:
                         log(f"captcha_result={res}")
                     await inject_token(page, cap["kind"], token)
-                sel = await click_submit(page)
-                if not sel:
-                    try:
-                        await page.keyboard.press("Enter")
-                        sel = "enter_key"
-                    except Exception:
-                        pass
-                log(f"stage={stage} submit={sel}")
+                how = await js_click_continue(page)
+                if how in (None, "no_button"):
+                    how = await pw_click_continue(page)
+                log(f"stage={stage} submit={how}")
                 await page.wait_for_timeout(3500)
+            if not signup_ok and "/register" not in page.url:
+                signup_ok = True
+            log(f"signup_ok={signup_ok} url={page.url}")
             await shot(page, "final")
-            for label in ("Skip", "I'll do this later", "Not now"):
-                loc = page.locator(f'button:has-text("{label}"), a:has-text("{label}")')
-                if await loc.count():
-                    try:
-                        await loc.first.click(timeout=5000)
-                        await page.wait_for_timeout(2500)
-                    except Exception:
-                        pass
-                    await shot(page, "skipped")
-                    break
-            ver = await asyncio.get_event_loop().run_in_executor(
-                None, read_verification, 150)
-            log(f"verification_url={ver}")
-            if ver:
-                await page.goto(ver, wait_until="domcontentloaded")
-                await shot(page, "verified")
-            await page.goto("https://www.tumblr.com/settings/blog",
-                            wait_until="domcontentloaded")
-            await page.wait_for_timeout(3000)
+            if signup_ok:
+                for label in ("Skip", "I'll do this later", "Not now"):
+                    loc = page.locator(f'button:has-text("{label}"), a:has-text("{label}")')
+                    if await loc.count():
+                        try:
+                            await loc.first.click(timeout=4000)
+                            await page.wait_for_timeout(2500)
+                        except Exception:
+                            pass
+                        await shot(page, "skipped")
+                        break
+                ver = await asyncio.get_event_loop().run_in_executor(
+                    None, read_verification, 150)
+                log(f"verification_url={ver}")
+                if ver:
+                    await page.goto(ver, wait_until="domcontentloaded")
+                    await shot(page, "verified")
+                await page.goto("https://www.tumblr.com/settings/blog",
+                                wait_until="domcontentloaded")
+                await page.wait_for_timeout(3000)
             await shot(page, "settings")
             url = page.url
             logged = "/login" not in url and "/register" not in url
