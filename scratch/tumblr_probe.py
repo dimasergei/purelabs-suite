@@ -58,6 +58,20 @@ USER_SELS = ('input[name="username"]', 'input#signup_username')
 HEADLESS = os.environ.get("PROBE_HEADLESS", "0") == "1"
 NO_PROXY = os.environ.get("PROBE_NOPROXY", "0") == "1"
 
+STEALTH_JS = """
+Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+window.chrome = window.chrome || {runtime: {}, loadTimes: () => ({}), csi: () => ({})};
+Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
+Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']});
+const origQuery = window.navigator.permissions && window.navigator.permissions.query;
+if (origQuery) {
+  window.navigator.permissions.query = (p) =>
+    p && p.name === 'notifications'
+      ? Promise.resolve({state: Notification.permission})
+      : origQuery(p);
+}
+"""
+
 
 def rnd(n=8):
     return "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(n))
@@ -79,15 +93,6 @@ async def shot(page, name):
 
 async def dom_dump(page, tag):
     try:
-        info = await page.evaluate(
-            "() => {const btn=[...document.querySelectorAll('button')]"
-            ".find(b => b.textContent.trim() === 'Continue');"
-            "let above=null, box=null;"
-            "if(btn){const r=btn.getBoundingClientRect();"
-            "const el=document.elementFromPoint(r.x+r.width/2, Math.max(0, r.y-25));"
-            "above=el ? (el.tagName + '.' + String(el.className).slice(0, 40) + ':' +"
-            "el.textContent.trim().slice(0, 30)) : null;}",
-            ) if False else None
         info = await page.evaluate(
             "() => {const btn=[...document.querySelectorAll('button')]"
             ".find(b => b.textContent.trim() === 'Continue');"
@@ -228,6 +233,7 @@ async def main():
             args=["--disable-blink-features=AutomationControlled"])
         context = await browser.new_context(
             proxy=proxy, user_agent=UA, viewport={"width": 1366, "height": 900})
+        await context.add_init_script(STEALTH_JS)
         page = await context.new_page()
         page.set_default_timeout(45000)
 
