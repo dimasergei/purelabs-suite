@@ -95,20 +95,16 @@ async def shot(page, name):
 async def dom_dump(page, tag):
     try:
         info = await page.evaluate(
-            "() => {const btn=[...document.querySelectorAll('button')]"
-            ".find(b => b.textContent.trim() === 'Continue');"
-            "let above=null;"
-            "if(btn){const r=btn.getBoundingClientRect();"
-            "const el=document.elementFromPoint(r.x+r.width/2, Math.max(0, r.y-25));"
-            "above=el ? (el.tagName + '.' + String(el.className).slice(0, 40) + ':' +"
-            "el.textContent.trim().slice(0, 30)) : null;}"
-            "const bb=document.querySelector('iframe[src*=blackbox]');"
-            "let rect=null;"
-            "if(bb){const r=bb.getBoundingClientRect();"
-            "rect={w: r.width, h: r.height, x: r.x, y: r.y};}"
-            "const nav=({ua: navigator.userAgent.slice(0, 60), wd: navigator.webdriver});"
-            "return ({above: above, blackboxRect: rect, nav: nav,"
-            "bodyText: document.body.innerText.slice(0, 200)});}")
+            "() => {const bb=document.querySelector('iframe[src*=blackbox]');"
+            "let chain=null, html=null;"
+            "if(bb){let e=bb; const parts=[];"
+            "for(let i=0; i<4 && e; i++){const cs=getComputedStyle(e);"
+            "parts.push(e.tagName + ':' + cs.display + '/' + cs.visibility + '/' +"
+            "cs.width + 'x' + cs.height); e=e.parentElement;}"
+            "chain=parts; html=bb.outerHTML.slice(0, 200);"
+            "const r=bb.getBoundingClientRect();"
+            "var rect={w: r.width, h: r.height};} else {var rect=null;}"
+            "return ({rect: rect, chain: chain, html: html});}")
         log(f"dom[{tag}]={info}")
     except Exception as exc:
         log(f"dom[{tag}] failed: {exc}")
@@ -128,24 +124,6 @@ async def fill_first(page, selectors, value, wait_ms=1500):
     return None
 
 
-async def click_above_continue(page):
-    try:
-        r = await page.evaluate(
-            "() => {const btn=[...document.querySelectorAll('button')]"
-            ".find(b => b.textContent.trim() === 'Continue');"
-            "if(!btn) return null;"
-            "const rc=btn.getBoundingClientRect();"
-            "return {x: rc.x + rc.width/2, y: Math.max(0, rc.y - 25)};}")
-        if r and r.get("x") is not None:
-            await page.mouse.click(r["x"], r["y"])
-            log(f"clicked_above={r}")
-            await page.wait_for_timeout(800)
-            return True
-    except Exception as exc:
-        log(f"click_above failed: {str(exc)[:80]}")
-    return False
-
-
 async def js_click_continue(page):
     try:
         return await page.evaluate(
@@ -156,31 +134,6 @@ async def js_click_continue(page):
     except Exception as exc:
         log(f"js_click failed: {str(exc)[:100]}")
         return None
-
-
-async def detect_captcha(page):
-    return await page.evaluate(
-        "() => {const out={kind:null,sitekey:null};"
-        "for(const f of document.querySelectorAll('iframe')){const s=f.src||'';"
-        " if(s.includes('hcaptcha.com')) out.kind='hcaptcha';"
-        " else if(s.includes('recaptcha')) out.kind='recaptcha_v2';}"
-        "const el=document.querySelector('.h-captcha,[data-hcaptcha-widget-id]')"
-        " || document.querySelector('.g-recaptcha,[data-sitekey]');"
-        "if(el){out.sitekey=el.getAttribute('data-sitekey');"
-        " if(!out.kind) out.kind=el.className.includes('g-recaptcha')"
-        " ?'recaptcha_v2':'hcaptcha';}"
-        "return out;}")
-
-
-async def inject_token(page, kind, token):
-    if not token:
-        return False
-    name = "h-captcha-response" if kind == "hcaptcha" else "g-recaptcha-response"
-    await page.evaluate(
-        "([n,t])=>{for(const s of ['textarea[name=\"'+n+'\"]','#'+n])"
-        "{const e=document.querySelector(s);"
-        " if(e){e.value=t;e.textContent=t;}}}", [name, token])
-    return True
 
 
 def read_verification(wait_seconds=150):
@@ -226,7 +179,7 @@ async def main():
     email = f"probe{rnd(10)}@{domain}"
     password = "Px!" + rnd(14) + "9"
     username = "mdl" + rnd(8)
-    log(f"email={email} username={username} headless={HEADLESS} noproxy={NO_PROXY} noua={NO_UA}")
+    log(f"email={email} username={username} headless={HEADLESS} noproxy={NO_PROXY}")
     proxy = None if NO_PROXY else get_playwright_proxy("tier2_dc")
     log(f"proxy={proxy}")
     async with async_playwright() as pw:
@@ -244,11 +197,14 @@ async def main():
         async def on_response(resp):
             try:
                 u = resp.url
-                if any(k in u for k in ("/register", "/svc", "/api/",
-                                        "blackbox", "captcha")):
-                    log(f"net[{resp.status}] {u[:100]}")
-            except Exception:
-                pass
+                if "blackbox-api.wp.com/v1/collect" in u:
+                    body = await resp.text()
+                    log(f"collect[{resp.status}] {body[:250]}")
+                elif "/register" in u and resp.request.method == "POST":
+                    body = await resp.text()
+                    log(f"registerPOST[{resp.status}] {body[:200]}")
+            except Exception as exc:
+                log(f"resp read failed: {str(exc)[:80]}")
 
         page.on("response", on_response)
         signup_ok = False
@@ -257,7 +213,7 @@ async def main():
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
             await page.wait_for_timeout(8000)
-            for stage in range(6):
+            for stage in range(4):
                 await shot(page, f"s{stage}")
                 if "/register" not in page.url:
                     log(f"left register at stage {stage}")
@@ -271,23 +227,6 @@ async def main():
                     page, USER_SELS,
                     username if stage < 3 else username + rnd(4))
                 log(f"stage={stage} filled={got}")
-                await click_above_continue(page)
-                cap = await detect_captcha(page)
-                if cap.get("kind"):
-                    log(f"captcha={cap}")
-                    res = await resolve_captcha(kind=cap["kind"],
-                                                page_url=page.url,
-                                                sitekey=cap.get("sitekey"))
-                    token = None
-                    if isinstance(res, dict):
-                        log(f"captcha_result_keys={sorted(res.keys())}")
-                        token = res.get("token")
-                        if not token and isinstance(res.get("solution"), dict):
-                            token = res["solution"].get("token") or \
-                                res["solution"].get("gRecaptchaResponse")
-                    else:
-                        log(f"captcha_result={res}")
-                    await inject_token(page, cap["kind"], token)
                 how = await js_click_continue(page)
                 log(f"stage={stage} submit={how}")
                 await page.wait_for_timeout(4000)
