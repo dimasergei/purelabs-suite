@@ -54,7 +54,7 @@ PASS_SELS = ('input[name="password"]', 'input#signup_password',
 USER_SELS = ('input[name="username"]', 'input#signup_username')
 HEADLESS = os.environ.get("PROBE_HEADLESS", "0") == "1"
 NO_PROXY = os.environ.get("PROBE_NOPROXY", "0") == "1"
-NO_UA = os.environ.get("PROBE_NOUA", "1") == "1"
+CHANNEL = os.environ.get("PROBE_CHANNEL", "chrome")
 
 STEALTH_JS = """
 Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
@@ -94,7 +94,7 @@ async def challenge_dump(page, tag):
         info = await page.evaluate(
             "() => {const d=document.getElementById('blackbox-challenge');"
             "const btn=[...document.querySelectorAll('button[type=submit]')][0];"
-            "return ({mount: d ? d.innerHTML.slice(0, 500) : null,"
+            "return ({mount: d ? d.innerHTML.slice(0, 400) : null,"
             "childCount: d ? d.children.length : -1,"
             "btnDisabled: btn ? btn.getAttribute('aria-disabled') : null});}")
         log(f"challenge[{tag}]={info}")
@@ -170,15 +170,22 @@ async def main():
     email = f"probe{rnd(10)}@{domain}"
     password = "Px!" + rnd(14) + "9"
     username = "mdl" + rnd(8)
-    log(f"email={email} username={username} headless={HEADLESS} noproxy={NO_PROXY}")
+    log(f"email={email} username={username} headless={HEADLESS} noproxy={NO_PROXY} channel={CHANNEL}")
     proxy = None if NO_PROXY else get_playwright_proxy("tier2_dc")
     log(f"proxy={proxy}")
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(
-            headless=HEADLESS,
-            args=["--disable-blink-features=AutomationControlled"])
+        launch_kwargs = {"headless": HEADLESS,
+                         "args": ["--disable-blink-features=AutomationControlled"]}
+        if CHANNEL and CHANNEL != "none":
+            launch_kwargs["channel"] = CHANNEL
+        try:
+            browser = await pw.chromium.launch(**launch_kwargs)
+        except Exception as exc:
+            log(f"channel launch failed ({str(exc)[:80]}), falling back")
+            launch_kwargs.pop("channel", None)
+            browser = await pw.chromium.launch(**launch_kwargs)
         ctx_kwargs = {"proxy": proxy, "viewport": {"width": 1366, "height": 900}}
-        if not NO_UA:
+        if CHANNEL in ("", "none"):
             ctx_kwargs["user_agent"] = (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
@@ -188,11 +195,8 @@ async def main():
         page.set_default_timeout(45000)
 
         page.on("console", lambda m: log(f"console[{m.type}] {m.text[:140]}")
-                if m.type in ("error", "warning") else None)
+                if m.type == "error" else None)
         page.on("pageerror", lambda e: log(f"pageerror {str(e)[:140]}"))
-        page.on("requestfailed", lambda r: log(
-            f"reqfailed {r.url[:80]} {r.failure}")
-            if "blackbox" in r.url or "challenge" in r.url else None)
 
         async def on_response(resp):
             try:
@@ -208,31 +212,12 @@ async def main():
             await page.goto("https://www.tumblr.com/register",
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
+            await page.wait_for_timeout(10000)
             await challenge_dump(page, "initial")
-            got = {}
-            got["email"] = await fill_first(page, EMAIL_SELS, email)
-            log(f"filled={got}")
-            await page.wait_for_timeout(20000)
-            await challenge_dump(page, "after20s")
-            await shot(page, "challenge_wait")
-            # try clicking whatever mounted in the challenge div
-            n = await page.evaluate(
-                "() => {const d=document.getElementById('blackbox-challenge');"
-                "if(!d || !d.children.length) return 0;"
-                "let clicked=0;"
-                "const cand=d.querySelectorAll('*');"
-                "for(const e of cand){const r=e.getBoundingClientRect();"
-                "if(r.width > 5 && r.height > 5){e.click(); clicked++; break;}}"
-                "return clicked;}")
-            log(f"challenge_clicked={n}")
-            await page.wait_for_timeout(2000)
-            await challenge_dump(page, "after_click")
-            how = await submit_continue(page)
-            log(f"submit={how}")
-            await page.wait_for_timeout(5000)
-            await shot(page, "after_submit")
-            for stage in range(4):
+            for stage in range(5):
+                await shot(page, f"s{stage}")
                 if "/register" not in page.url:
+                    log(f"left register at stage {stage}")
                     signup_ok = True
                     break
                 got = {}
@@ -240,7 +225,7 @@ async def main():
                 got["password"] = await fill_first(page, PASS_SELS, password)
                 got["username"] = await fill_first(
                     page, USER_SELS,
-                    username if stage < 2 else username + rnd(4))
+                    username if stage < 3 else username + rnd(4))
                 await challenge_dump(page, f"s{stage}")
                 n = await page.evaluate(
                     "() => {const d=document.getElementById('blackbox-challenge');"
