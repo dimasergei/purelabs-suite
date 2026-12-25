@@ -56,6 +56,7 @@ PASS_SELS = ('input[name="password"]', 'input#signup_password',
              'input[type="password"]')
 USER_SELS = ('input[name="username"]', 'input#signup_username')
 HEADLESS = os.environ.get("PROBE_HEADLESS", "0") == "1"
+NO_PROXY = os.environ.get("PROBE_NOPROXY", "0") == "1"
 
 
 def rnd(n=8):
@@ -79,18 +80,28 @@ async def shot(page, name):
 async def dom_dump(page, tag):
     try:
         info = await page.evaluate(
-            "() => {const deep=[];const walk=(root)=>{for(const e of root.querySelectorAll('*')){"
-            "if(e.shadowRoot) walk(e.shadowRoot);"
-            "if(e.tagName==='INPUT' && (e.type==='checkbox' || e.type==='radio'))"
-            "deep.push({tag:'INPUT',type:e.type,name:e.name,checked:e.checked});"
-            "if(e.getAttribute && e.getAttribute('role')==='checkbox')"
-            "deep.push({tag:e.tagName,role:'checkbox',checked:e.getAttribute('aria-checked')});}};"
-            "walk(document);"
-            "const form=document.querySelector('form');"
-            "return ({inputs: [...document.querySelectorAll('input')]"
-            ".map(e => ({name: e.name, type: e.type, val: e.value.slice(0, 15)})),"
-            "deepBoxes: deep.slice(0, 8),"
-            "formHtml: form ? form.outerHTML.replace(/\\s+/g, ' ').slice(0, 900) : null});}")
+            "() => {const btn=[...document.querySelectorAll('button')]"
+            ".find(b => b.textContent.trim() === 'Continue');"
+            "let above=null, box=null;"
+            "if(btn){const r=btn.getBoundingClientRect();"
+            "const el=document.elementFromPoint(r.x+r.width/2, Math.max(0, r.y-25));"
+            "above=el ? (el.tagName + '.' + String(el.className).slice(0, 40) + ':' +"
+            "el.textContent.trim().slice(0, 30)) : null;}",
+            ) if False else None
+        info = await page.evaluate(
+            "() => {const btn=[...document.querySelectorAll('button')]"
+            ".find(b => b.textContent.trim() === 'Continue');"
+            "let above=null;"
+            "if(btn){const r=btn.getBoundingClientRect();"
+            "const el=document.elementFromPoint(r.x+r.width/2, Math.max(0, r.y-25));"
+            "above=el ? (el.tagName + '.' + String(el.className).slice(0, 40) + ':' +"
+            "el.textContent.trim().slice(0, 30)) : null;}"
+            "const bb=document.querySelector('iframe[src*=blackbox]');"
+            "let rect=null;"
+            "if(bb){const r=bb.getBoundingClientRect();"
+            "rect={w: r.width, h: r.height, x: r.x, y: r.y};}"
+            "return ({above: above, blackboxRect: rect,"
+            "bodyText: document.body.innerText.slice(0, 300)});}")
         log(f"dom[{tag}]={info}")
     except Exception as exc:
         log(f"dom[{tag}] failed: {exc}")
@@ -108,6 +119,24 @@ async def fill_first(page, selectors, value, wait_ms=1500):
         except Exception:
             continue
     return None
+
+
+async def click_above_continue(page):
+    try:
+        r = await page.evaluate(
+            "() => {const btn=[...document.querySelectorAll('button')]"
+            ".find(b => b.textContent.trim() === 'Continue');"
+            "if(!btn) return null;"
+            "const rc=btn.getBoundingClientRect();"
+            "return {x: rc.x + rc.width/2, y: Math.max(0, rc.y - 25)};}")
+        if r and r.get("x") is not None:
+            await page.mouse.click(r["x"], r["y"])
+            log(f"clicked_above={r}")
+            await page.wait_for_timeout(800)
+            return True
+    except Exception as exc:
+        log(f"click_above failed: {str(exc)[:80]}")
+    return False
 
 
 async def js_click_continue(page):
@@ -190,8 +219,8 @@ async def main():
     email = f"probe{rnd(10)}@{domain}"
     password = "Px!" + rnd(14) + "9"
     username = "mdl" + rnd(8)
-    log(f"email={email} username={username} headless={HEADLESS}")
-    proxy = get_playwright_proxy("tier2_dc")
+    log(f"email={email} username={username} headless={HEADLESS} noproxy={NO_PROXY}")
+    proxy = None if NO_PROXY else get_playwright_proxy("tier2_dc")
     log(f"proxy={proxy}")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
@@ -217,7 +246,7 @@ async def main():
             await page.goto("https://www.tumblr.com/register",
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
-            await page.wait_for_timeout(2000)
+            await page.wait_for_timeout(8000)
             for stage in range(6):
                 await shot(page, f"s{stage}")
                 if "/register" not in page.url:
@@ -232,6 +261,7 @@ async def main():
                     page, USER_SELS,
                     username if stage < 3 else username + rnd(4))
                 log(f"stage={stage} filled={got}")
+                await click_above_continue(page)
                 cap = await detect_captcha(page)
                 if cap.get("kind"):
                     log(f"captcha={cap}")
