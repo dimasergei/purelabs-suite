@@ -138,7 +138,7 @@ async def click_submit(page):
                 await loc.first.click(timeout=5000)
                 return sel
         except Exception as exc:
-            log(f"click[{sel}] failed: {str(exc).slice(0, 120) if hasattr(exc, '__str__') else exc}")
+            log(f"click[{sel}] failed: {str(exc)[:120]}")
     return None
 
 
