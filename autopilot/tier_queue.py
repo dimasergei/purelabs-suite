@@ -384,12 +384,26 @@ class TierQueue:
 
     async def verify_live_links(self, limit: int = 500):
         max_missing = int(os.getenv("VERIFY_MAX_ATTEMPTS", "6"))
+        max_missing_offsite = int(os.getenv("VERIFY_MAX_MISSING_OFFSITE", "10"))
         max_probes = int(os.getenv("VERIFY_MAX_PROBES", "12"))
+        fast_hosts = ("telegra.ph", "gist.github.com")
+
+        def is_fast(url: str | None) -> bool:
+            return any(host in (url or "") for host in fast_hosts)
+
+        # Offsite comments sit in moderation queues, so they get a 30 minute
+        # first probe and a longer backoff instead of the 5 minute fast path.
         jobs = await self._rows(
             """SELECT * FROM jobs WHERE status='posted'
-               AND posted_at <= datetime('now', '-' || (300 * (1 << MIN(verify_attempts, 6))) || ' seconds')
+               AND posted_at <= datetime('now', '-' || (
+                   CASE WHEN destination_url LIKE '%telegra.ph%'
+                             OR destination_url LIKE '%gist.github.com%'
+                        THEN (300 * (1 << MIN(verify_attempts, 6)))
+                        ELSE (1800 * (1 << MIN(verify_attempts, 5)))
+                   END) || ' seconds')
                LIMIT ?""", (limit,))
         semaphore = asyncio.Semaphore(max(1, int(os.getenv("VERIFY_CONCURRENCY", "20"))))
+
         async def verify(job):
             if not job["destination_url"]:
                 return None
@@ -400,24 +414,25 @@ class TierQueue:
             if probe:
                 await self.mark(job["id"], "verified_live")
                 await record_outcome(job["destination_url"], True)
-                await record_outcome(job["destination_url"], True)
                 await self._children(job)
                 if job["tier"] == 1:
                     await submit_url(job["destination_url"])
                     await indexer.submit([job["destination_url"]])
                 return job["id"]
+            allowed_missing = max_missing if is_fast(job["destination_url"]) else max_missing_offsite
             if state == "unreachable":
                 if job["verify_attempts"] >= max_probes:
                     await self._verify_fail(job["id"], f"unverifiable: {detail}")
                 else:
                     await self._verify_retry(job["id"], False, f"unreachable: {detail}")
                 return None
-            if job["verify_missing"] + 1 < max_missing:
+            if job["verify_missing"] + 1 < allowed_missing:
                 await self._verify_retry(job["id"], True, "Live anchor not found on posted page")
                 return None
             await self._verify_fail(job["id"], "Live anchor not found on posted page")
             await record_outcome(job["destination_url"], False)
             return None
+
         results = await asyncio.gather(*(verify(job) for job in jobs)) if jobs else []
         return [result for result in results if result is not None]
 

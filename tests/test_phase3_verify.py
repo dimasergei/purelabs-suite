@@ -160,3 +160,30 @@ def test_real_engine_is_tried_before_telegraph(tmp_path, monkeypatch):
     asyncio.run(run())
     assert seen[0] == "wordpress"
     assert seen[-1] == "telegraph"
+
+
+def test_offsite_posts_wait_longer_before_probing(tmp_path, monkeypatch):
+    queue = TierQueue(tmp_path / "q.db")
+
+    async def run():
+        await queue.init()
+        fast = await queue.enqueue(1, SITE, "telegraph")
+        slow = await queue.enqueue(1, SITE, "wordpress")
+        await queue.mark(fast, "posted", "https://telegra.ph/x")
+        await queue.mark(slow, "posted", "https://example.com/post")
+        await queue._execute(
+            "UPDATE jobs SET posted_at=datetime('now','-6 minutes') WHERE id IN (?,?)", (fast, slow))
+        seen = []
+
+        async def probe(url, destination):
+            seen.append(url)
+            return AnchorProbe(True, "live")
+
+        queue._has_live_anchor = probe
+        await queue.verify_live_links()
+        await queue.close()
+        return seen
+
+    seen = asyncio.run(run())
+    assert len(seen) == 1
+    assert "telegra.ph" in seen[0]
