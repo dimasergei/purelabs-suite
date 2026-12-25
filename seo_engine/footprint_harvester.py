@@ -13,6 +13,7 @@ import aiosqlite
 from bs4 import BeautifulSoup
 
 from .proxy_pool import get_httpx_client
+from .quality import score as quality_score
 
 # (Bing query, literal phrase that must appear on the landing page for a real match)
 FOOTPRINTS = (
@@ -68,6 +69,9 @@ async def init_db():
             url TEXT UNIQUE, engine_type TEXT, requires_auth INTEGER DEFAULT 0,
             requires_captcha INTEGER DEFAULT 0, last_verified_at TEXT DEFAULT CURRENT_TIMESTAMP,
             fail_count INTEGER DEFAULT 0)""")
+        columns = {row[1] for row in await db.execute_fetchall("PRAGMA table_info(verified_targets)")}
+        if "quality" not in columns:
+            await db.execute("ALTER TABLE verified_targets ADD COLUMN quality INTEGER DEFAULT 0")
         await db.commit()
 
 
@@ -83,17 +87,19 @@ def engine_type(url: str, text: str) -> str:
     return "form"
 
 
-async def save_target(url: str, kind: str, requires_auth=False, requires_captcha=False, failure=False):
+async def save_target(url: str, kind: str, requires_auth=False, requires_captcha=False, failure=False,
+                      quality: int | None = None):
     await init_db()
     async with aiosqlite.connect(DB_PATH) as db:
         if failure:
             await db.execute("""INSERT INTO verified_targets(url,engine_type,fail_count) VALUES(?,?,1)
                 ON CONFLICT(url) DO UPDATE SET fail_count=fail_count+1,last_verified_at=CURRENT_TIMESTAMP""", (url, kind))
         else:
-            await db.execute("""INSERT INTO verified_targets(url,engine_type,requires_auth,requires_captcha,fail_count)
-                VALUES(?,?,?,?,0) ON CONFLICT(url) DO UPDATE SET engine_type=excluded.engine_type,
+            await db.execute("""INSERT INTO verified_targets(url,engine_type,requires_auth,requires_captcha,fail_count,quality)
+                VALUES(?,?,?,?,0,?) ON CONFLICT(url) DO UPDATE SET engine_type=excluded.engine_type,
                 requires_auth=excluded.requires_auth,requires_captcha=excluded.requires_captcha,
-                last_verified_at=CURRENT_TIMESTAMP,fail_count=0""", (url, kind, int(requires_auth), int(requires_captcha)))
+                last_verified_at=CURRENT_TIMESTAMP,fail_count=0,quality=excluded.quality""",
+                (url, kind, int(requires_auth), int(requires_captcha), quality or 0))
         await db.commit()
 
 
@@ -106,7 +112,7 @@ async def list_targets(kind: str | None = None, limit: int = 1000):
         params.append(kind)
     if not _captcha_key():
         query += " AND requires_captcha=0"
-    query += " ORDER BY fail_count ASC, last_verified_at DESC LIMIT ?"
+    query += " ORDER BY quality DESC, fail_count ASC, last_verified_at DESC LIMIT ?"
     params.append(limit)
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -253,9 +259,14 @@ async def probe(url: str, verify: str | None = None):
             if captcha and not _captcha_key():
                 log.info("Probe record url=%s captcha present, no CAPTCHA key configured", candidate)
             auth = bool(soup.find("input", {"type": "password"}))
-            await save_target(candidate, kind, auth, captcha)
-            log.info("Probe saved url=%s kind=%s auth=%s captcha=%s", candidate, kind, auth, captcha)
-            return {"url": candidate, "engine_type": kind, "requires_auth": auth, "requires_captcha": captcha}
+            value, why = quality_score(candidate, soup, body, captcha, auth)
+            if value < int(os.getenv("QUALITY_MIN_SCORE", "40")):
+                log.info("Probe skip url=%s quality=%d reason=%s", candidate, value, why)
+                return None
+            await save_target(candidate, kind, auth, captcha, quality=value)
+            log.info("Probe saved url=%s kind=%s quality=%d reason=%s", candidate, kind, value, why)
+            return {"url": candidate, "engine_type": kind, "requires_auth": auth,
+                    "requires_captcha": captcha, "quality": value}
     except Exception as exc:
         log.warning("Target probe failed url=%s error=%s", candidate, exc)
         return None

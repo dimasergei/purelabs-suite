@@ -17,6 +17,7 @@ from seo_engine.anchor_match import link_matches as _link_matches
 from seo_engine.anchor_match import soup_has_link
 from seo_engine.api_posters import post_link
 from seo_engine.indexing import submit_url
+from seo_engine import indexer
 from seo_engine.footprint_harvester import list_targets, save_target
 from seo_engine.proxy_pool import get_httpx_client
 from .migrations import run_migrations
@@ -384,6 +385,7 @@ class TierQueue:
                 await self._children(job)
                 if job["tier"] == 1:
                     await submit_url(job["destination_url"])
+                    await indexer.submit([job["destination_url"]])
                 return job["id"]
             if state == "unreachable":
                 if job["verify_attempts"] >= max_probes:
