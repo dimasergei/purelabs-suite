@@ -79,13 +79,14 @@ async def dom_dump(page, tag):
     try:
         info = await page.evaluate(
             "() => ({inputs: [...document.querySelectorAll('input')]"
-            ".map(e => ({name: e.name, type: e.type, ph: e.placeholder,"
-            " val: e.value.slice(0, 15)})),"
+            ".map(e => ({name: e.name, type: e.type, val: e.value.slice(0, 15)})),"
+            "checkboxes: [...document.querySelectorAll(" +
+            "'[role=\\\"checkbox\\\"], input[type=checkbox], [class*=heckbox]')" +
+            "].map(e => ({tag: e.tagName, cls: String(e.className).slice(0, 40),"
+            " checked: !!(e.checked || e.getAttribute('aria-checked'))})),"
             "errors: [...document.querySelectorAll(" +
-            "'[class*=\"error\"], [class*=\"Error\"], [role=\"alert\"],' +"
-            " '[class*=\"invalid\"], .validation, form p')" +
-            "].map(e => e.textContent.trim().slice(0, 60)).filter(t => t).slice(0, 6),"
-            "bodyText: document.body.innerText.slice(0, 400)})")
+            "'[class*=\"error\"], [role=\"alert\"], [class*=\"invalid\"]')" +
+            "].map(e => e.textContent.trim().slice(0, 60)).filter(t => t).slice(0, 4)})")
         log(f"dom[{tag}]={info}")
     except Exception as exc:
         log(f"dom[{tag}] failed: {exc}")
@@ -103,6 +104,30 @@ async def fill_first(page, selectors, value, wait_ms=1500):
         except Exception:
             continue
     return None
+
+
+async def tick_box(page):
+    try:
+        r = await page.evaluate(
+            "() => {const cand=[...document.querySelectorAll(" +
+            "'[role=checkbox], input[type=checkbox], [class*=heckbox]')];"
+            "for(const e of cand){if(e.checked === false ||"
+            "e.getAttribute('aria-checked') === 'false'){"
+            "const r=e.getBoundingClientRect();"
+            "return {x: r.x+r.width/2, y: r.y+r.height/2, found: true};}}"
+            "return {found: cand.length > 0};}")
+        log(f"tick_probe={r}")
+        if not r:
+            return False
+        if r.get("found") and r.get("x") is not None:
+            await page.mouse.click(r["x"], r["y"])
+            await page.wait_for_timeout(800)
+            return True
+        if r.get("found"):
+            return True
+    except Exception as exc:
+        log(f"tick_box failed: {str(exc)[:100]}")
+    return False
 
 
 async def js_click_continue(page):
@@ -212,7 +237,7 @@ async def main():
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
             await page.wait_for_timeout(2000)
-            for stage in range(4):
+            for stage in range(5):
                 await shot(page, f"s{stage}")
                 if "/register" not in page.url:
                     log(f"left register at stage {stage}")
@@ -226,6 +251,7 @@ async def main():
                     page, USER_SELS,
                     username if stage < 3 else username + rnd(4))
                 log(f"stage={stage} filled={got}")
+                await tick_box(page)
                 cap = await detect_captcha(page)
                 if cap.get("kind"):
                     log(f"captcha={cap}")
