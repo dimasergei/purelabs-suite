@@ -6,3 +6,6 @@ __pycache__/
 proxies.txt
 autopilot/data/
 seo_engine/data/
+scratch/
+.cache/
+.playwright/
