@@ -84,7 +84,9 @@ async def dom_dump(page, tag):
             ".map(e => ({id: e.id, name: e.name, type: e.type,"
             " ph: e.placeholder})),"
             "buttons: [...document.querySelectorAll('button')]"
-            ".map(e => e.textContent.trim().slice(0, 30)).slice(0, 10),"
+            ".map(e => ({t: e.textContent.trim().slice(0, 20),"
+            " type: e.type, disabled: e.disabled,"
+            " cls: e.className.slice(0, 40)})).slice(0, 6),"
             "iframes: [...document.querySelectorAll('iframe')]"
             ".map(e => e.src.slice(0, 60)).slice(0, 5)})")
         log(f"dom[{tag}]={info}")
@@ -92,7 +94,7 @@ async def dom_dump(page, tag):
         log(f"dom[{tag}] failed: {exc}")
 
 
-async def fill_first(page, selectors, value, wait_ms=2500):
+async def fill_first(page, selectors, value, wait_ms=1500):
     for sel in selectors:
         try:
             await page.wait_for_selector(sel, timeout=wait_ms, state="visible")
@@ -126,6 +128,18 @@ async def inject_token(page, kind, token):
         "{const e=document.querySelector(s);"
         " if(e){e.value=t;e.textContent=t;}}}", [name, token])
     return True
+
+
+async def click_submit(page):
+    for sel in SUBMIT_SELS:
+        try:
+            loc = page.locator(sel)
+            if await loc.count():
+                await loc.first.click(timeout=5000)
+                return sel
+        except Exception as exc:
+            log(f"click[{sel}] failed: {str(exc).slice(0, 120) if hasattr(exc, '__str__') else exc}")
+    return None
 
 
 def read_verification(wait_seconds=150):
@@ -187,10 +201,10 @@ async def main():
             await page.wait_for_timeout(2000)
             for stage in range(8):
                 await shot(page, f"s{stage}")
-                await dom_dump(page, str(stage))
                 if "/register" not in page.url:
                     log(f"left register at stage {stage}")
                     break
+                await dom_dump(page, str(stage))
                 got = {}
                 got["email"] = await fill_first(page, EMAIL_SELS, email)
                 got["password"] = await fill_first(page, PASS_SELS, password)
@@ -201,7 +215,7 @@ async def main():
                 try:
                     box = page.locator('input[type="checkbox"]').first
                     if await box.count() and not await box.is_checked():
-                        await box.check()
+                        await box.check(timeout=3000)
                 except Exception:
                     pass
                 cap = await detect_captcha(page)
@@ -220,23 +234,21 @@ async def main():
                     else:
                         log(f"captcha_result={res}")
                     await inject_token(page, cap["kind"], token)
-                clicked = False
-                for sel in SUBMIT_SELS:
+                sel = await click_submit(page)
+                if not sel:
                     try:
-                        if await page.locator(sel).count():
-                            await page.click(sel)
-                            clicked = True
-                            break
+                        await page.keyboard.press("Enter")
+                        sel = "enter_key"
                     except Exception:
-                        continue
-                log(f"stage={stage} submit_clicked={clicked}")
+                        pass
+                log(f"stage={stage} submit={sel}")
                 await page.wait_for_timeout(3500)
             await shot(page, "final")
             for label in ("Skip", "I'll do this later", "Not now"):
                 loc = page.locator(f'button:has-text("{label}"), a:has-text("{label}")')
                 if await loc.count():
                     try:
-                        await loc.first.click()
+                        await loc.first.click(timeout=5000)
                         await page.wait_for_timeout(2500)
                     except Exception:
                         pass
