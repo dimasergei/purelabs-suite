@@ -407,7 +407,21 @@ class TierQueue:
     async def quality_metrics(self):
         rows = await self._rows("SELECT status, COUNT(DISTINCT destination_url) AS destinations, COUNT(DISTINCT CASE WHEN destination_url LIKE 'https://telegra.ph/%' THEN NULL ELSE destination_url END) AS non_telegraph FROM jobs GROUP BY status")
         targets = await self._rows("SELECT COUNT(*) AS total FROM jobs WHERE target_url LIKE ?", (SITE_BASE_URL + "%",))
-        return {"by_status": rows, "site_target_jobs": targets[0]["total"] if targets else 0}
+        engines = await self._rows(
+            "SELECT engine_type, status, COUNT(*) AS jobs FROM jobs GROUP BY engine_type, status ORDER BY engine_type, status")
+        placed = await self._rows(
+            "SELECT destination_url FROM jobs WHERE status IN ('posted','verified_live') AND destination_url IS NOT NULL")
+        hosts = Counter(urlsplit(row["destination_url"]).netloc.lower() for row in placed)
+        total = sum(hosts.values())
+        non_telegraph = total - sum(count for host, count in hosts.items() if host.endswith("telegra.ph"))
+        return {
+            "by_status": rows,
+            "by_engine": engines,
+            "site_target_jobs": targets[0]["total"] if targets else 0,
+            "placed": total,
+            "non_telegraph_pct": round(100 * non_telegraph / total, 1) if total else 0.0,
+            "placement_hosts": hosts.most_common(15),
+        }
 
     async def run_cycle(self):
         await self.requeue_failed(max_attempts=int(os.getenv("MAX_JOB_ATTEMPTS", "12")))

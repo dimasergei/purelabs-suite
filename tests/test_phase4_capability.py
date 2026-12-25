@@ -105,3 +105,23 @@ def test_unconfirmed_submission_marks_posted(tmp_path, monkeypatch):
     assert row["status"] == "posted"
     assert row["destination_url"] == "https://example.org/page"
     assert row["error"] == "awaiting confirmation"
+
+
+def test_quality_metrics_reports_engine_and_host_mix(tmp_path):
+    queue = TierQueue(tmp_path / "q.db")
+
+    async def run():
+        await queue.init()
+        telegraph = await queue.enqueue(1, SITE, "telegraph")
+        await queue.mark(telegraph, "posted", "https://telegra.ph/one")
+        wordpress = await queue.enqueue(1, SITE, "wordpress")
+        await queue.mark(wordpress, "posted", "https://example.org/post")
+        metrics = await queue.quality_metrics()
+        await queue.close()
+        return metrics
+
+    metrics = asyncio.run(run())
+    assert metrics["placed"] == 2
+    assert metrics["non_telegraph_pct"] == 50.0
+    assert ("example.org", 1) in metrics["placement_hosts"]
+    assert any(row["engine_type"] == "wordpress" for row in metrics["by_engine"])
