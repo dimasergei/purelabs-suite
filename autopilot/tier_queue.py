@@ -7,7 +7,8 @@ import os
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
-from urllib.parse import urlsplit
+from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit
 
 import aiosqlite
 from bs4 import BeautifulSoup
@@ -45,6 +46,8 @@ CREATE TABLE IF NOT EXISTS jobs(
     attempts INTEGER DEFAULT 0,
     touches INTEGER NOT NULL DEFAULT 0,
     slot INTEGER,
+    verify_attempts INTEGER NOT NULL DEFAULT 0,
+    verify_missing INTEGER NOT NULL DEFAULT 0,
     error TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     posted_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -63,6 +66,58 @@ PRAGMAS = (
 async def _apply_pragmas(db):
     for statement in PRAGMAS:
         await db.execute(statement)
+
+
+@dataclass
+class AnchorProbe:
+    """Verification result. Falsy when the anchor was not found."""
+
+    live: bool
+    state: str = "missing"
+    detail: str = ""
+
+    def __bool__(self) -> bool:
+        return self.live
+
+
+def _host_key(host: str | None) -> str:
+    host = (host or "").lower().strip(".")
+    return host[4:] if host.startswith("www.") else host
+
+
+def _link_matches(href: str, page_url: str, destination: str) -> bool:
+    """Match a link to the money site across scheme, www, slash and wrappers."""
+    href = (href or "").strip()
+    if not href or href.startswith(("mailto:", "javascript:", "#", "tel:", "data:")):
+        return False
+    try:
+        wanted = urlsplit(destination)
+    except ValueError:
+        return False
+    wanted_host = _host_key(wanted.hostname)
+    if not wanted_host:
+        return False
+    # Redirect wrappers keep the real target inside the query string.
+    if wanted_host in href.lower():
+        return True
+    try:
+        candidate = urlsplit(urljoin(page_url, href))
+    except ValueError:
+        return False
+    if _host_key(candidate.hostname) != wanted_host:
+        return False
+    wanted_path = wanted.path.rstrip("/") or "/"
+    if wanted_path == "/":
+        return True
+    candidate_path = candidate.path.rstrip("/") or "/"
+    return candidate_path == wanted_path or candidate_path.startswith(wanted_path + "/")
+
+
+def _anchor_present(soup, page_url: str, destination: str) -> bool:
+    for anchor in soup.find_all("a", href=True):
+        if _link_matches(anchor["href"], page_url, destination):
+            return True
+    return False
 
 
 def anchor_for(target_url: str, sequence: int, existing_counts=None) -> str:
@@ -263,7 +318,7 @@ class TierQueue:
             else:
                 # One genuine CMS attempt per job; subsequent attempts use a
                 # reliably live host instead of looping on the same failure.
-                if job["attempts"] >= 1:
+                if job["attempts"] >= int(os.getenv("TELEGRAPH_FALLBACK_AFTER", "3")):
                     fallback = "telegraph"
                     target = {"url": job["target_url"], "engine_type": fallback}
                 else:
@@ -319,33 +374,65 @@ class TierQueue:
         try:
             async with get_httpx_client() as client:
                 response = await client.get(url)
-                if response.status_code != 200:
-                    return False
-                soup = BeautifulSoup(response.text, "html.parser")
-                wanted = destination.split("#")[0].rstrip("/").lower()
-                for anchor in soup.find_all("a", href=True):
-                    href = anchor["href"].split("#")[0].rstrip("/").lower()
-                    if href == wanted:
-                        return True
-        except Exception:
-            pass
-        return False
+        except Exception as exc:
+            return AnchorProbe(False, "unreachable", str(exc)[:120])
+        if response.status_code in (403, 429) or response.status_code >= 500:
+            return AnchorProbe(False, "unreachable", f"HTTP {response.status_code}")
+        if response.status_code != 200:
+            return AnchorProbe(False, "missing", f"HTTP {response.status_code}")
+        soup = BeautifulSoup(response.text, "html.parser")
+        if _anchor_present(soup, str(response.url), destination):
+            return AnchorProbe(True, "live")
+        return AnchorProbe(False, "missing", "no matching link")
+
+    async def _verify_retry(self, job_id: int, conclusive: bool, note: str):
+        await self._execute(
+            """UPDATE jobs SET verify_attempts=verify_attempts+1,
+               verify_missing=verify_missing+?, error=?, posted_at=CURRENT_TIMESTAMP,
+               touches=touches+1 WHERE id=?""",
+            (1 if conclusive else 0, note[:300], job_id))
+
+    async def _verify_fail(self, job_id: int, note: str):
+        await self._execute(
+            """UPDATE jobs SET verify_attempts=verify_attempts+1,
+               verify_missing=verify_missing+1, status='failed', error=?,
+               posted_at=CURRENT_TIMESTAMP, touches=touches+1 WHERE id=?""",
+            (note[:300], job_id))
 
     async def verify_live_links(self, limit: int = 500):
-        jobs = await self._rows("SELECT * FROM jobs WHERE status='posted' AND posted_at <= datetime('now', '-300 seconds') LIMIT ?", (limit,))
+        max_missing = int(os.getenv("VERIFY_MAX_ATTEMPTS", "6"))
+        max_probes = int(os.getenv("VERIFY_MAX_PROBES", "12"))
+        jobs = await self._rows(
+            """SELECT * FROM jobs WHERE status='posted'
+               AND posted_at <= datetime('now', '-' || (300 * (1 << MIN(verify_attempts, 6))) || ' seconds')
+               LIMIT ?""", (limit,))
         semaphore = asyncio.Semaphore(max(1, int(os.getenv("VERIFY_CONCURRENCY", "20"))))
         async def verify(job):
             if not job["destination_url"]:
                 return None
             async with semaphore:
-                live = await self._has_live_anchor(job["destination_url"], job["target_url"])
-            if live:
+                probe = await self._has_live_anchor(job["destination_url"], job["target_url"])
+            state = getattr(probe, "state", "missing")
+            detail = getattr(probe, "detail", "")
+            if probe:
                 await self.mark(job["id"], "verified_live")
                 await self._children(job)
                 if job["tier"] == 1:
                     await submit_url(job["destination_url"])
                 return job["id"]
-            await self.mark(job["id"], "failed", error="Live anchor not found on posted page")
+            # An unreachable page proves nothing about the anchor, so it only
+            # spends the probe budget; a page that loaded without the link is
+            # a conclusive negative and spends the missing budget.
+            if state == "unreachable":
+                if job["verify_attempts"] >= max_probes:
+                    await self._verify_fail(job["id"], f"unverifiable: {detail}")
+                else:
+                    await self._verify_retry(job["id"], False, f"unreachable: {detail}")
+                return None
+            if job["verify_missing"] + 1 < max_missing:
+                await self._verify_retry(job["id"], True, "Live anchor not found on posted page")
+                return None
+            await self._verify_fail(job["id"], "Live anchor not found on posted page")
             return None
         results = await asyncio.gather(*(verify(job) for job in jobs)) if jobs else []
         return [result for result in results if result is not None]

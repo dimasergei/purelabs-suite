@@ -2,6 +2,7 @@ import asyncio
 import sqlite3
 
 from autopilot.migrations import run_migrations
+from autopilot.migrations import TARGET_VERSION
 from autopilot.tier_queue import TierQueue
 
 SITE = "https://www.moleculedept.com/"
@@ -116,12 +117,13 @@ def test_migration_is_idempotent_and_preserves_row_count(tmp_path):
         first = TierQueue(path)
         await first.init()
         before = await first._rows("SELECT id,status,attempts,touches FROM jobs ORDER BY id")
+        await first.close()
         second = TierQueue(path)
         await second.init()
         after = await second._rows("SELECT id,status,attempts,touches FROM jobs ORDER BY id")
         assert before == after
         assert len(after) == 3
-        assert (await second._rows("PRAGMA user_version"))[0]["user_version"] == 1
+        assert (await second._rows("PRAGMA user_version"))[0]["user_version"] == TARGET_VERSION
         await second.close()
 
     asyncio.run(run())

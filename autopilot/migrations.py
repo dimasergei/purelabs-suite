@@ -5,7 +5,7 @@ import logging
 
 log = logging.getLogger(__name__)
 
-TARGET_VERSION = 1
+TARGET_VERSION = 2
 
 
 async def _columns(db, table: str) -> set[str]:
@@ -27,14 +27,9 @@ async def _migrate_001(db) -> None:
 
     before = await _scalar(db, "SELECT COUNT(*) FROM jobs")
 
-    # The old counter incremented on every status change, including requeues,
-    # so jobs burned their retry budget without ever posting. Preserve the old
-    # value as touches; attempts becomes a real post-attempt counter.
     await db.execute("UPDATE jobs SET touches = attempts")
     await db.execute("UPDATE jobs SET attempts = CASE WHEN status = 'pending' THEN 0 ELSE 1 END")
 
-    # Number siblings so a repeated _children() run is a no-op instead of a
-    # second full fan-out. Slots are per parent, so all 25 survive.
     await db.execute(
         """WITH ranked AS (
                SELECT id, ROW_NUMBER() OVER (
@@ -64,7 +59,18 @@ async def _migrate_001(db) -> None:
         raise RuntimeError(f"row count changed during migration: {before} -> {after}")
 
 
-MIGRATIONS = {1: _migrate_001}
+async def _migrate_002(db) -> None:
+    """Track verification probes separately from conclusive negatives."""
+    columns = await _columns(db, "jobs")
+    if "verify_attempts" not in columns:
+        await db.execute("ALTER TABLE jobs ADD COLUMN verify_attempts INTEGER NOT NULL DEFAULT 0")
+    if "verify_missing" not in columns:
+        await db.execute("ALTER TABLE jobs ADD COLUMN verify_missing INTEGER NOT NULL DEFAULT 0")
+    # Jobs already in 'posted' have been probed at least once by the old path.
+    await db.execute("UPDATE jobs SET verify_attempts = 1 WHERE status = 'posted'")
+
+
+MIGRATIONS = {1: _migrate_001, 2: _migrate_002}
 
 
 async def run_migrations(db) -> int:
