@@ -78,22 +78,14 @@ async def shot(page, name):
 async def dom_dump(page, tag):
     try:
         info = await page.evaluate(
-            "() => {const btn=[...document.querySelectorAll('button')]"
-            ".find(b => b.textContent.trim() === 'Continue') ||"
-            "document.querySelector('button[type=submit]');"
-            "let cover=null;"
-            "if(btn){const r=btn.getBoundingClientRect();"
-            "const el=document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);"
-            "cover=el ? (el.tagName + '.' + String(el.className).slice(0,40)) : null;"
-            "cover=(el===btn || btn.contains(el)) ? 'self' : cover;}"
-            "return ({inputs: [...document.querySelectorAll('input')]"
+            "() => ({inputs: [...document.querySelectorAll('input')]"
             ".map(e => ({name: e.name, type: e.type, ph: e.placeholder,"
             " val: e.value.slice(0, 15)})),"
-            "continueBtn: btn ? {text: btn.textContent.trim().slice(0, 20),"
-            " disabled: btn.disabled} : null,"
-            "coverAtBtn: cover,"
-            "iframes: [...document.querySelectorAll('iframe')]"
-            ".map(e => e.src.slice(0, 60)).slice(0, 5)});}")
+            "errors: [...document.querySelectorAll(" +
+            "'[class*=\"error\"], [class*=\"Error\"], [role=\"alert\"],' +"
+            " '[class*=\"invalid\"], .validation, form p')" +
+            "].map(e => e.textContent.trim().slice(0, 60)).filter(t => t).slice(0, 6),"
+            "bodyText: document.body.innerText.slice(0, 400)})")
         log(f"dom[{tag}]={info}")
     except Exception as exc:
         log(f"dom[{tag}] failed: {exc}")
@@ -123,18 +115,6 @@ async def js_click_continue(page):
     except Exception as exc:
         log(f"js_click failed: {str(exc)[:100]}")
         return None
-
-
-async def pw_click_continue(page):
-    for sel in ('button:has-text("Continue")', 'button[type="submit"]'):
-        try:
-            loc = page.locator(sel)
-            if await loc.count():
-                await loc.first.click(timeout=4000)
-                return sel
-        except Exception as exc:
-            log(f"click[{sel}] failed: {str(exc)[:100]}")
-    return None
 
 
 async def detect_captcha(page):
@@ -207,6 +187,7 @@ async def main():
     username = "mdl" + rnd(8)
     log(f"email={email} username={username}")
     proxy = get_playwright_proxy("tier2_dc")
+    log(f"proxy={proxy}")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
             headless=True, args=["--disable-blink-features=AutomationControlled"])
@@ -214,13 +195,24 @@ async def main():
             proxy=proxy, user_agent=UA, viewport={"width": 1366, "height": 900})
         page = await context.new_page()
         page.set_default_timeout(45000)
+
+        async def on_response(resp):
+            try:
+                u = resp.url
+                if any(k in u for k in ("/register", "/svc", "/api/",
+                                        "blackbox", "captcha")):
+                    log(f"net[{resp.status}] {u[:100]}")
+            except Exception:
+                pass
+
+        page.on("response", on_response)
         signup_ok = False
         try:
             await page.goto("https://www.tumblr.com/register",
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
             await page.wait_for_timeout(2000)
-            for stage in range(6):
+            for stage in range(4):
                 await shot(page, f"s{stage}")
                 if "/register" not in page.url:
                     log(f"left register at stage {stage}")
@@ -234,12 +226,6 @@ async def main():
                     page, USER_SELS,
                     username if stage < 3 else username + rnd(4))
                 log(f"stage={stage} filled={got}")
-                try:
-                    box = page.locator('input[type="checkbox"]').first
-                    if await box.count() and not await box.is_checked():
-                        await box.check(timeout=3000)
-                except Exception:
-                    pass
                 cap = await detect_captcha(page)
                 if cap.get("kind"):
                     log(f"captcha={cap}")
@@ -257,10 +243,8 @@ async def main():
                         log(f"captcha_result={res}")
                     await inject_token(page, cap["kind"], token)
                 how = await js_click_continue(page)
-                if how in (None, "no_button"):
-                    how = await pw_click_continue(page)
                 log(f"stage={stage} submit={how}")
-                await page.wait_for_timeout(3500)
+                await page.wait_for_timeout(4000)
             if not signup_ok and "/register" not in page.url:
                 signup_ok = True
             log(f"signup_ok={signup_ok} url={page.url}")
