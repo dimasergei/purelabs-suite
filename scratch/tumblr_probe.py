@@ -55,6 +55,7 @@ EMAIL_SELS = ('input[name="email"]', 'input#signup_email',
 PASS_SELS = ('input[name="password"]', 'input#signup_password',
              'input[type="password"]')
 USER_SELS = ('input[name="username"]', 'input#signup_username')
+HEADLESS = os.environ.get("PROBE_HEADLESS", "0") == "1"
 
 
 def rnd(n=8):
@@ -78,52 +79,21 @@ async def shot(page, name):
 async def dom_dump(page, tag):
     try:
         info = await page.evaluate(
-            "() => ({inputs: [...document.querySelectorAll('input')]"
+            "() => {const deep=[];const walk=(root)=>{for(const e of root.querySelectorAll('*')){"
+            "if(e.shadowRoot) walk(e.shadowRoot);"
+            "if(e.tagName==='INPUT' && (e.type==='checkbox' || e.type==='radio'))"
+            "deep.push({tag:'INPUT',type:e.type,name:e.name,checked:e.checked});"
+            "if(e.getAttribute && e.getAttribute('role')==='checkbox')"
+            "deep.push({tag:e.tagName,role:'checkbox',checked:e.getAttribute('aria-checked')});}};"
+            "walk(document);"
+            "const form=document.querySelector('form');"
+            "return ({inputs: [...document.querySelectorAll('input')]"
             ".map(e => ({name: e.name, type: e.type, val: e.value.slice(0, 15)})),"
-            "errors: [...document.querySelectorAll(" +
-            "'[class*=\"error\"], [role=\"alert\"], [class*=\"invalid\"]')" +
-            "].map(e => e.textContent.trim().slice(0, 60)).filter(t => t).slice(0, 4)})")
+            "deepBoxes: deep.slice(0, 8),"
+            "formHtml: form ? form.outerHTML.replace(/\\s+/g, ' ').slice(0, 900) : null});}")
         log(f"dom[{tag}]={info}")
     except Exception as exc:
         log(f"dom[{tag}] failed: {exc}")
-
-
-async def frame_hunt(page):
-    for frame in page.frames:
-        if frame == page.main_frame:
-            continue
-        url = (frame.url or "")[:90]
-        try:
-            info = await frame.evaluate(
-                "() => ({cbs: [...document.querySelectorAll(" +
-                "'[role=checkbox], input[type=checkbox], [class*=heckbox], label')" +
-                "].map(e => ({tag: e.tagName, cls: String(e.className).slice(0, 30),"
-                " txt: (e.textContent || '').trim().slice(0, 30)})).slice(0, 8),"
-                "body: document.body ? document.body.innerText.slice(0, 150) : null})")
-            log(f"frame[{url}]={info}")
-        except Exception as exc:
-            log(f"frame[{url}] eval failed: {str(exc)[:80]}")
-
-
-async def tick_frame_box(page):
-    for frame in page.frames:
-        if frame == page.main_frame:
-            continue
-        url = frame.url or ""
-        if not url:
-            continue
-        for sel in ('[role="checkbox"]', 'input[type="checkbox"]',
-                    '[class*="checkbox"]'):
-            try:
-                loc = frame.locator(sel).first
-                if await loc.count():
-                    await loc.click(timeout=3000)
-                    log(f"clicked[{sel}] in frame {url[:60]}")
-                    await page.wait_for_timeout(1000)
-                    return True
-            except Exception as exc:
-                log(f"frame click[{sel}] {url[:50]}: {str(exc)[:80]}")
-    return False
 
 
 async def fill_first(page, selectors, value, wait_ms=1500):
@@ -220,12 +190,13 @@ async def main():
     email = f"probe{rnd(10)}@{domain}"
     password = "Px!" + rnd(14) + "9"
     username = "mdl" + rnd(8)
-    log(f"email={email} username={username}")
+    log(f"email={email} username={username} headless={HEADLESS}")
     proxy = get_playwright_proxy("tier2_dc")
     log(f"proxy={proxy}")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
-            headless=True, args=["--disable-blink-features=AutomationControlled"])
+            headless=HEADLESS,
+            args=["--disable-blink-features=AutomationControlled"])
         context = await browser.new_context(
             proxy=proxy, user_agent=UA, viewport={"width": 1366, "height": 900})
         page = await context.new_page()
@@ -247,7 +218,7 @@ async def main():
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
             await page.wait_for_timeout(2000)
-            for stage in range(5):
+            for stage in range(6):
                 await shot(page, f"s{stage}")
                 if "/register" not in page.url:
                     log(f"left register at stage {stage}")
@@ -261,8 +232,6 @@ async def main():
                     page, USER_SELS,
                     username if stage < 3 else username + rnd(4))
                 log(f"stage={stage} filled={got}")
-                await frame_hunt(page)
-                await tick_frame_box(page)
                 cap = await detect_captcha(page)
                 if cap.get("kind"):
                     log(f"captcha={cap}")
