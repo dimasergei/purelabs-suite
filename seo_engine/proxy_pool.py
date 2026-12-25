@@ -1,6 +1,7 @@
 """Small rotating HTTP/SOCKS proxy pool with failure quarantine."""
 from __future__ import annotations
 
+import contextvars
 import os
 import random
 import time
@@ -18,6 +19,16 @@ USER_AGENTS = (
 )
 POOLS = {"tier1_isp", "tier2_dc"}
 QUARANTINE_SECONDS = 600
+_current_pool: contextvars.ContextVar[str] = contextvars.ContextVar("proxy_pool", default="tier2_dc")
+
+
+def use_pool(pool: str):
+    """Pin the pool for one call, e.g. Tier-1 work on the ISP pool."""
+    return _current_pool.set(pool)
+
+
+def reset_pool(token) -> None:
+    _current_pool.reset(token)
 
 
 @dataclass
@@ -94,7 +105,8 @@ class ProxyPool:
         self._cursor[pool] += 1
         return candidates[index]
 
-    def get_httpx_client(self, pool: str = "tier2_dc", **kwargs):
+    def get_httpx_client(self, pool: str | None = None, **kwargs):
+        pool = pool or _current_pool.get()
         if pool not in POOLS:
             raise ValueError("Unknown proxy pool")
         record = self._next(pool)
@@ -131,7 +143,7 @@ def shared() -> ProxyPool:
     return _shared
 
 
-def get_httpx_client(pool: str = "tier2_dc", **kwargs):
+def get_httpx_client(pool: str | None = None, **kwargs):
     return shared().get_httpx_client(pool, **kwargs)
 
 

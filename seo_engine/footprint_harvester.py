@@ -242,8 +242,7 @@ async def probe(url: str, verify: str | None = None):
                 return None
             captcha = bool(CAPTCHA_RE.search(body[:200000]))
             if captcha and not _captcha_key():
-                log.info("Probe skip url=%s captcha present and no CAPTCHA key", candidate)
-                return None
+                log.info("Probe record url=%s captcha present, no CAPTCHA key configured", candidate)
             auth = bool(soup.find("input", {"type": "password"}))
             await save_target(candidate, kind, auth, captcha)
             log.info("Probe saved url=%s kind=%s auth=%s captcha=%s", candidate, kind, auth, captcha)

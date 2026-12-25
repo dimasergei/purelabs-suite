@@ -5,12 +5,14 @@ import asyncio
 import html
 import json
 import os
+import re
 import secrets
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
+from .anchor_match import any_link_matches, soup_has_link
 from .imap_verifier import ImapVerifier
-from .proxy_pool import get_httpx_client, get_playwright_proxy
+from .proxy_pool import get_httpx_client, get_playwright_proxy, reset_pool, use_pool
 from .ruo_content import generate_ruo_copy
 from antidetect.session_helpers import step_delay
 
@@ -24,6 +26,7 @@ class PostResult:
     url: str | None = None
     engine_type: str = ""
     error: str = ""
+    submitted: bool = False
 
 
 def _base(target):
@@ -82,16 +85,45 @@ class GitHubPoster:
             return PostResult(bool(url), url, "github", "" if url else response.text[:300])
 
 
+_SITEKEY_PATTERNS = (
+    re.compile(r'data-sitekey=["\']([^"\']+)', re.I),
+    re.compile(r'[?&]k=([A-Za-z0-9_\-]{20,})'),
+    re.compile(r'render=([A-Za-z0-9_\-]{20,})'),
+    re.compile(r'sitekey\s*:\s*["\']([^"\']+)', re.I),
+)
+_CAPTCHA_KINDS = (
+    ("turnstile", re.compile(r"cf-turnstile|challenges\.cloudflare\.com/turnstile", re.I)),
+    ("hcaptcha", re.compile(r"h-captcha|hcaptcha\.com", re.I)),
+    ("recaptcha_v2", re.compile(r"g-recaptcha|recaptcha/api|google\.com/recaptcha", re.I)),
+)
+
+
+def _captcha_kind(markup: str) -> str | None:
+    for kind, pattern in _CAPTCHA_KINDS:
+        if pattern.search(markup):
+            return kind
+    return None
+
+
+def _captcha_sitekey(markup: str) -> str | None:
+    for pattern in _SITEKEY_PATTERNS:
+        found = pattern.search(markup)
+        if found:
+            return found.group(1)
+    return None
+
+
 async def _captcha_fields(page_url: str, soup) -> dict:
     """Detect recaptcha/hcaptcha/turnstile on the page and solve via CapSolver/2Captcha."""
     if not (os.getenv("CAPSOLVER_API_KEY") or os.getenv("CAPTCHA_API_KEY") or os.getenv("TWOCAPTCHA_API_KEY")):
         return {}
-    div = soup.find(attrs={"data-sitekey": True})
-    if not div:
+    markup = str(soup)
+    kind = _captcha_kind(markup)
+    if not kind:
         return {}
-    sitekey = div.get("data-sitekey")
-    cls = " ".join(div.get("class") or [])
-    kind = "hcaptcha" if "h-captcha" in cls else ("turnstile" if "cf-turnstile" in cls else "recaptcha_v2")
+    sitekey = _captcha_sitekey(markup)
+    if not sitekey:
+        return {}
     try:
         from antidetect.captcha_adapter import resolve_captcha
         res = await resolve_captcha(kind, page_url, sitekey)
@@ -110,12 +142,7 @@ async def _page_has_anchor(client, page_url: str, target_url: str) -> bool:
         response = await client.get(page_url)
         if response.status_code != 200:
             return False
-        soup = BeautifulSoup(response.text, "html.parser")
-        wanted = target_url.split("#")[0].rstrip("/").lower()
-        for anchor in soup.find_all("a", href=True):
-            href = anchor["href"].split("#")[0].rstrip("/").lower()
-            if href == wanted:
-                return True
+        return soup_has_link(BeautifulSoup(response.text, "html.parser"), str(response.url), target_url)
     except Exception:
         pass
     return False
@@ -155,7 +182,7 @@ class WordPressPoster:
                 return PostResult(False, engine_type="wordpress", error=response.text[:300])
             if await _page_has_anchor(client, base, target_url):
                 return PostResult(True, base, "wordpress")
-            return PostResult(False, engine_type="wordpress", error="Comment not visible on original page")
+            return PostResult(False, base, "wordpress", "Comment not visible on original page", True)
 
 
 class MediaWikiPoster:
@@ -251,7 +278,7 @@ class GenericFormPoster:
                 return PostResult(False, engine_type="form", error=response.text[:300])
             if await _page_has_anchor(client, base, target_url):
                 return PostResult(True, base, "form")
-            return PostResult(False, engine_type="form", error="Form submission not visible on original page")
+            return PostResult(False, base, "form", "Form submission not visible on original page", True)
 
 
 class PlaywrightWeb2Poster(GenericFormPoster):
@@ -267,8 +294,7 @@ class PlaywrightWeb2Poster(GenericFormPoster):
                 page = await browser.new_page()
                 await page.goto(_base(target), wait_until="domcontentloaded", timeout=30000)
                 await step_delay(2, 2)
-                link = page.locator(f'a[href="{target_url}"]').first
-                if await link.count():
+                if await _page_shows_link(page, target_url):
                     await browser.close()
                     return PostResult(True, page.url, "playwright")
                 submitted = False
@@ -290,14 +316,22 @@ class PlaywrightWeb2Poster(GenericFormPoster):
                 else:
                     await browser.close()
                     return PostResult(False, engine_type="playwright", error="No submit control on postable form")
-                if await page.locator(f'a[href="{target_url}"]').count():
+                if await _page_shows_link(page, target_url):
                     url = page.url
                     await browser.close()
                     return PostResult(True, url, "playwright")
                 await browser.close()
-                return PostResult(False, engine_type="playwright", error="Submission not visible on original page")
+                return PostResult(False, page.url, "playwright", "Submission not visible on original page", True)
         except Exception:
             return await super().post(target, target_url, anchor_text, content_html)
+
+
+async def _page_shows_link(page, target_url: str) -> bool:
+    try:
+        hrefs = await page.eval_on_selector_all("a[href]", "els => els.map(e => e.getAttribute('href'))")
+    except Exception:
+        return False
+    return any_link_matches(hrefs, page.url, target_url)
 
 
 POSTERS = {
@@ -307,13 +341,18 @@ POSTERS = {
 }
 
 
-async def post_link(target, target_url: str, anchor_text: str, content_html: str | None = None):
+async def post_link(target, target_url: str, anchor_text: str, content_html: str | None = None,
+                    pool: str | None = None):
     kind = _kind(target)
     if kind not in POSTERS:
         return PostResult(False, engine_type=kind, error=f"Unsupported engine: {kind}")
     content_html = content_html or generate_ruo_copy(target_url, anchor_text)
+    token = use_pool(pool) if pool else None
     try:
         async with _semaphore:
             return await POSTERS[kind].post(target, target_url, anchor_text, content_html)
     except Exception as exc:
         return PostResult(False, engine_type=kind, error=str(exc)[:300])
+    finally:
+        if token is not None:
+            reset_pool(token)

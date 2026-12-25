@@ -36,6 +36,73 @@ def _twocaptcha_key() -> str:
     return (os.getenv("TWOCAPTCHA_API_KEY") or os.getenv("CAPTCHA_API_KEY") or "").strip()
 
 
+def _capsolver_base() -> str:
+    return (os.getenv("CAPSOLVER_BASE_URL") or "https://api.capsolver.com").rstrip("/")
+
+
+def _twocaptcha_base() -> str:
+    return (os.getenv("CAPTCHA_BASE_URL") or "https://2captcha.com").rstrip("/")
+
+
+def _provider_order() -> list[str]:
+    configured = [p.strip().lower() for p in os.getenv("CAPTCHA_PROVIDER", "").split(",") if p.strip()]
+    if configured:
+        return configured
+    if os.getenv("CAPSOLVER_API_KEY"):
+        return ["capsolver", "2captcha"]
+    return ["2captcha", "capsolver"]
+
+
+async def _solve_capsolver(client, key, kind, page_url, sitekey, max_polls, poll_interval):
+    base = _capsolver_base()
+    task_type = {"hcaptcha": "HCaptchaTaskProxyLess",
+                 "turnstile": "CloudflareTurnstileTaskProxyLess"}.get(kind, "ReCaptchaV2TaskProxyLess")
+    try:
+        create = await client.post(base + "/createTask", json={
+            "clientKey": key,
+            "task": {"type": task_type, "websiteURL": page_url, "websiteKey": sitekey}})
+        task_id = create.json().get("taskId")
+        if not task_id:
+            return None
+        for _ in range(max_polls):
+            await asyncio.sleep(poll_interval)
+            body = (await client.get(base + "/getTaskResult",
+                                     params={"clientKey": key, "taskId": task_id})).json()
+            if body.get("status") == "ready":
+                solution = body.get("solution", {})
+                token = solution.get("gRecaptchaResponse") or solution.get("token")
+                if token:
+                    return {"status": "success", "captcha_text": token, "provider": "capsolver"}
+            if body.get("status") == "failed":
+                return None
+    except Exception:
+        return None
+    return None
+
+
+async def _solve_twocaptcha(client, key, kind, page_url, sitekey, max_polls, poll_interval):
+    base = _twocaptcha_base()
+    try:
+        method = _TWOCAPTCHA_METHODS.get(kind, "userrecaptcha")
+        params = {"key": key, "method": method, "pageurl": page_url, "json": 1}
+        params["googlekey" if method == "userrecaptcha" else "sitekey"] = sitekey
+        created = (await client.post(base + "/in.php", params=params)).json()
+        task_id = created.get("request") if created.get("status") == 1 else None
+        if not task_id:
+            return None
+        for _ in range(max_polls):
+            await asyncio.sleep(poll_interval)
+            body = (await client.get(base + "/res.php",
+                                     params={"key": key, "action": "get", "id": task_id, "json": 1})).json()
+            if body.get("status") == 1:
+                return {"status": "success", "captcha_text": body.get("request"), "provider": "2captcha"}
+            if body.get("request") not in ("CAPCHA_NOT_READY",):
+                return None
+    except Exception:
+        return None
+    return None
+
+
 async def resolve_captcha(
     kind: str,
     page_url: str,
@@ -57,45 +124,15 @@ async def resolve_captcha(
     if not sitekey:
         return {"status": "manual_required", "provider": None}
     async with httpx.AsyncClient(timeout=20.0) as client:
-        if capsolver_key and kind in ("capsolver", "recaptcha_v2", "recaptcha", "auto", "hcaptcha", "turnstile"):
-            try:
-                task_type = {"hcaptcha": "HCaptchaTaskProxyLess", "turnstile": "CloudflareTurnstileTaskProxyLess"}.get(kind, "ReCaptchaV2TaskProxyLess")
-                create = await client.post(
-                    "https://api.capsolver.com/createTask",
-                    json={"clientKey": capsolver_key, "task": {"type": task_type, "websiteURL": page_url, "websiteKey": sitekey}},
-                )
-                task_id = create.json().get("taskId")
-                if task_id:
-                    for _ in range(max_polls):
-                        await asyncio.sleep(poll_interval)
-                        body = (await client.get("https://api.capsolver.com/getTaskResult", params={"clientKey": capsolver_key, "taskId": task_id})).json()
-                        if body.get("status") == "ready":
-                            solution = body.get("solution", {})
-                            token = solution.get("gRecaptchaResponse") or solution.get("token")
-                            if token:
-                                return {"status": "success", "captcha_text": token, "provider": "capsolver"}
-                        if body.get("status") == "failed":
-                            break
-            except Exception:
-                pass
-        if twocaptcha_key:
-            try:
-                method = _TWOCAPTCHA_METHODS.get(kind, "userrecaptcha")
-                params = {"key": twocaptcha_key, "method": method, "pageurl": page_url, "json": 1}
-                if method == "userrecaptcha":
-                    params["googlekey"] = sitekey
-                else:
-                    params["sitekey"] = sitekey
-                created = (await client.post("https://2captcha.com/in.php", params=params)).json()
-                task_id = created.get("request") if created.get("status") == 1 else None
-                if task_id:
-                    for _ in range(max_polls):
-                        await asyncio.sleep(poll_interval)
-                        body = (await client.get("https://2captcha.com/res.php", params={"key": twocaptcha_key, "action": "get", "id": task_id, "json": 1})).json()
-                        if body.get("status") == 1:
-                            return {"status": "success", "captcha_text": body.get("request"), "provider": "2captcha"}
-                        if body.get("request") not in ("CAPCHA_NOT_READY",):
-                            break
-            except Exception:
-                pass
+        for provider in _provider_order():
+            if provider == "capsolver" and capsolver_key:
+                solved = await _solve_capsolver(client, capsolver_key, kind, page_url, sitekey,
+                                                max_polls, poll_interval)
+            elif provider in ("2captcha", "xevil", "rucaptcha") and twocaptcha_key:
+                solved = await _solve_twocaptcha(client, twocaptcha_key, kind, page_url, sitekey,
+                                                 max_polls, poll_interval)
+            else:
+                solved = None
+            if solved:
+                return solved
     return {"status": "manual_required", "provider": None}

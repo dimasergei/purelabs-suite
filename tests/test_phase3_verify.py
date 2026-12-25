@@ -131,7 +131,7 @@ def test_real_engine_is_tried_before_telegraph(tmp_path, monkeypatch):
     monkeypatch.setenv("TELEGRAPH_FALLBACK_AFTER", "2")
     seen = []
 
-    async def fake_post(target, url, anchor):
+    async def fake_post(target, url, anchor, pool=None):
         seen.append(target["engine_type"])
         return type("R", (), {"success": True, "url": "https://telegra.ph/z", "error": ""})()
 

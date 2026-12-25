@@ -6,13 +6,15 @@ import logging
 import os
 import xml.etree.ElementTree as ET
 from collections import Counter
-from pathlib import Path
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import aiosqlite
 from bs4 import BeautifulSoup
 
+from seo_engine.anchor_match import link_matches as _link_matches
+from seo_engine.anchor_match import soup_has_link
 from seo_engine.api_posters import post_link
 from seo_engine.indexing import submit_url
 from seo_engine.footprint_harvester import list_targets, save_target
@@ -80,44 +82,8 @@ class AnchorProbe:
         return self.live
 
 
-def _host_key(host: str | None) -> str:
-    host = (host or "").lower().strip(".")
-    return host[4:] if host.startswith("www.") else host
-
-
-def _link_matches(href: str, page_url: str, destination: str) -> bool:
-    """Match a link to the money site across scheme, www, slash and wrappers."""
-    href = (href or "").strip()
-    if not href or href.startswith(("mailto:", "javascript:", "#", "tel:", "data:")):
-        return False
-    try:
-        wanted = urlsplit(destination)
-    except ValueError:
-        return False
-    wanted_host = _host_key(wanted.hostname)
-    if not wanted_host:
-        return False
-    # Redirect wrappers keep the real target inside the query string.
-    if wanted_host in href.lower():
-        return True
-    try:
-        candidate = urlsplit(urljoin(page_url, href))
-    except ValueError:
-        return False
-    if _host_key(candidate.hostname) != wanted_host:
-        return False
-    wanted_path = wanted.path.rstrip("/") or "/"
-    if wanted_path == "/":
-        return True
-    candidate_path = candidate.path.rstrip("/") or "/"
-    return candidate_path == wanted_path or candidate_path.startswith(wanted_path + "/")
-
-
-def _anchor_present(soup, page_url: str, destination: str) -> bool:
-    for anchor in soup.find_all("a", href=True):
-        if _link_matches(anchor["href"], page_url, destination):
-            return True
-    return False
+def _pool_for(tier: int) -> str:
+    return "tier1_isp" if tier == 1 else "tier2_dc"
 
 
 def anchor_for(target_url: str, sequence: int, existing_counts=None) -> str:
@@ -233,7 +199,7 @@ class TierQueue:
                        AND target_url=? AND engine_type=?""", (tier, target_url, engine_type))
             else:
                 cursor = await db.execute(
-                    """SELECT id FROM jobs WHERE tier=? AND parent_id=? AND COALESCE(slot,-1)=COALESCE(?,-1)
+                    """SELECT id FROM jobs WHERE tier=? AND parent_id=? AND slot=?
                        AND target_url=? AND engine_type=?""",
                     (tier, parent_id, slot, target_url, engine_type))
             row = await cursor.fetchone()
@@ -243,8 +209,6 @@ class TierQueue:
         directory_urls = directory_urls or [
             url.strip() for url in os.getenv("SEED_DIRECTORY_URLS", "").split(",") if url.strip()
         ]
-        # Keep the direct-link footprint diverse but bounded. Product URLs come
-        # from the live public sitemap; research guides/tools are always useful.
         if os.getenv("ENABLE_TIER1_DIVERSITY", "false").lower() == "true":
           try:
             async with get_httpx_client() as client:
@@ -316,11 +280,8 @@ class TierQueue:
             if engine in ("telegraph", "github"):
                 target = {"url": job["target_url"], "engine_type": engine}
             else:
-                # One genuine CMS attempt per job; subsequent attempts use a
-                # reliably live host instead of looping on the same failure.
                 if job["attempts"] >= int(os.getenv("TELEGRAPH_FALLBACK_AFTER", "3")):
-                    fallback = "telegraph"
-                    target = {"url": job["target_url"], "engine_type": fallback}
+                    target = {"url": job["target_url"], "engine_type": "telegraph"}
                 else:
                     kind = None if engine == "playwright" else engine
                     candidates = []
@@ -334,25 +295,24 @@ class TierQueue:
                         target = dict(candidates[(job["id"] + job["attempts"]) % len(candidates)])
                         target["engine_type"] = target.get("engine_type") or engine
                     else:
-                        fallback = "telegraph"
-                        target = {"url": job["target_url"], "engine_type": fallback}
+                        target = {"url": job["target_url"], "engine_type": "telegraph"}
             await self._bump_attempt(job["id"])
-            result = await post_link(target, job["target_url"], job["anchor_text"] or os.getenv("SITE_BRAND_NAME", "Molecule Dept."))
+            result = await post_link(target, job["target_url"],
+                                     job["anchor_text"] or os.getenv("SITE_BRAND_NAME", "Molecule Dept."),
+                                     pool=_pool_for(job["tier"]))
             if not result.success and engine == "github":
-                # GitHub secondary rate limits should not strand a job. Use the
-                # independent Telegraph publisher as the single retry path.
                 target = {"url": job["target_url"], "engine_type": "telegraph"}
                 await self._bump_attempt(job["id"])
-                result = await post_link(target, job["target_url"], job["anchor_text"] or os.getenv("SITE_BRAND_NAME", "Molecule Dept."))
+                result = await post_link(target, job["target_url"],
+                                         job["anchor_text"] or os.getenv("SITE_BRAND_NAME", "Molecule Dept."),
+                                         pool=_pool_for(job["tier"]))
         except Exception as exc:
             result = type("Result", (), {"success": False, "url": None, "error": str(exc)[:300]})()
         if result.success and result.url:
             await self.mark(job["id"], "posted", result.url)
-            if target and target.get("engine_type") not in ("telegraph", "github"):
-                try:
-                    await save_target(target["url"], target.get("engine_type", engine))
-                except Exception:
-                    pass
+        elif getattr(result, "submitted", False):
+            page = target.get("url") if isinstance(target, dict) else target
+            await self.mark(job["id"], "posted", page, error="awaiting confirmation")
         else:
             await self.mark(job["id"], "failed", error=result.error)
             if target and target.get("engine_type") not in ("telegraph", "github"):
@@ -360,6 +320,11 @@ class TierQueue:
                     await save_target(target["url"], target.get("engine_type", engine), failure=True)
                 except Exception:
                     pass
+        if result.success and target and target.get("engine_type") not in ("telegraph", "github"):
+            try:
+                await save_target(target["url"], target.get("engine_type", engine))
+            except Exception:
+                pass
         return {"job_id": job["id"], "success": result.success, "url": result.url, "error": result.error}
 
     async def post_pending(self, tier: int | None = None, limit: int = 100):
@@ -381,7 +346,7 @@ class TierQueue:
         if response.status_code != 200:
             return AnchorProbe(False, "missing", f"HTTP {response.status_code}")
         soup = BeautifulSoup(response.text, "html.parser")
-        if _anchor_present(soup, str(response.url), destination):
+        if soup_has_link(soup, str(response.url), destination):
             return AnchorProbe(True, "live")
         return AnchorProbe(False, "missing", "no matching link")
 
@@ -420,9 +385,6 @@ class TierQueue:
                 if job["tier"] == 1:
                     await submit_url(job["destination_url"])
                 return job["id"]
-            # An unreachable page proves nothing about the anchor, so it only
-            # spends the probe budget; a page that loaded without the link is
-            # a conclusive negative and spends the missing budget.
             if state == "unreachable":
                 if job["verify_attempts"] >= max_probes:
                     await self._verify_fail(job["id"], f"unverifiable: {detail}")
