@@ -263,17 +263,35 @@ async def _wikiapiary_search(query: str, max_results: int) -> list[str]:
 
 
 def _postable(kind: str, soup: BeautifulSoup, body: str) -> bool:
-    forms = soup.find_all("form")
-    has_textarea = any(f.find("textarea") for f in forms)
+    """True only if a form on the page can actually take a comment.
+
+    A bare textarea is not enough: support, contact and search boxes have those
+    too, and they swallow posts. Require a form whose action or field names look
+    like a comment form.
+    """
+    name_re = re.compile(r"(comment|message|msg|body|content|text)", re.I)
+
+    def takes_comment(form) -> bool:
+        if not form.find("textarea"):
+            return False
+        if name_re.search(f"{form.get('action') or ''} {form.get('id') or ''}"):
+            return True
+        for field in form.find_all(["textarea", "input"]):
+            if name_re.search(f"{field.get('name') or ''} {field.get('id') or ''}"):
+                return True
+        return False
+
+    can_comment = any(takes_comment(form) for form in soup.find_all("form"))
     low = body.lower()
+
     if kind == "wordpress":
-        return has_textarea and ("wp-comments-post.php" in low or "comment" in low)
+        return can_comment and ("wp-comments-post.php" in low or "comment" in low)
     if kind == "mediawiki":
-        return "api.php" in low or has_textarea
+        return "api.php" in low or can_comment
     if kind == "forum":
-        return has_textarea or ("register" in low and "<form" in low)
+        return can_comment or ("register" in low and "<form" in low)
     if kind == "form":
-        return has_textarea
+        return can_comment
     return False
 
 
