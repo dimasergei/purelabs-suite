@@ -50,6 +50,14 @@ from antidetect.captcha_adapter import resolve_captcha  # noqa: E402
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
+SUBMIT_SELS = ('button:has-text("Continue")', 'button[type="submit"]',
+               'button:has-text("Next")', 'button:has-text("Sign up")')
+EMAIL_SELS = ('input[name="email"]', 'input#signup_email',
+              'input[type="email"]')
+PASS_SELS = ('input[name="password"]', 'input#signup_password',
+             'input[type="password"]')
+USER_SELS = ('input[name="username"]', 'input#signup_username')
+
 
 def rnd(n=8):
     return "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(n))
@@ -84,10 +92,10 @@ async def dom_dump(page, tag):
         log(f"dom[{tag}] failed: {exc}")
 
 
-async def fill_first(page, selectors, value, wait_ms=8000):
+async def fill_first(page, selectors, value, wait_ms=2500):
     for sel in selectors:
         try:
-            await page.wait_for_selector(sel, timeout=wait_ms)
+            await page.wait_for_selector(sel, timeout=wait_ms, state="visible")
             await page.fill(sel, value)
             return sel
         except Exception:
@@ -177,72 +185,53 @@ async def main():
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
             await page.wait_for_timeout(2000)
-            await shot(page, "1_register")
-            await dom_dump(page, "1")
-            if not await fill_first(page, ('input[name="email"]',
-                                           "input#signup_email"), email):
-                log("email field missing")
-            if not await fill_first(page, ('input[name="password"]',
-                                           "input#signup_password"), password):
-                log("password field missing")
-            await fill_first(page, ('input[name="username"]',
-                                    "input#signup_username"), username)
-            try:
-                box = page.locator('input[type="checkbox"]').first
-                if await box.count() and not await box.is_checked():
-                    await box.check()
-            except Exception:
-                pass
-            await shot(page, "2_filled")
-            await dom_dump(page, "2")
-            clicked = False
-            for sel in ('button[type="submit"]', 'button:has-text("Next")',
-                        'button:has-text("Sign up")'):
+            for stage in range(8):
+                await shot(page, f"s{stage}")
+                await dom_dump(page, str(stage))
+                if "/register" not in page.url:
+                    log(f"left register at stage {stage}")
+                    break
+                got = {}
+                got["email"] = await fill_first(page, EMAIL_SELS, email)
+                got["password"] = await fill_first(page, PASS_SELS, password)
+                got["username"] = await fill_first(
+                    page, USER_SELS,
+                    username if stage < 4 else username + rnd(4))
+                log(f"stage={stage} filled={got}")
                 try:
-                    if await page.locator(sel).count():
-                        await page.click(sel)
-                        clicked = True
-                        break
-                except Exception:
-                    continue
-            log(f"submit_clicked={clicked}")
-            await page.wait_for_timeout(4000)
-            await shot(page, "3_submitted")
-            await dom_dump(page, "3")
-            cap = await detect_captcha(page)
-            log(f"captcha={cap}")
-            if cap.get("kind"):
-                res = await resolve_captcha(kind=cap["kind"], page_url=page.url,
-                                            sitekey=cap.get("sitekey"))
-                token = None
-                if isinstance(res, dict):
-                    log(f"captcha_result_keys={sorted(res.keys())}")
-                    token = res.get("token")
-                    if not token and isinstance(res.get("solution"), dict):
-                        token = res["solution"].get("token") or \
-                            res["solution"].get("gRecaptchaResponse")
-                else:
-                    log(f"captcha_result={res}")
-                await inject_token(page, cap["kind"], token)
-                try:
-                    await page.click('button[type="submit"]')
+                    box = page.locator('input[type="checkbox"]').first
+                    if await box.count() and not await box.is_checked():
+                        await box.check()
                 except Exception:
                     pass
-                await page.wait_for_timeout(4000)
-                await shot(page, "4_after_captcha")
-            for attempt in range(3):
-                sel = await fill_first(page, ('input[name="username"]',
-                                              "input#signup_username"),
-                                       username if not attempt else username + rnd(4))
-                if not sel:
-                    break
-                try:
-                    await page.click('button[type="submit"]')
-                except Exception:
-                    break
-                await page.wait_for_timeout(4000)
-            await shot(page, "5_username")
-            await dom_dump(page, "5")
+                cap = await detect_captcha(page)
+                if cap.get("kind"):
+                    log(f"captcha={cap}")
+                    res = await resolve_captcha(kind=cap["kind"],
+                                                page_url=page.url,
+                                                sitekey=cap.get("sitekey"))
+                    token = None
+                    if isinstance(res, dict):
+                        log(f"captcha_result_keys={sorted(res.keys())}")
+                        token = res.get("token")
+                        if not token and isinstance(res.get("solution"), dict):
+                            token = res["solution"].get("token") or \
+                                res["solution"].get("gRecaptchaResponse")
+                    else:
+                        log(f"captcha_result={res}")
+                    await inject_token(page, cap["kind"], token)
+                clicked = False
+                for sel in SUBMIT_SELS:
+                    try:
+                        if await page.locator(sel).count():
+                            await page.click(sel)
+                            clicked = True
+                            break
+                    except Exception:
+                        continue
+                log(f"stage={stage} submit_clicked={clicked}")
+                await page.wait_for_timeout(3500)
+            await shot(page, "final")
             for label in ("Skip", "I'll do this later", "Not now"):
                 loc = page.locator(f'button:has-text("{label}"), a:has-text("{label}")')
                 if await loc.count():
@@ -251,18 +240,18 @@ async def main():
                         await page.wait_for_timeout(2500)
                     except Exception:
                         pass
-                    await shot(page, "6_skipped")
+                    await shot(page, "skipped")
                     break
             ver = await asyncio.get_event_loop().run_in_executor(
                 None, read_verification, 150)
             log(f"verification_url={ver}")
             if ver:
                 await page.goto(ver, wait_until="domcontentloaded")
-                await shot(page, "7_verified")
+                await shot(page, "verified")
             await page.goto("https://www.tumblr.com/settings/blog",
                             wait_until="domcontentloaded")
             await page.wait_for_timeout(3000)
-            await shot(page, "8_settings")
+            await shot(page, "settings")
             url = page.url
             logged = "/login" not in url and "/register" not in url
             log(f"logged_in: {bool(logged)}")
