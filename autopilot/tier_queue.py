@@ -16,6 +16,7 @@ from seo_engine.api_posters import post_link
 from seo_engine.indexing import submit_url
 from seo_engine.footprint_harvester import list_targets, save_target
 from seo_engine.proxy_pool import get_httpx_client
+from .migrations import run_migrations
 
 log = logging.getLogger(__name__)
 DB_PATH = Path(os.getenv("TIER_QUEUE_DB_PATH", Path(__file__).parent / "data" / "tier_queue.db"))
@@ -42,14 +43,26 @@ CREATE TABLE IF NOT EXISTS jobs(
     status TEXT NOT NULL DEFAULT 'pending',
     parent_id INTEGER,
     attempts INTEGER DEFAULT 0,
+    touches INTEGER NOT NULL DEFAULT 0,
+    slot INTEGER,
     error TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     posted_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status,tier);
 CREATE INDEX IF NOT EXISTS idx_jobs_parent ON jobs(parent_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_tier1_unique ON jobs(tier,target_url,engine_type) WHERE tier=1 AND parent_id IS NULL;
 """
+
+PRAGMAS = (
+    "PRAGMA busy_timeout=5000",
+    "PRAGMA synchronous=NORMAL",
+    "PRAGMA foreign_keys=ON",
+)
+
+
+async def _apply_pragmas(db):
+    for statement in PRAGMAS:
+        await db.execute(statement)
 
 
 def anchor_for(target_url: str, sequence: int, existing_counts=None) -> str:
@@ -83,37 +96,59 @@ class TierQueue:
     def __init__(self, db_path: str | os.PathLike | None = None):
         self.db_path = Path(db_path or DB_PATH)
         self._sequence = 0
-        self._db_lock = None
+        self._write_lock = asyncio.Lock()
+        self._init_lock = asyncio.Lock()
+        self._writer = None
+        self._ready = False
+
+    async def _ensure_writer(self):
+        if self._writer is None:
+            self._writer = await aiosqlite.connect(self.db_path)
+            await (await self._writer.execute("PRAGMA journal_mode=WAL")).fetchone()
+            await _apply_pragmas(self._writer)
+        return self._writer
 
     async def init(self):
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(self.db_path) as db:
+        if self._ready:
+            return
+        async with self._init_lock:
+            if self._ready:
+                return
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            db = await self._ensure_writer()
             await db.executescript(SCHEMA)
             await db.commit()
+            await run_migrations(db)
+            mode = (await (await db.execute("PRAGMA journal_mode")).fetchone())[0]
+            if mode.lower() != "wal":
+                log.warning("journal_mode is %s, expected wal", mode)
+            self._ready = True
+
+    async def close(self):
+        if self._writer is not None:
+            await self._writer.close()
+            self._writer = None
+            self._ready = False
 
     async def _execute(self, sql, params=()):
-        if self._db_lock is None:
-            self._db_lock = asyncio.Lock()
-        async with self._db_lock:
-            await self.init()
-            async with aiosqlite.connect(self.db_path) as db:
-                cursor = await db.execute(sql, params)
-                await db.commit()
-                return cursor
+        await self.init()
+        async with self._write_lock:
+            db = await self._ensure_writer()
+            cursor = await db.execute(sql, params)
+            await db.commit()
+            return cursor.rowcount
 
     async def _rows(self, sql, params=()):
-        if self._db_lock is None:
-            self._db_lock = asyncio.Lock()
-        async with self._db_lock:
-            await self.init()
-            async with aiosqlite.connect(self.db_path) as db:
-                db.row_factory = aiosqlite.Row
-                rows = await db.execute_fetchall(sql, params)
-                return [dict(row) for row in rows]
+        await self.init()
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            await _apply_pragmas(db)
+            rows = await db.execute_fetchall(sql, params)
+            return [dict(row) for row in rows]
 
     async def enqueue(self, tier: int, target_url: str, engine_type: str,
                       destination_url: str | None = None, anchor_text: str | None = None,
-                      parent_id: int | None = None):
+                      parent_id: int | None = None, slot: int | None = None):
         if tier not in TIER_ENGINES:
             raise ValueError("Tier must be 1, 2 or 3")
         if engine_type not in TIER_ENGINES[tier]:
@@ -129,11 +164,25 @@ class TierQueue:
                 raise ValueError(f"Tier 1 target must be a {SITE_HOST} or seeded directory URL")
             anchor_text = anchor_text or anchor_for(target_url, self._sequence)
             self._sequence += 1
-        cursor = await self._execute(
-            """INSERT OR IGNORE INTO jobs(tier,target_url,engine_type,destination_url,anchor_text,parent_id)
-               VALUES(?,?,?,?,?,?)""",
-            (tier, target_url, engine_type, destination_url, anchor_text, parent_id))
-        return cursor.lastrowid
+        await self.init()
+        async with self._write_lock:
+            db = await self._ensure_writer()
+            await db.execute(
+                """INSERT OR IGNORE INTO jobs(tier,target_url,engine_type,destination_url,anchor_text,parent_id,slot)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (tier, target_url, engine_type, destination_url, anchor_text, parent_id, slot))
+            await db.commit()
+            if parent_id is None:
+                cursor = await db.execute(
+                    """SELECT id FROM jobs WHERE tier=? AND parent_id IS NULL AND slot IS NULL
+                       AND target_url=? AND engine_type=?""", (tier, target_url, engine_type))
+            else:
+                cursor = await db.execute(
+                    """SELECT id FROM jobs WHERE tier=? AND parent_id=? AND COALESCE(slot,-1)=COALESCE(?,-1)
+                       AND target_url=? AND engine_type=?""",
+                    (tier, parent_id, slot, target_url, engine_type))
+            row = await cursor.fetchone()
+            return row[0] if row else None
 
     async def enqueue_seed_targets(self, directory_urls=None):
         directory_urls = directory_urls or [
@@ -183,7 +232,7 @@ class TierQueue:
     async def mark(self, job_id: int, status: str, destination_url=None, error=""):
         await self._execute(
             """UPDATE jobs SET status=?,destination_url=COALESCE(?,destination_url),
-               error=?,attempts=attempts+1,posted_at=CURRENT_TIMESTAMP WHERE id=?""",
+               error=?,touches=touches+1,posted_at=CURRENT_TIMESTAMP WHERE id=?""",
             (status, destination_url, error[:500], job_id))
 
     async def _children(self, job):
@@ -199,8 +248,11 @@ class TierQueue:
         for index in range(per_parent):
             engine = engines[index % len(engines)]
             added.append(await self.enqueue(next_tier, job["destination_url"], engine,
-                destination_url=job["destination_url"], parent_id=job["id"]))
+                destination_url=job["destination_url"], parent_id=job["id"], slot=index))
         return added
+
+    async def _bump_attempt(self, job_id: int):
+        await self._execute("UPDATE jobs SET attempts=attempts+1 WHERE id=?", (job_id,))
 
     async def _post_one(self, job):
         engine = job["engine_type"]
@@ -229,11 +281,13 @@ class TierQueue:
                     else:
                         fallback = "telegraph"
                         target = {"url": job["target_url"], "engine_type": fallback}
+            await self._bump_attempt(job["id"])
             result = await post_link(target, job["target_url"], job["anchor_text"] or os.getenv("SITE_BRAND_NAME", "Molecule Dept."))
             if not result.success and engine == "github":
                 # GitHub secondary rate limits should not strand a job. Use the
                 # independent Telegraph publisher as the single retry path.
                 target = {"url": job["target_url"], "engine_type": "telegraph"}
+                await self._bump_attempt(job["id"])
                 result = await post_link(target, job["target_url"], job["anchor_text"] or os.getenv("SITE_BRAND_NAME", "Molecule Dept."))
         except Exception as exc:
             result = type("Result", (), {"success": False, "url": None, "error": str(exc)[:300]})()
@@ -297,9 +351,9 @@ class TierQueue:
         return [result for result in results if result is not None]
 
     async def requeue_failed(self, max_attempts: int = 5):
-        cursor = await self._execute(
+        count = await self._execute(
             "UPDATE jobs SET status='pending', error='' WHERE status='failed' AND attempts < ? AND posted_at <= datetime('now', '-' || (60 * (1 << MIN(attempts, 8))) || ' seconds')", (max_attempts,))
-        return cursor.rowcount
+        return count
 
     async def quality_metrics(self):
         rows = await self._rows("SELECT status, COUNT(DISTINCT destination_url) AS destinations, COUNT(DISTINCT CASE WHEN destination_url LIKE 'https://telegra.ph/%' THEN NULL ELSE destination_url END) AS non_telegraph FROM jobs GROUP BY status")

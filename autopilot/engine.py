@@ -43,6 +43,7 @@ class Autopilot:
             except asyncio.TimeoutError:
                 self._task.cancel()
         self._task = None
+        await self.queue.close()
 
     async def _loop(self):
         while not self._stop.is_set():
