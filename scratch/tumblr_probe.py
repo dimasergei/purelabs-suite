@@ -89,50 +89,17 @@ async def shot(page, name):
     log(f"step={name} url={page.url} shot={path}")
 
 
-async def panel_dump(page, tag):
+async def challenge_dump(page, tag):
     try:
         info = await page.evaluate(
-            "() => {const btn=[...document.querySelectorAll('button')]"
-            ".find(b => b.textContent.trim() === 'Continue');"
-            "if(!btn) return {panel: null, clickables: null};"
-            "let panel=btn;"
-            "for(let i=0; i<3 && panel.parentElement; i++)"
-            "panel=panel.parentElement;"
-            "const clickables=[...panel.querySelectorAll('*')].filter(e => {"
-            "const cs=getComputedStyle(e);"
-            "return (cs.cursor === 'pointer') && e.children.length < 3;"
-            "}).map(e => ({tag: e.tagName, cls: String(e.className).slice(0, 40),"
-            "txt: e.textContent.trim().slice(0, 25),"
-            "aria: e.getAttribute('aria-checked') || e.getAttribute('role') || ''}));"
-            "return ({panel: panel.innerHTML.replace(/\\s+/g, ' ').slice(0, 1400),"
-            "clickables: clickables.slice(0, 12)});}")
-        log(f"panel[{tag}]={info}")
+            "() => {const d=document.getElementById('blackbox-challenge');"
+            "const btn=[...document.querySelectorAll('button[type=submit]')][0];"
+            "return ({mount: d ? d.innerHTML.slice(0, 500) : null,"
+            "childCount: d ? d.children.length : -1,"
+            "btnDisabled: btn ? btn.getAttribute('aria-disabled') : null});}")
+        log(f"challenge[{tag}]={info}")
     except Exception as exc:
-        log(f"panel[{tag}] failed: {exc}")
-
-
-async def click_box_candidate(page):
-    try:
-        n = await page.evaluate(
-            "() => {const btn=[...document.querySelectorAll('button')]"
-            ".find(b => b.textContent.trim() === 'Continue');"
-            "if(!btn) return 0;"
-            "let panel=btn;"
-            "for(let i=0; i<3 && panel.parentElement; i++)"
-            "panel=panel.parentElement;"
-            "const cand=[...panel.querySelectorAll('*')].filter(e => {"
-            "const c=(String(e.className) + ' ' + (e.id || '')).toLowerCase();"
-            "return /check|checkbox|agree|consent|human|verify/.test(c)"
-            "&& !e.closest('button');});"
-            "let clicked=0;"
-            "for(const e of cand.slice(0, 3)){e.click(); clicked++;}"
-            "return clicked;}")
-        log(f"box_candidates_clicked={n}")
-        await page.wait_for_timeout(800)
-        return n > 0
-    except Exception as exc:
-        log(f"box click failed: {str(exc)[:80]}")
-        return False
+        log(f"challenge[{tag}] failed: {exc}")
 
 
 async def fill_first(page, selectors, value, wait_ms=1500):
@@ -157,14 +124,7 @@ async def submit_continue(page):
             return "pw_force_click"
     except Exception as exc:
         log(f"pw click failed: {str(exc)[:80]}")
-    try:
-        return await page.evaluate(
-            "() => {const b=[...document.querySelectorAll('button')]"
-            ".find(x => x.textContent.trim() === 'Continue');"
-            "if(b){b.click(); return 'js_clicked';} return 'no_button';}")
-    except Exception as exc:
-        log(f"js_click failed: {str(exc)[:100]}")
-        return None
+    return None
 
 
 def read_verification(wait_seconds=150):
@@ -227,10 +187,16 @@ async def main():
         page = await context.new_page()
         page.set_default_timeout(45000)
 
+        page.on("console", lambda m: log(f"console[{m.type}] {m.text[:140]}")
+                if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: log(f"pageerror {str(e)[:140]}"))
+        page.on("requestfailed", lambda r: log(
+            f"reqfailed {r.url[:80]} {r.failure}")
+            if "blackbox" in r.url or "challenge" in r.url else None)
+
         async def on_response(resp):
             try:
-                u = resp.url
-                if "blackbox-api.wp.com/v1/collect" in u:
+                if "blackbox-api.wp.com/v1/collect" in resp.url:
                     body = await resp.text()
                     log(f"collect[{resp.status}] {body[:250]}")
             except Exception:
@@ -242,25 +208,52 @@ async def main():
             await page.goto("https://www.tumblr.com/register",
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
-            await page.wait_for_timeout(8000)
-            for stage in range(5):
-                await shot(page, f"s{stage}")
+            await challenge_dump(page, "initial")
+            got = {}
+            got["email"] = await fill_first(page, EMAIL_SELS, email)
+            log(f"filled={got}")
+            await page.wait_for_timeout(20000)
+            await challenge_dump(page, "after20s")
+            await shot(page, "challenge_wait")
+            # try clicking whatever mounted in the challenge div
+            n = await page.evaluate(
+                "() => {const d=document.getElementById('blackbox-challenge');"
+                "if(!d || !d.children.length) return 0;"
+                "let clicked=0;"
+                "const cand=d.querySelectorAll('*');"
+                "for(const e of cand){const r=e.getBoundingClientRect();"
+                "if(r.width > 5 && r.height > 5){e.click(); clicked++; break;}}"
+                "return clicked;}")
+            log(f"challenge_clicked={n}")
+            await page.wait_for_timeout(2000)
+            await challenge_dump(page, "after_click")
+            how = await submit_continue(page)
+            log(f"submit={how}")
+            await page.wait_for_timeout(5000)
+            await shot(page, "after_submit")
+            for stage in range(4):
                 if "/register" not in page.url:
-                    log(f"left register at stage {stage}")
                     signup_ok = True
                     break
-                if stage == 0:
-                    await panel_dump(page, str(stage))
                 got = {}
                 got["email"] = await fill_first(page, EMAIL_SELS, email)
                 got["password"] = await fill_first(page, PASS_SELS, password)
                 got["username"] = await fill_first(
                     page, USER_SELS,
-                    username if stage < 3 else username + rnd(4))
-                log(f"stage={stage} filled={got}")
-                await click_box_candidate(page)
+                    username if stage < 2 else username + rnd(4))
+                await challenge_dump(page, f"s{stage}")
+                n = await page.evaluate(
+                    "() => {const d=document.getElementById('blackbox-challenge');"
+                    "if(!d || !d.children.length) return 0;"
+                    "let clicked=0;"
+                    "const cand=d.querySelectorAll('*');"
+                    "for(const e of cand){const r=e.getBoundingClientRect();"
+                    "if(r.width > 5 && r.height > 5){e.click(); clicked++; break;}}"
+                    "return clicked;}")
+                if n:
+                    await page.wait_for_timeout(1500)
                 how = await submit_continue(page)
-                log(f"stage={stage} submit={how}")
+                log(f"stage={stage} filled={got} challenge_clicked={n} submit={how}")
                 await page.wait_for_timeout(4000)
             if not signup_ok and "/register" not in page.url:
                 signup_ok = True
