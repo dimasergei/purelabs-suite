@@ -47,9 +47,6 @@ from playwright.async_api import async_playwright  # noqa: E402
 from seo_engine.proxy_pool import get_playwright_proxy  # noqa: E402
 from antidetect.captcha_adapter import resolve_captcha  # noqa: E402
 
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-
 EMAIL_SELS = ('input[name="email"]', 'input#signup_email',
               'input[type="email"]')
 PASS_SELS = ('input[name="password"]', 'input#signup_password',
@@ -92,22 +89,50 @@ async def shot(page, name):
     log(f"step={name} url={page.url} shot={path}")
 
 
-async def dom_dump(page, tag):
+async def panel_dump(page, tag):
     try:
         info = await page.evaluate(
-            "() => {const bb=document.querySelector('iframe[src*=blackbox]');"
-            "let chain=null, html=null;"
-            "if(bb){let e=bb; const parts=[];"
-            "for(let i=0; i<4 && e; i++){const cs=getComputedStyle(e);"
-            "parts.push(e.tagName + ':' + cs.display + '/' + cs.visibility + '/' +"
-            "cs.width + 'x' + cs.height); e=e.parentElement;}"
-            "chain=parts; html=bb.outerHTML.slice(0, 200);"
-            "const r=bb.getBoundingClientRect();"
-            "var rect={w: r.width, h: r.height};} else {var rect=null;}"
-            "return ({rect: rect, chain: chain, html: html});}")
-        log(f"dom[{tag}]={info}")
+            "() => {const btn=[...document.querySelectorAll('button')]"
+            ".find(b => b.textContent.trim() === 'Continue');"
+            "if(!btn) return {panel: null, clickables: null};"
+            "let panel=btn;"
+            "for(let i=0; i<3 && panel.parentElement; i++)"
+            "panel=panel.parentElement;"
+            "const clickables=[...panel.querySelectorAll('*')].filter(e => {"
+            "const cs=getComputedStyle(e);"
+            "return (cs.cursor === 'pointer') && e.children.length < 3;"
+            "}).map(e => ({tag: e.tagName, cls: String(e.className).slice(0, 40),"
+            "txt: e.textContent.trim().slice(0, 25),"
+            "aria: e.getAttribute('aria-checked') || e.getAttribute('role') || ''}));"
+            "return ({panel: panel.innerHTML.replace(/\\s+/g, ' ').slice(0, 1400),"
+            "clickables: clickables.slice(0, 12)});}")
+        log(f"panel[{tag}]={info}")
     except Exception as exc:
-        log(f"dom[{tag}] failed: {exc}")
+        log(f"panel[{tag}] failed: {exc}")
+
+
+async def click_box_candidate(page):
+    try:
+        n = await page.evaluate(
+            "() => {const btn=[...document.querySelectorAll('button')]"
+            ".find(b => b.textContent.trim() === 'Continue');"
+            "if(!btn) return 0;"
+            "let panel=btn;"
+            "for(let i=0; i<3 && panel.parentElement; i++)"
+            "panel=panel.parentElement;"
+            "const cand=[...panel.querySelectorAll('*')].filter(e => {"
+            "const c=(String(e.className) + ' ' + (e.id || '')).toLowerCase();"
+            "return /check|checkbox|agree|consent|human|verify/.test(c)"
+            "&& !e.closest('button');});"
+            "let clicked=0;"
+            "for(const e of cand.slice(0, 3)){e.click(); clicked++;}"
+            "return clicked;}")
+        log(f"box_candidates_clicked={n}")
+        await page.wait_for_timeout(800)
+        return n > 0
+    except Exception as exc:
+        log(f"box click failed: {str(exc)[:80]}")
+        return False
 
 
 async def fill_first(page, selectors, value, wait_ms=1500):
@@ -124,12 +149,18 @@ async def fill_first(page, selectors, value, wait_ms=1500):
     return None
 
 
-async def js_click_continue(page):
+async def submit_continue(page):
+    try:
+        loc = page.get_by_role("button", name="Continue")
+        if await loc.count():
+            await loc.first.click(timeout=5000, force=True)
+            return "pw_force_click"
+    except Exception as exc:
+        log(f"pw click failed: {str(exc)[:80]}")
     try:
         return await page.evaluate(
             "() => {const b=[...document.querySelectorAll('button')]"
-            ".find(x => x.textContent.trim() === 'Continue') ||"
-            "document.querySelector('button[type=submit]');"
+            ".find(x => x.textContent.trim() === 'Continue');"
             "if(b){b.click(); return 'js_clicked';} return 'no_button';}")
     except Exception as exc:
         log(f"js_click failed: {str(exc)[:100]}")
@@ -188,7 +219,9 @@ async def main():
             args=["--disable-blink-features=AutomationControlled"])
         ctx_kwargs = {"proxy": proxy, "viewport": {"width": 1366, "height": 900}}
         if not NO_UA:
-            ctx_kwargs["user_agent"] = UA
+            ctx_kwargs["user_agent"] = (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         context = await browser.new_context(**ctx_kwargs)
         await context.add_init_script(STEALTH_JS)
         page = await context.new_page()
@@ -200,11 +233,8 @@ async def main():
                 if "blackbox-api.wp.com/v1/collect" in u:
                     body = await resp.text()
                     log(f"collect[{resp.status}] {body[:250]}")
-                elif "/register" in u and resp.request.method == "POST":
-                    body = await resp.text()
-                    log(f"registerPOST[{resp.status}] {body[:200]}")
-            except Exception as exc:
-                log(f"resp read failed: {str(exc)[:80]}")
+            except Exception:
+                pass
 
         page.on("response", on_response)
         signup_ok = False
@@ -213,13 +243,14 @@ async def main():
                             wait_until="domcontentloaded")
             await page.wait_for_selector("input", timeout=20000)
             await page.wait_for_timeout(8000)
-            for stage in range(4):
+            for stage in range(5):
                 await shot(page, f"s{stage}")
                 if "/register" not in page.url:
                     log(f"left register at stage {stage}")
                     signup_ok = True
                     break
-                await dom_dump(page, str(stage))
+                if stage == 0:
+                    await panel_dump(page, str(stage))
                 got = {}
                 got["email"] = await fill_first(page, EMAIL_SELS, email)
                 got["password"] = await fill_first(page, PASS_SELS, password)
@@ -227,7 +258,8 @@ async def main():
                     page, USER_SELS,
                     username if stage < 3 else username + rnd(4))
                 log(f"stage={stage} filled={got}")
-                how = await js_click_continue(page)
+                await click_box_candidate(page)
+                how = await submit_continue(page)
                 log(f"stage={stage} submit={how}")
                 await page.wait_for_timeout(4000)
             if not signup_ok and "/register" not in page.url:
