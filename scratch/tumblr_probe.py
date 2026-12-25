@@ -80,16 +80,50 @@ async def dom_dump(page, tag):
         info = await page.evaluate(
             "() => ({inputs: [...document.querySelectorAll('input')]"
             ".map(e => ({name: e.name, type: e.type, val: e.value.slice(0, 15)})),"
-            "checkboxes: [...document.querySelectorAll(" +
-            "'[role=\\\"checkbox\\\"], input[type=checkbox], [class*=heckbox]')" +
-            "].map(e => ({tag: e.tagName, cls: String(e.className).slice(0, 40),"
-            " checked: !!(e.checked || e.getAttribute('aria-checked'))})),"
             "errors: [...document.querySelectorAll(" +
             "'[class*=\"error\"], [role=\"alert\"], [class*=\"invalid\"]')" +
             "].map(e => e.textContent.trim().slice(0, 60)).filter(t => t).slice(0, 4)})")
         log(f"dom[{tag}]={info}")
     except Exception as exc:
         log(f"dom[{tag}] failed: {exc}")
+
+
+async def frame_hunt(page):
+    for frame in page.frames:
+        if frame == page.main_frame:
+            continue
+        url = (frame.url or "")[:90]
+        try:
+            info = await frame.evaluate(
+                "() => ({cbs: [...document.querySelectorAll(" +
+                "'[role=checkbox], input[type=checkbox], [class*=heckbox], label')" +
+                "].map(e => ({tag: e.tagName, cls: String(e.className).slice(0, 30),"
+                " txt: (e.textContent || '').trim().slice(0, 30)})).slice(0, 8),"
+                "body: document.body ? document.body.innerText.slice(0, 150) : null})")
+            log(f"frame[{url}]={info}")
+        except Exception as exc:
+            log(f"frame[{url}] eval failed: {str(exc)[:80]}")
+
+
+async def tick_frame_box(page):
+    for frame in page.frames:
+        if frame == page.main_frame:
+            continue
+        url = frame.url or ""
+        if not url:
+            continue
+        for sel in ('[role="checkbox"]', 'input[type="checkbox"]',
+                    '[class*="checkbox"]'):
+            try:
+                loc = frame.locator(sel).first
+                if await loc.count():
+                    await loc.click(timeout=3000)
+                    log(f"clicked[{sel}] in frame {url[:60]}")
+                    await page.wait_for_timeout(1000)
+                    return True
+            except Exception as exc:
+                log(f"frame click[{sel}] {url[:50]}: {str(exc)[:80]}")
+    return False
 
 
 async def fill_first(page, selectors, value, wait_ms=1500):
@@ -104,30 +138,6 @@ async def fill_first(page, selectors, value, wait_ms=1500):
         except Exception:
             continue
     return None
-
-
-async def tick_box(page):
-    try:
-        r = await page.evaluate(
-            "() => {const cand=[...document.querySelectorAll(" +
-            "'[role=checkbox], input[type=checkbox], [class*=heckbox]')];"
-            "for(const e of cand){if(e.checked === false ||"
-            "e.getAttribute('aria-checked') === 'false'){"
-            "const r=e.getBoundingClientRect();"
-            "return {x: r.x+r.width/2, y: r.y+r.height/2, found: true};}}"
-            "return {found: cand.length > 0};}")
-        log(f"tick_probe={r}")
-        if not r:
-            return False
-        if r.get("found") and r.get("x") is not None:
-            await page.mouse.click(r["x"], r["y"])
-            await page.wait_for_timeout(800)
-            return True
-        if r.get("found"):
-            return True
-    except Exception as exc:
-        log(f"tick_box failed: {str(exc)[:100]}")
-    return False
 
 
 async def js_click_continue(page):
@@ -251,7 +261,8 @@ async def main():
                     page, USER_SELS,
                     username if stage < 3 else username + rnd(4))
                 log(f"stage={stage} filled={got}")
-                await tick_box(page)
+                await frame_hunt(page)
+                await tick_frame_box(page)
                 cap = await detect_captcha(page)
                 if cap.get("kind"):
                     log(f"captcha={cap}")
