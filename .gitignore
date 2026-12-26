@@ -9,3 +9,4 @@ seo_engine/data/
 scratch/
 .cache/
 .playwright/
+.local/
