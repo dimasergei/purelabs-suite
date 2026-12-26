@@ -334,10 +334,58 @@ async def _page_shows_link(page, target_url: str) -> bool:
     return any_link_matches(hrefs, page.url, target_url)
 
 
+def _markdown_body(anchor_text: str, target_url: str, content_html: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", content_html or "").strip()
+    text = re.sub(r"\s+", " ", text)
+    return f"{text}\n\n[{anchor_text}]({target_url})\n"
+
+
+class WriteAsPoster:
+    async def post(self, target, target_url, anchor_text, content_html):
+        body = _markdown_body(anchor_text, target_url, content_html)
+        async with get_httpx_client() as client:
+            response = await client.post("https://write.as/api/posts", json={"body": body})
+            if response.status_code >= 300:
+                return PostResult(False, engine_type="writeas",
+                                  error=f"write.as status {response.status_code}")
+            data = response.json().get("data", {}) or {}
+            slug = data.get("slug")
+            if not slug or slug == "contentisblocked":
+                return PostResult(False, engine_type="writeas", error="write.as returned no slug")
+            return PostResult(True, f"https://write.as/{slug}", "writeas")
+
+
+class RentryPoster:
+    async def post(self, target, target_url, anchor_text, content_html):
+        body = _markdown_body(anchor_text, target_url, content_html)
+        async with get_httpx_client() as client:
+            page = await client.get("https://rentry.co/")
+            match = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page.text or "")
+            if not match:
+                return PostResult(False, engine_type="rentry", error="rentry csrf token not found")
+            code = re.sub(r"[^a-z0-9]", "", secrets.token_urlsafe(8).lower())[:8]
+            response = await client.post(
+                "https://rentry.co/api/new",
+                data={"csrfmiddlewaretoken": match.group(1), "url": code,
+                      "edit_code": secrets.token_urlsafe(16), "text": body},
+                headers={"Referer": "https://rentry.co/"})
+            if response.status_code >= 300:
+                return PostResult(False, engine_type="rentry",
+                                  error=f"rentry status {response.status_code}")
+            data = response.json() or {}
+            if str(data.get("status", "200")) != "200":
+                return PostResult(False, engine_type="rentry", error=str(data)[:200])
+            url = data.get("url")
+            if not url:
+                return PostResult(False, engine_type="rentry", error=str(data)[:200])
+            return PostResult(True, url, "rentry")
+
+
 POSTERS = {
     "telegraph": TelegraphPoster(), "github": GitHubPoster(), "wordpress": WordPressPoster(),
     "mediawiki": MediaWikiPoster(), "playwright": PlaywrightWeb2Poster(),
     "form": GenericFormPoster(), "forum": GenericFormPoster(), "generic": GenericFormPoster(),
+    "writeas": WriteAsPoster(), "rentry": RentryPoster(),
 }
 
 

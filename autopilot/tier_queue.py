@@ -33,7 +33,7 @@ PARTIAL_ANCHORS = ("third-party HPLC COA", "RUO peptide testing")
 TIER_ENGINES = {
     1: ("telegraph", "github", "playwright", "wordpress"),
     2: ("mediawiki", "wordpress", "telegraph", "github"),
-    3: ("wordpress", "form", "forum"),
+    3: ("wordpress", "form", "forum", "rentry"),
 }
 
 SCHEMA = """
