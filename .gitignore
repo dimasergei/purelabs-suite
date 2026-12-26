@@ -10,3 +10,7 @@ scratch/
 .cache/
 .playwright/
 .local/
+.claude/
+.claude.json
+.config/
+.bashrc
