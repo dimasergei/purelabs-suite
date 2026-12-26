@@ -41,3 +41,14 @@ See `.env.example`. `GITHUB_TOKEN` is needed for public Gists. Proxies use one `
 ```bash
 pytest -q
 ```
+
+## sitehub
+
+Standalone per-site records, reporting and a read-only health page for posts on blogs the site owner controls. It does not publish anything and shares no database or code with the link engine.
+
+```
+.venv/bin/python -m sitehub --help
+SITEHUB_TOKEN=... .venv/bin/uvicorn sitehub.health:app --host 127.0.0.1 --port 8090
+```
+
+The database is `sitehub/data/sitehub.db`; override it with `SITEHUB_DB_PATH`. The page returns 503 until `SITEHUB_TOKEN` is set.
